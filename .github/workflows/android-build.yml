@@ -4,6 +4,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: write
 
 concurrency:
   group: android-build-${{ github.ref }}
@@ -18,7 +22,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - uses: actions/setup-java@v4
         with:
@@ -56,16 +60,83 @@ jobs:
               <color name="ic_launcher_background">#0b0d13</color>
           </resources>' > android/app/src/main/res/values/ic_launcher_background.xml
 
-      - name: Build debug APK + release AAB
+      - name: Set Android versionCode and versionName
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[3]}"
+            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
+            VERSION_CODE=$(( 10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH ))
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "${VERSION_NAME%%-*}"
+            MAJOR="${MAJOR:-0}"
+            MINOR="${MINOR:-0}"
+            PATCH="${PATCH:-0}"
+            VERSION_CODE=$(( 10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH ))
+          else
+            VERSION_NAME="1.0.0-dev.${GITHUB_RUN_NUMBER}"
+            VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          fi
+          echo "Setting Android versionName=${VERSION_NAME}, versionCode=${VERSION_CODE}"
+          sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/" android/app/build.gradle
+          sed -i -E "s/versionName [\"'][^\"']+[\"']/versionName \"${VERSION_NAME}\"/" android/app/build.gradle
+
+      - name: Configure Release Signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/fitdash-upload.jks
+            node -e '
+              const fs = require("fs");
+              const file = "android/app/build.gradle";
+              let content = fs.readFileSync(file, "utf8");
+              const signingConfigBlock = `    signingConfigs {
+                  release {
+                      storeFile file("fitdash-upload.jks")
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+          `;
+              content = content.replace("buildTypes {", signingConfigBlock + "    buildTypes {");
+              content = content.replace(/(buildTypes\s*\{\s*release\s*\{)/, "$1\n            signingConfig signingConfigs.release");
+              fs.writeFileSync(file, content);
+            '
+            echo "SIGNED=true" >> $GITHUB_ENV
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not configured; proceeding without release signing."
+          fi
+
+      - name: Build Android binaries
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease --no-daemon --stacktrace
+          if [ "$SIGNED" = "true" ]; then
+            ./gradlew assembleRelease bundleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/release/app-release.apk ../fitdash-latest.apk
+          else
+            ./gradlew assembleDebug bundleRelease --no-daemon --stacktrace
+            cp app/build/outputs/apk/debug/app-debug.apk ../fitdash-latest.apk
+          fi
+          if [ -f app/build/outputs/bundle/release/app-release-unsigned.aab ] && [ ! -f app/build/outputs/bundle/release/app-release.aab ]; then
+            cp app/build/outputs/bundle/release/app-release-unsigned.aab app/build/outputs/bundle/release/app-release.aab
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: FitDash-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: fitdash-latest.apk
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -73,3 +144,12 @@ jobs:
           name: FitDash-PlayStore-AAB
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            fitdash-latest.apk
+            android/app/build/outputs/bundle/release/app-release.aab

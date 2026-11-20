@@ -13,10 +13,10 @@
     "android": "npm run cap:sync && npx cap open android"
   },
   "devDependencies": {
-    "@capacitor/android": "^7.0.0",
+    "@capacitor/android": "^8.0.0",
     "@capacitor/assets": "^3.0.5",
-    "@capacitor/cli": "^7.0.0",
-    "@capacitor/core": "^7.0.0",
+    "@capacitor/cli": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
     "sharp": "^0.35.5"
   }
 }
