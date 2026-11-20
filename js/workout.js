@@ -302,15 +302,6 @@ function closeRecoveryModal() {
   modal.classList.remove('open');
 }
 
-function escapeHtml(text) {
-  return String(text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function promptMoveExercise(code) {
   let modal = document.getElementById('move-modal');
   if (!modal) {
@@ -324,16 +315,17 @@ function promptMoveExercise(code) {
     <div style="width:100%;max-width:350px;background:var(--card);border-radius:var(--radius);padding:24px;position:relative;box-shadow:0 25px 50px rgba(0,0,0,0.5);">
       <button onclick="document.getElementById('move-modal').style.display='none'" style="position:absolute;top:10px;right:10px;background:none;color:var(--muted);border:none;font-size:20px;cursor:pointer;padding:8px;">✕</button>
       <h3 style="margin-top:0;margin-bottom:16px;text-align:center;">Move Exercise</h3>
-      <p style="font-size:13px;color:var(--muted);margin-bottom:20px;text-align:center;">Where do you want to move <strong>${code}</strong>?</p>
+      <p style="font-size:13px;color:var(--muted);margin-bottom:20px;text-align:center;">Where do you want to move <strong>${escapeHtml(code)}</strong>?</p>
       
       <div style="display:grid;grid-template-columns:1fr;gap:10px;">
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" onclick="executeMove('${code}', 'A')">Block A (Legs & Calves)</button>
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" onclick="executeMove('${code}', 'B')">Block B (Back & Chest)</button>
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" onclick="executeMove('${code}', 'C')">Block C (Full Body Circuit)</button>
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ff6b35;border:1px solid #ff6b35;border-radius:8px;cursor:pointer;" onclick="executeMove('${code}', '🛠️')">Custom Pool 🛠️</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" data-move-target="A">Block A (Legs & Calves)</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" data-move-target="B">Block B (Back & Chest)</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" data-move-target="C">Block C (Full Body Circuit)</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ff6b35;border:1px solid #ff6b35;border-radius:8px;cursor:pointer;" data-move-target="🛠️">Custom Pool 🛠️</button>
       </div>
     </div>
   `;
+  modal.querySelectorAll('[data-move-target]').forEach(btn => btn.addEventListener('click', () => executeMove(code, btn.dataset.moveTarget)));
   modal.style.display = 'flex';
 }
 

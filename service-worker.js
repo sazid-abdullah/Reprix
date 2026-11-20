@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitdash-shell-v13';
+const CACHE_NAME = 'fitdash-shell-v14';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './icons/logo.svg', './icons/favicon.svg', './icons/favicon-32.png', './icons/icon-192.png',
@@ -9,7 +9,7 @@ const APP_SHELL = [
 const APP_PAGES = ['./', './index.html'].map(p => new URL(p, self.location).pathname);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => Promise.allSettled(APP_SHELL.map(url => cache.add(url)))));
   self.skipWaiting();
 });
 
@@ -27,6 +27,7 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   const url = new URL(req.url);
   if(req.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/.well-known/')) return;
   const isNav = req.mode === 'navigate';
   const isAppPage = isNav && APP_PAGES.includes(url.pathname);
   event.respondWith((async () => {
