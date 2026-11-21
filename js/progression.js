@@ -120,8 +120,8 @@ function getExerciseHistory(exName) {
 
 // Double progression: stay at a weight until the top of the rep range is hit,
 // then add a small increment and drop back to the bottom of the range.
-function suggestNextSet(exName, setIdx, repTarget) {
-  const hist = getExerciseHistory(exName);
+function suggestNextSet(exName, setIdx, repTarget, preloadedHist = null) {
+  const hist = preloadedHist || getExerciseHistory(exName);
   if(!hist.length) return null;
   const last = hist[hist.length - 1];
   const ref = (setIdx != null && last.sets.find(set => set.setIdx === setIdx)) || last.topSet;
@@ -211,7 +211,9 @@ function renderSessionPRs(prList) {
 
 // Monday-start week key for a YYYY-MM-DD date.
 function weekStartStr(dateStr) {
+  if (!dateStr) return '';
   const d = parseLocalDate(dateStr);
+  if (isNaN(d.getTime())) return '';
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return dateToStableStr(d);
 }
@@ -271,7 +273,7 @@ function suggestTopSet(exName, levelCfg) {
   if(!hist.length) return null;
   const idx = hist[hist.length - 1].topSet.setIdx;
   const target = levelCfg && levelCfg.sets && idx != null && levelCfg.sets[idx] ? levelCfg.sets[idx].reps : null;
-  return suggestNextSet(exName, idx, target);
+  return suggestNextSet(exName, idx, target, hist);
 }
 
 function renderNextSetHint(exName, levelCfg) {

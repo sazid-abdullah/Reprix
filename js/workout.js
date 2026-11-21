@@ -492,7 +492,7 @@ function computeWoFlat() {
 let wo = {
   active:false, startTime:null,
   totalInterval:null, restInterval:null,
-  restSecsLeft:0, totalSecs:0,
+  restSecsLeft:0, totalSecs:0, restEndTime:0,
   blockIdx:0, exIdx:0, setIdx:0,
   log:{},          // "A-A1-0" → {weight, reps}
   setup:{},        // height, age, gender, activity
@@ -574,7 +574,7 @@ function startWorkoutSession() {
   clearSessionSwaps();
   wo = { ...wo, active:true, sessionBest:{}, startTime:Date.now(), totalSecs:0,
     blockIdx:0, exIdx:0, setIdx:0, log:{}, finishedData:null,
-    totalInterval:null, restInterval:null, restSecsLeft:0 };
+    totalInterval:null, restInterval:null, restSecsLeft:0, restEndTime:0 };
   document.getElementById('workout-overlay').style.display = 'block';
   const aiBubble = document.getElementById('ai-chat-bubble');
   if (aiBubble) aiBubble.style.display = 'none';
@@ -587,7 +587,7 @@ function startWorkoutSession() {
 
   // overall timer
   wo.totalInterval = setInterval(() => {
-    wo.totalSecs++;
+    wo.totalSecs = Math.max(0, Math.floor((Date.now() - wo.startTime) / 1000));
     const m = String(Math.floor(wo.totalSecs/60)).padStart(2,'0');
     const s = String(wo.totalSecs%60).padStart(2,'0');
     document.getElementById('wo-total-time').textContent = m+':'+s;
@@ -623,7 +623,7 @@ function renderWorkoutStep() {
 
     // header progress (with optional chaining to prevent undefined crashes)
     const flatIdx = woFlat.findIndex(f =>
-      f.b?.id === block.id && f.e?.code === ex.code && f.s === wo.setIdx);
+      f.b?.id === block.id && f.eIdx === wo.exIdx && f.sIdx === wo.setIdx);
     const pct = flatIdx>=0 ? Math.round((flatIdx/woFlat.length)*100) : 0;
     document.getElementById('wo-prog-fill').style.width = pct+'%';
     document.getElementById('wo-step-label').textContent =
@@ -650,7 +650,7 @@ function renderWorkoutStep() {
         'border-radius:var(--radius-sm);padding:8px 12px;font-size:12px;color:var(--muted2);line-height:1.5';
       document.getElementById('wo-ex-code').closest('.wo-ex-body').appendChild(tipsEl);
     }
-    tipsEl.innerHTML = `💡 <strong style="color:var(--text)">Cue:</strong> ${ex.tips}`;
+    tipsEl.innerHTML = `💡 <strong style="color:var(--text)">Cue:</strong> ${escapeHtml(ex.tips || '')}`;
 
     // set card
     const badge = document.getElementById('wo-set-badge');
@@ -732,6 +732,7 @@ function woVibrate(pattern) {
 }
 
 function beginRest(secs) {
+  wo.restEndTime = Date.now() + secs * 1000;
   wo.restSecsLeft = secs;
   document.getElementById('wo-set-card').style.display  = 'none';
   document.getElementById('wo-rest-card').style.display = '';
@@ -740,7 +741,7 @@ function beginRest(secs) {
 
   if(wo.restInterval) clearInterval(wo.restInterval);
   wo.restInterval = setInterval(() => {
-    wo.restSecsLeft--;
+    wo.restSecsLeft = Math.max(0, Math.ceil((wo.restEndTime - Date.now()) / 1000));
     if(wo.restSecsLeft <= 0) { 
       wo.restSecsLeft = 0;
       updateRestDisplay();
@@ -762,7 +763,8 @@ function updateRestDisplay() {
 }
 
 function adjustRest(delta) {
-  wo.restSecsLeft = Math.max(5, wo.restSecsLeft + delta);
+  wo.restEndTime = Math.max(Date.now() + 5000, (wo.restEndTime || Date.now()) + delta * 1000);
+  wo.restSecsLeft = Math.max(0, Math.ceil((wo.restEndTime - Date.now()) / 1000));
   updateRestDisplay();
 }
 
@@ -868,8 +870,8 @@ function renderLogPreview() {
         const d = wo.log[k];
         const vol = d.weight && d.reps ? `${d.weight}kg × ${d.reps}` : '—';
         return `<div style="display:flex;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);gap:10px">
-          <span style="font-size:10px;color:var(--muted);font-family:monospace;width:60px">${k}</span>
-          <span style="font-size:13px;font-weight:600;flex:1">${d.exName}</span>
+          <span style="font-size:10px;color:var(--muted);font-family:monospace;width:60px">${escapeHtml(k)}</span>
+          <span style="font-size:13px;font-weight:600;flex:1">${escapeHtml(d.exName || '')}</span>
           <span style="font-size:13px;font-weight:700;color:var(--green)">${vol}</span>
         </div>`;
       }).join('')}
@@ -957,7 +959,12 @@ function finishWorkout() {
 
 // ── Calorie Algorithm ─────────────────────────────────────
 function calcWorkoutCalories(durationMins, setsCompleted) {
-  const { height, age, gender, activity, weightKg: setupWeight } = wo.setup;
+  const setup = wo.setup || {};
+  const height = setup.height || userProfile.height || 170;
+  const age = setup.age || userProfile.age || 25;
+  const gender = setup.gender || userProfile.gender || 'male';
+  const activity = setup.activity || userProfile.activity || 'moderate';
+  const setupWeight = setup.weightKg;
 
   // ── Weight resolution (3-tier priority) ──────────────────
   // 1. Weight entered in pre-workout form this session
@@ -1000,7 +1007,8 @@ function calcWorkoutCalories(durationMins, setsCompleted) {
   const tdee    = bmr * (actMap[activity] || 1.55);
 
   // ── MET (scales 3.5–6.5 by completion %) ─────────────────
-  const completionPct = setsCompleted / computeWoFlat().length;
+  const totalSteps = computeWoFlat().length;
+  const completionPct = totalSteps > 0 ? Math.min(1, setsCompleted / totalSteps) : 0;
   let met = 3.5;
   if     (completionPct >= 0.8)  met = 6.5;
   else if(completionPct >= 0.5)  met = 5.5;
@@ -1079,7 +1087,7 @@ document.getElementById('preworkout-modal').addEventListener('click', e => {
 
 // close post-workout on backdrop click
 document.getElementById('postworkout-modal').addEventListener('click', e => {
-  if(e.target===document.getElementById('postworkout-modal')) closePostWorkout();
+  if(e.target===document.getElementById('postworkout-modal')) discardWorkout();
 });
 
 document.getElementById('recovery-modal').addEventListener('click', e => {
@@ -1089,6 +1097,8 @@ document.getElementById('recovery-modal').addEventListener('click', e => {
 // ── Escape key closes the topmost open modal/overlay ────────────────
 document.addEventListener('keydown', e => {
   if(e.key !== 'Escape') return;
+  const swapModal = document.getElementById('swap-modal');
+  if (swapModal && swapModal.style.display === 'flex') { closeSwapModal(); return; }
   // Priority order: exit panel → workout overlay → post-workout → pre-workout → recovery modal → log modal
   const exitPanel = document.getElementById('wo-exit-panel');
   if(exitPanel && exitPanel.classList.contains('open')) { toggleExitPanel(); return; }
@@ -1097,7 +1107,7 @@ document.addEventListener('keydown', e => {
 
   let didClose = false;
   const postModal = document.getElementById('postworkout-modal');
-  if(postModal && postModal.classList.contains('open')) { closePostWorkout(); didClose = true; }
+  if(postModal && postModal.classList.contains('open')) { discardWorkout(); didClose = true; }
   const preModal = document.getElementById('preworkout-modal');
   if(preModal && preModal.classList.contains('open')) { closePreWorkout(); didClose = true; }
   const recoveryModal = document.getElementById('recovery-modal');
@@ -1668,8 +1678,24 @@ function releaseWorkoutWakeLock() {
 }
 // The browser drops the lock when the tab is hidden; re-acquire it on return.
 document.addEventListener('visibilitychange', () => {
-  if(document.visibilityState === 'visible' && wo.active
-     && document.getElementById('workout-overlay').style.display === 'block') requestWorkoutWakeLock();
+  if(document.visibilityState === 'visible' && wo.active) {
+    if(document.getElementById('workout-overlay').style.display === 'block') requestWorkoutWakeLock();
+    if(wo.startTime) {
+      wo.totalSecs = Math.max(0, Math.floor((Date.now() - wo.startTime) / 1000));
+      const m = String(Math.floor(wo.totalSecs / 60)).padStart(2, '0');
+      const s = String(wo.totalSecs % 60).padStart(2, '0');
+      const timeEl = document.getElementById('wo-total-time');
+      if(timeEl) timeEl.textContent = m + ':' + s;
+    }
+    if(wo.restInterval) {
+      wo.restSecsLeft = Math.max(0, Math.ceil((wo.restEndTime - Date.now()) / 1000));
+      if(wo.restSecsLeft <= 0) {
+        skipRest();
+      } else {
+        updateRestDisplay();
+      }
+    }
+  }
 });
 
 // ══ STRUCTURED CARDIO ═════════════════════════════════════════
