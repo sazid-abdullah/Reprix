@@ -176,13 +176,32 @@ INSTRUCTIONS:
 `;
 }
 
+const UI_NOTICE_PREFIXES = ['⚠️', '❌', '🔑', '⏳', '⏱', '🌐', '📴'];
+
+function isUIErrorMessage(content) {
+  if(!content || typeof content !== 'string') return false;
+  const trimmed = content.trim();
+  if(!trimmed) return false;
+  return UI_NOTICE_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+}
+
+function sanitizeChatMessages(rawMessages) {
+  if(!Array.isArray(rawMessages)) return [];
+  return rawMessages.filter(m => {
+    if(!m || m.isError) return false;
+    const content = typeof m.content === 'string' ? m.content.trim() : '';
+    if(!content) return false;
+    return !UI_NOTICE_PREFIXES.some(p => content.startsWith(p));
+  });
+}
+
 async function sendChatMessage(opts = {}) {
   const input = document.getElementById('chat-input');
   const text = input.value.trim();
   if(!text || chatStreaming) return;
 
   if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) {
-    chatHistory.push({ role:'assistant', content:'⚠️ ' + missingApiKeyMessage() });
+    chatHistory.push({ role:'assistant', content:'⚠️ ' + missingApiKeyMessage(), isError: true });
     save('fitdash_chat', chatHistory);
     renderChatMessages();
     return;
@@ -190,7 +209,7 @@ async function sendChatMessage(opts = {}) {
 
   // Ollama runs on localhost, so it still works without internet.
   if(aiOfflineBlocked()) {
-    chatHistory.push({ role:'assistant', content: AI_OFFLINE_MESSAGE });
+    chatHistory.push({ role:'assistant', content: AI_OFFLINE_MESSAGE, isError: true });
     save('fitdash_chat', chatHistory);
     renderChatMessages();
     return;
@@ -215,9 +234,12 @@ async function sendChatMessage(opts = {}) {
 
   try {
     const sysPrompt = buildSystemPrompt();
+    const cleanHistory = chatHistory
+      .filter(m => !m.isError && !isUIErrorMessage(m.content))
+      .slice(-18);
     const messages = [
       { role: 'system', content: sysPrompt },
-      ...chatHistory.slice(-18).map(m => ({ role: m.role, content: m.content }))
+      ...cleanHistory.map(m => ({ role: m.role, content: m.content }))
     ];
 
     let response;
@@ -244,7 +266,7 @@ async function sendChatMessage(opts = {}) {
     const typingEl = document.getElementById('chat-typing');
     if(typingEl) typingEl.remove();
     const errMsg = friendlyAIError(err);
-    chatHistory.push({ role: 'assistant', content: errMsg });
+    chatHistory.push({ role: 'assistant', content: errMsg, isError: true });
     save('fitdash_chat', chatHistory);
     renderChatMessages();
   } finally {
@@ -261,9 +283,28 @@ async function callAI(messages) {
     const statusMatch = String(primaryError.message || '').match(/^(\d+):/);
     const statusCode = statusMatch ? Number(statusMatch[1]) : 0;
     const canFallback = [400, 404, 408, 409, 429].includes(statusCode) || statusCode >= 500;
-    const fallbackModels = canFallback
-      ? getRecommendedModels(primaryConfig.provider).map(model => model.id).filter(model => model !== primaryConfig.model)
+    let fallbackModels = canFallback
+      ? (typeof getRecommendedModels === 'function' ? getRecommendedModels(primaryConfig.provider) : []).map(model => model.id).filter(model => model !== primaryConfig.model)
       : [];
+    if(canFallback && !fallbackModels.length) {
+      const live = (typeof getLiveModels === 'function' ? getLiveModels(primaryConfig.provider) : null) || [];
+      const seen = new Set([primaryConfig.model]);
+      const alternateLive = [];
+      for(const m of live) {
+        if(m && m.id && !seen.has(m.id)) {
+          seen.add(m.id);
+          alternateLive.push(m);
+        }
+      }
+      if(primaryConfig.provider === 'openrouter') {
+        const isFree = m => !!(m.free || (typeof m.id === 'string' && (m.id.endsWith(':free') || m.id.includes(':free'))));
+        const freeModels = alternateLive.filter(isFree);
+        const paidModels = alternateLive.filter(m => !isFree(m));
+        fallbackModels = [...freeModels, ...paidModels].slice(0, 2).map(m => m.id);
+      } else {
+        fallbackModels = alternateLive.slice(0, 2).map(m => m.id);
+      }
+    }
     if(!fallbackModels.length) throw primaryError;
 
     for(const fallbackModel of fallbackModels) {
@@ -354,8 +395,9 @@ async function callAIRequest(messages) {
   return (await callAIRequestDetailed(messages)).text;
 }
 
-async function callAIRequestDetailed(messages, opts = {}) {
+async function callAIRequestDetailed(rawMessages, opts = {}) {
   const temperature = opts.temperature ?? 0.7;
+  const messages = sanitizeChatMessages(rawMessages);
   if(aiConfig.provider === 'ollama') {
     const res = await fetchAIWithTimeout('http://localhost:11434/v1/chat/completions', {
       method: 'POST',
@@ -370,12 +412,38 @@ async function callAIRequestDetailed(messages, opts = {}) {
   if(aiConfig.provider === 'gemini') {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiConfig.model)}:generateContent?key=${encodeURIComponent(getProviderApiKey(aiConfig.provider))}`;
     const systemMessage = messages.find(message => message.role === 'system');
-    const contents = messages
-      .filter(message => message.role !== 'system')
-      .map(message => ({
-        role: message.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: message.content }],
-      }));
+
+    // Strict user/model alternation starting with user turn:
+    const nonSystem = messages.filter(message => message.role !== 'system');
+    const mergedTurns = [];
+    for(const msg of nonSystem) {
+      const role = (msg.role === 'assistant' || msg.role === 'model') ? 'model' : 'user';
+      const text = typeof msg.content === 'string' ? msg.content.trim() : '';
+      if(!text) continue;
+      if(!mergedTurns.length) {
+        if(role === 'user') {
+          mergedTurns.push({ role, text });
+        }
+        // Drop any leading model turns
+      } else {
+        const last = mergedTurns[mergedTurns.length - 1];
+        if(last.role === role) {
+          last.text += '\n\n' + text;
+        } else {
+          mergedTurns.push({ role, text });
+        }
+      }
+    }
+
+    const contents = mergedTurns.map(turn => ({
+      role: turn.role,
+      parts: [{ text: turn.text }],
+    }));
+
+    if(!contents.length) {
+      throw new Error('Gemini chat contents cannot be empty.');
+    }
+
     const body = {
       contents,
       generationConfig: { temperature, maxOutputTokens: 2048 },

@@ -727,7 +727,7 @@ function clearHistory() {
 // ══ SETTINGS ═════════════════════════════════════════════
 let userProfile = safeLoad('fitdash_profile', {});
 let userGoals   = safeLoad('fitdash_goals', {});
-let aiConfig    = safeLoad('fitdash_ai_config', { provider:'groq', model:'llama-3.1-8b-instant', apiKey:'', apiKeys:{}, storeKey:false, shareHealthData:true, webSearch:true });
+let aiConfig    = safeLoad('fitdash_ai_config', { provider:'groq', model:'llama-3.1-8b-instant', apiKey:'', apiKeys:{}, storeKey:true, shareHealthData:true, webSearch:true });
 if(aiConfig.provider === 'openrouter' && aiConfig.model === 'mistralai/mistral-7b-instruct') aiConfig.model = 'mistralai/mistral-nemo';
 
 function getProviderApiKey(provider) {
@@ -742,7 +742,6 @@ var AI_MODELS = {
   groq: [
     { id:'llama-3.1-8b-instant', name:'Llama 3.1 8B (fast)' },
     { id:'llama-3.3-70b-versatile', name:'Llama 3.3 70B (quality)' },
-    { id:'deepseek-r1-distill-llama-70b', name:'DeepSeek R1 70B' },
   ],
   gemini: [
     { id:'gemini-2.5-flash-lite', name:'Gemini 2.5 Flash-Lite (free)' },
@@ -1088,7 +1087,8 @@ function loadModelOptions(selectedModel) {
   });
 
   const models = getModelsForProvider(provider);
-  const modelToApply = selectedModel || aiConfig.model || '';
+  const fallbackModel = provider === aiConfig.provider ? (aiConfig.model || '') : (models[0]?.id || '');
+  const modelToApply = selectedModel || fallbackModel;
 
   select.innerHTML = modelOptionsHtml(models) + `<option value="${CUSTOM_MODEL_VALUE}">Custom model ID...</option>`;
   updateModelsStatus(provider, modelToApply);
@@ -1185,6 +1185,8 @@ function saveAISettings() {
   // Save stripped config to localStorage
   save('fitdash_ai_config', { ...aiConfig, apiKeys: savedApiKeys });
   
+  if(typeof updateChatModelLabel === 'function') updateChatModelLabel();
+
   alert('AI config saved! ' + (providerRequiresApiKey(aiConfig.provider) ? 'API key ' + (storeKey ? 'stored in browser' : 'kept for this session only') + '.' : 'Ollama uses your local model and needs no API key.'));
 }
 
