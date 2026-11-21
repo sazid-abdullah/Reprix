@@ -185,7 +185,8 @@ function generateExpressWorkout(seed = 0) {
       const candidates = EXPRESS_LIBRARY.filter(e => e.pattern === pattern && !used.has(e.name) && equipOk(e.equip, owned))
         .sort((a, b) => b.score - a.score);
       if(!candidates.length) continue;
-      const pick = candidates[(seed + slotIdx) % Math.min(2, candidates.length)];
+      const idx = seed === 0 ? 0 : (seed + slotIdx) % Math.min(candidates.length, 4);
+      const pick = candidates[idx];
       used.add(pick.name);
       picks.push({ name: pick.name, muscle: pick.muscle, tips: pick.tips, equip: pick.equip, reps: repsFor(pick.pattern, mode) });
       return;
@@ -340,7 +341,7 @@ function normalizeAIWorkout(raw) {
     name: String(b.name || '').slice(0, 60), type: String(b.type || '').slice(0, 30), info: String(b.info || b.notes || '').slice(0, 120),
     exercises: (Array.isArray(b.exercises) ? b.exercises : []).map(e => typeof e === 'string' ? { name: e } : e)
       .filter(e => e && e.name).map(e => ({ name: String(e.name).slice(0, 60), muscle: String(e.muscle || '').slice(0, 100),
-        tips: String(e.tips || e.cue || '').slice(0, 200), reps: String(e.reps || (e.sets ? `${e.sets}×${e.reps || ''}` : '')).slice(0, 30) })),
+        tips: String(e.tips || e.cue || '').slice(0, 200), reps: String(e.reps ? e.reps : (e.sets ? `${e.sets} sets` : '')).slice(0, 30) })),
   })).filter(b => b.exercises.length);
   if(!blocks.length) return null;
   const mode = SESSION_MODES[raw.mode] ? raw.mode : currentSessionMode();

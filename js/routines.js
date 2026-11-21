@@ -317,14 +317,15 @@ function deleteActiveRoutine() {
 
 function resetActiveRoutine() {
   const r = getActiveRoutine();
-  if(!Object.keys(r.swaps).length && !r.skip.length && !r.blockMeta) return;
-  const prev = { swaps: r.swaps, skip: r.skip, blockMeta: r.blockMeta };
-  r.swaps = {}; r.skip = []; delete r.blockMeta;
+  if(!Object.keys(r.swaps).length && !r.skip.length && !r.blockMeta && !r.restCap) return;
+  const prev = { swaps: r.swaps, skip: r.skip, blockMeta: r.blockMeta, restCap: r.restCap };
+  r.swaps = {}; r.skip = []; delete r.blockMeta; delete r.restCap;
   saveRoutines();
   refreshRoutineViews();
   showUndoToast(`Reset ${r.name} to the original exercises`, () => {
     r.swaps = prev.swaps; r.skip = prev.skip;
     if(prev.blockMeta) r.blockMeta = prev.blockMeta;
+    if(prev.restCap) r.restCap = prev.restCap;
     saveRoutines();
     refreshRoutineViews();
   });
@@ -412,8 +413,8 @@ function openSwapModal(code, inWorkout) {
   const hasProfileEquipment = have.length > 1;
   const haveSet = adaptiveEquipment() || new Set(have);
   const alts = (EXERCISE_ALTERNATIVES[code] || [])
-    .filter(a => a.name !== current.name)
     .map((a, i) => ({ ...a, i, owned: equipOk(a.equip, haveSet) }))
+    .filter(a => a.name !== current.name)
     .sort((a, b) => (b.owned - a.owned));
   const customs = (typeof customExercises !== 'undefined' ? customExercises : []).filter(cx => cx.name !== current.name);
   const r = getActiveRoutine();
@@ -434,7 +435,7 @@ function openSwapModal(code, inWorkout) {
       ${current._swappedFrom ? `<button class="btn-ghost swap-option" onclick="applySwapChoice('original')">↩ Back to ${escapeHtml(original.name)}</button>` : ''}
       ${alts.length ? `<div class="swap-section-title">Alternatives${hasProfileEquipment ? '' : ' <span style="font-weight:400">· tap your gear on the Training tab to highlight matches</span>'}</div>` : ''}
       ${alts.map(a => `<button class="btn-ghost swap-option" onclick="applySwapChoice('alt', ${a.i})"><span>${escapeHtml(a.name)}</span><span class="tag ${a.owned && hasProfileEquipment ? 'tag-green' : 'tag-gray'}">${escapeHtml(equipLabel(a.equip))}</span></button>`).join('')}
-      ${customs.length ? `<div class="swap-section-title">Your custom exercises</div>${customs.map(cx => `<button class="btn-ghost swap-option" onclick="applySwapChoice('custom', ${cx.id})"><span>${escapeHtml(cx.name)}</span><span class="tag tag-blue">Custom</span></button>`).join('')}` : ''}
+      ${customs.length ? `<div class="swap-section-title">Your custom exercises</div>${customs.map(cx => `<button class="btn-ghost swap-option" data-custom-id="${escapeHtml(String(cx.id))}" onclick="applySwapChoice('custom', this.dataset.customId)"><span>${escapeHtml(cx.name)}</span><span class="tag tag-blue">Custom</span></button>`).join('')}` : ''}
       <div class="swap-section-title">Something else</div>
       <div style="display:flex;gap:8px">
         <input class="settings-input" id="swap-custom-name" placeholder="Exercise name" maxlength="60" onkeydown="if(event.key==='Enter') applySwapChoice('typed')">
@@ -461,7 +462,7 @@ function applySwapChoice(kind, ref) {
   let alt = null;
   if(kind === 'alt') alt = (EXERCISE_ALTERNATIVES[code] || [])[ref] || null;
   else if(kind === 'custom') {
-    const cx = customExercises.find(c => c.id === ref);
+    const cx = customExercises.find(c => String(c.id) === String(ref));
     if(cx) alt = { name: cx.name, muscle: cx.muscle, tips: cx.tips };
   } else if(kind === 'typed') {
     const name = (document.getElementById('swap-custom-name')?.value || '').trim().slice(0, 60);
@@ -474,7 +475,7 @@ function applySwapChoice(kind, ref) {
   if(alt && original && alt.name === original.name) alt = null;
   let stored = alt ? Object.fromEntries(['name','muscle','tips','equip'].filter(k => alt[k]).map(k => [k, alt[k]])) : null;
   // "Back to original" on a slot the gear filter adapted must pin the original, or it re-adapts.
-  if(!stored && kind === 'original' && currentSlotExercise(code)?._autoAdapted) stored = { keep: true, name: original.name };
+  if(!stored && kind === 'original' && (currentSlotExercise(code)?._autoAdapted || (adaptiveEquipment() && original && original.equip && !equipOk(original.equip, adaptiveEquipment())))) stored = { keep: true, name: original.name };
 
   if(kind === 'skip') {
     if(!r.skip.includes(code)) r.skip.push(code);
