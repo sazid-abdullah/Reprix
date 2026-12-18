@@ -44,10 +44,15 @@ migrateStorage();
 
 // Mobile quick actions
 function mobileLogFood() {
-  showPage('nutrition');
+  showPage('dashboard');
   setTimeout(() => {
-    const el = document.getElementById('cal-tracker-content');
-    if(el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const el = document.getElementById('food-name-input') || document.getElementById('cal-tracker-content');
+    if(el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if(el.id === 'food-name-input' && typeof el.focus === 'function') {
+        try { el.focus({ preventScroll: true }); } catch(_) {}
+      }
+    }
   }, 140);
 }
 
@@ -56,7 +61,7 @@ function mobileStartWorkout() {
   setTimeout(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, 80);
 }
 
-function mobileOpenPlan() { showPage('nutrition'); setTimeout(() => { const el = document.getElementById('plan-1500'); if(el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 140); }
+function mobileOpenPlan() { showPage('nutrition'); setTimeout(() => { const el = document.getElementById('plan-' + activePlan) || document.getElementById('plan-hv'); if(el) el.scrollIntoView({behavior:'smooth', block:'center'}); }, 140); }
 
 // save() wraps setItem so a full localStorage (QuotaExceededError) is surfaced
 // to the user rather than silently dropped. This is the single write path for
@@ -119,16 +124,23 @@ function getLocalDateStr() {
 }
 
 // ══ THEME SYSTEM ══════════════════════════════════════════
+function syncThemeColorMeta(t) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if(meta) meta.setAttribute('content', t === 'light' ? '#f5f5f8' : '#0b0d13');
+}
 function initTheme() {
   const t = safeLoad('fitdash_theme', 'dark');
   document.documentElement.dataset.theme = t;
+  syncThemeColorMeta(t);
   updateThemeBtn(t);
 }
 function toggleTheme() {
   const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = t;
+  syncThemeColorMeta(t);
   save('fitdash_theme', t);
   updateThemeBtn(t);
+  if(typeof renderAllVisibleCharts === 'function') renderAllVisibleCharts();
 }
 function updateThemeBtn(t) {
   const btn = document.getElementById('theme-toggle-btn');
@@ -167,10 +179,20 @@ function updateDeviceSettingsUI() {
   if(hBtn) hBtn.innerHTML = hapticsEnabled ? '📳 On' : '📴 Off';
 }
 
+let _fitdashAudioCtx = null;
+
 function playSound() {
   if (!soundEnabled) return;
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!_fitdashAudioCtx || _fitdashAudioCtx.state === 'closed') {
+      _fitdashAudioCtx = new AudioCtx();
+    }
+    if (_fitdashAudioCtx.state === 'suspended') {
+      _fitdashAudioCtx.resume().catch(() => {});
+    }
+    const ctx = _fitdashAudioCtx;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';

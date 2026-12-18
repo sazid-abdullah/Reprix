@@ -24,7 +24,7 @@ const CLOUD_NEVER_SYNC = ['fitdash_ai_config', 'fitdash_firebase_config', 'fitda
 const CLOUD_MERGE_RULES = {
   fitdash_sessions: 'byId', fitdash_custom_ex: 'byId', fitdash_saved_ai_plans: 'byId', fitdash_cardio_log: 'byId',
   fitdash_weights: 'byDate', fitdash_bodycomp: 'byDate', fitdash_circ: 'byDate',
-  fitdash_routines: 'byId', fitdash_calorie_log: 'byKey', fitdash_micronutrient_log: 'byKey', fitdash_prs: 'maxPR',
+  fitdash_routines: 'byId', fitdash_calorie_log: 'byDateArray', fitdash_micronutrient_log: 'byKey', fitdash_prs: 'maxPR',
 };
 const CLOUD_PUSH_DELAY_MS = 1500;
 
@@ -133,13 +133,34 @@ function renderCloudUI() {
     if(cloud.user) {
       const name = cloudUserLabel(cloud.user);
       const initial = escapeHtml(name.trim().charAt(0).toUpperCase() || '👤');
-      accountBtn.innerHTML = `<span class="account-avatar" aria-hidden="true">${initial}</span><span class="account-text">${escapeHtml(name.split('@')[0].slice(0, 14))}</span>`;
+      accountBtn.innerHTML = `<span class="account-initial" aria-hidden="true">${initial}</span><span class="account-text">${escapeHtml(name.split('@')[0].slice(0, 14))}</span>`;
       accountBtn.title = `Signed in as ${name}`;
       accountBtn.classList.add('signed-in');
     } else {
       accountBtn.innerHTML = '<span aria-hidden="true">👤</span><span class="account-text">Sign In</span>';
       accountBtn.title = 'Sign in or create an account';
       accountBtn.classList.remove('signed-in');
+    }
+  }
+  const drawer = document.getElementById('left-nav-drawer');
+  if(drawer) {
+    const avatarEl = drawer.querySelector('.drawer-avatar');
+    const nameEl = drawer.querySelector('.drawer-user-name');
+    const subEl = drawer.querySelector('.drawer-user-sub');
+    const badgeEl = document.getElementById('drawer-sync-badge');
+    if(cloud.user) {
+      const fullName = cloudUserLabel(cloud.user);
+      const displayName = cloud.user.displayName || (cloud.user.email ? cloud.user.email.split('@')[0] : fullName);
+      const initial = fullName.trim().charAt(0).toUpperCase() || '👤';
+      if(avatarEl) avatarEl.textContent = initial;
+      if(nameEl) nameEl.textContent = displayName;
+      if(subEl) subEl.textContent = cloud.user.email || 'Signed in';
+      if(badgeEl) badgeEl.textContent = `${label.icon} ${label.text}`;
+    } else {
+      if(avatarEl) avatarEl.textContent = '👤';
+      if(nameEl) nameEl.textContent = 'Guest Athlete';
+      if(subEl) subEl.textContent = 'Tap to Sign In';
+      if(badgeEl) badgeEl.textContent = '⚡ Local';
     }
   }
   renderCloudSettingsCard();
@@ -172,7 +193,12 @@ function renderCloudSettingsCard() {
   const cfgInput = document.getElementById('s-firebase-config');
   if(cfgInput && !cfgInput.dataset.touched) {
     const stored = localStorage.getItem('fitdash_firebase_config');
-    cfgInput.value = stored ? JSON.stringify(JSON.parse(stored), null, 2) : '';
+    if(stored) {
+      try { cfgInput.value = JSON.stringify(JSON.parse(stored), null, 2); }
+      catch(_) { cfgInput.value = stored; }
+    } else {
+      cfgInput.value = '';
+    }
   }
   const cfgNote = document.getElementById('firebase-config-source');
   if(cfgNote) {
@@ -208,6 +234,8 @@ function setAuthMessage(msg, kind = 'info') {
   if(!el) return;
   el.textContent = msg;
   el.dataset.kind = kind;
+  el.classList.toggle('error', Boolean(msg) && kind === 'error');
+  el.classList.toggle('success', Boolean(msg) && kind === 'success');
   el.style.display = msg ? 'block' : 'none';
 }
 
@@ -264,12 +292,16 @@ function friendlyAuthError(err) {
 
 async function withAuthBusy(fn) {
   const modal = document.getElementById('auth-modal');
-  modal.classList.add('busy');
-  modal.querySelectorAll('button, input').forEach(el => { el.disabled = true; });
+  if(modal) {
+    modal.classList.add('busy', 'auth-busy');
+    modal.querySelectorAll('button, input').forEach(el => { el.disabled = true; });
+  }
   try { return await fn(); }
   finally {
-    modal.classList.remove('busy');
-    modal.querySelectorAll('button, input').forEach(el => { el.disabled = false; });
+    if(modal) {
+      modal.classList.remove('busy', 'auth-busy');
+      modal.querySelectorAll('button, input').forEach(el => { el.disabled = false; });
+    }
   }
 }
 
@@ -589,6 +621,27 @@ function mergePRs(local, remote) {
   return out;
 }
 
+function mergeByDateArray(local, remote) {
+  const out = {};
+  const dates = new Set([...Object.keys(remote || {}), ...Object.keys(local || {})]);
+  const sig = e => `${(e && e.time) || ''}|${(e && e.name) || ''}|${(e && e.calories) || 0}|${(e && e.grams) || 0}|${(e && e.source) || ''}`;
+  dates.forEach(date => {
+    const rList = Array.isArray(remote && remote[date]) ? remote[date] : [];
+    const lList = Array.isArray(local && local[date]) ? local[date] : [];
+    const seen = new Set();
+    const merged = [];
+    [...rList, ...lList].forEach(entry => {
+      if(!entry || typeof entry !== 'object') return;
+      const k = sig(entry);
+      if(seen.has(k)) return;
+      seen.add(k);
+      merged.push(entry);
+    });
+    if(merged.length) out[date] = merged;
+  });
+  return out;
+}
+
 // Combine one key that another device changed. Returns the raw string to keep (and upload).
 function mergeSyncKey(key, localRaw, cloudRaw, ctx) {
   if(cloudRaw === undefined || cloudRaw === null) return localRaw;
@@ -607,6 +660,7 @@ function mergeSyncKey(key, localRaw, cloudRaw, ctx) {
   const listOpts = { tomb: ctx.tomb || {}, preferRemote: ctx.firstSyncOnDevice };
   if(rule === 'byId' && Array.isArray(local) && Array.isArray(remote)) return JSON.stringify(mergeById(local, remote, listOpts));
   if(rule === 'byDate' && Array.isArray(local) && Array.isArray(remote)) return JSON.stringify(mergeByDate(local, remote, listOpts));
+  if(rule === 'byDateArray' && local && remote && typeof local === 'object' && typeof remote === 'object' && !Array.isArray(local) && !Array.isArray(remote)) return JSON.stringify(mergeByDateArray(local, remote));
   if(rule === 'byKey' && typeof local === 'object' && typeof remote === 'object' && !Array.isArray(local)) return JSON.stringify({ ...remote, ...local });
   if(rule === 'maxPR' && typeof local === 'object' && typeof remote === 'object') return JSON.stringify(mergePRs(local, remote));
   // Settings-like keys: on a device's first sign-in the account copy wins; afterwards the newer edit wins.
@@ -639,12 +693,27 @@ async function reauthenticateForDeletion(user) {
   const a = cloud.sdk.auth;
   const providers = (user.providerData || []).map(p => p.providerId);
   if(providers.includes('google.com')) {
-    await a.reauthenticateWithPopup(user, new a.GoogleAuthProvider());
-    return;
+    const provider = new a.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    if(isNativeAppShell()) {
+      await a.reauthenticateWithRedirect(user, provider);
+      return 'redirect';
+    }
+    try {
+      await a.reauthenticateWithPopup(user, provider);
+      return 'done';
+    } catch(err) {
+      if(['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/web-storage-unsupported'].includes(err && err.code)) {
+        await a.reauthenticateWithRedirect(user, provider);
+        return 'redirect';
+      }
+      throw err;
+    }
   }
   const password = prompt(`For security, enter the password for ${user.email} to delete your account:`);
   if(!password) throw Object.assign(new Error('Account deletion was cancelled.'), { code: 'fitdash/cancelled' });
   await a.reauthenticateWithCredential(user, a.EmailAuthProvider.credential(user.email, password));
+  return 'done';
 }
 
 async function deleteCloudData(uid) {
@@ -669,13 +738,23 @@ async function cloudDeleteAccount() {
   clearTimeout(cloud.pushTimer);
   let cloudDocDeleted = false;
   try {
+    const lastSignInMs = Date.parse((user.metadata && user.metadata.lastSignInTime) || '');
+    if(!Number.isFinite(lastSignInMs) || (Date.now() - lastSignInMs > 4 * 60 * 1000)) {
+      const reauth = await reauthenticateForDeletion(user);
+      if(reauth === 'redirect') {
+        cloud.deleting = false;
+        if(btn) { btn.disabled = false; btn.textContent = '🗑️ Delete Account & All Cloud/Local Data'; }
+        return;
+      }
+    }
     await deleteCloudData(user.uid);
     cloudDocDeleted = true;
     try {
       await cloud.sdk.auth.deleteUser(user);
     } catch(err) {
       if(err.code !== 'auth/requires-recent-login') throw err;
-      await reauthenticateForDeletion(user);
+      const reauth = await reauthenticateForDeletion(user);
+      if(reauth === 'redirect') return;
       await cloud.sdk.auth.deleteUser(user);
     }
     const keep = ['fitdash_firebase_config', 'fitdash_theme'];

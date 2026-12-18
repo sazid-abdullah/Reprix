@@ -45,6 +45,7 @@ function _isShown(el) {
 const _backModals = [
   ['form-guide-modal', () => closeFormGuide()],
   ['swap-modal',       () => closeSwapModal()],
+  ['move-modal',       el => { el.style.display = 'none'; }],
   ['share-modal',      () => closeShareCard()],
   ['auth-modal',       () => closeAuthModal()],
   ['privacy-modal',    () => closePrivacyModal()],
@@ -64,8 +65,12 @@ function handleAppBack() {
 
       // Ensure AI bubble gets correctly shown when a modal is closed by a back button (or generic loop).
       if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
-        const aiBubble = document.getElementById('ai-chat-bubble');
-        if (aiBubble) aiBubble.style.display = 'flex';
+        const woOverlay = document.getElementById('workout-overlay');
+        const aiPanel = document.getElementById('ai-chat-panel');
+        if (!_isShown(woOverlay) && !(aiPanel && aiPanel.classList.contains('open'))) {
+          const aiBubble = document.getElementById('ai-chat-bubble');
+          if (aiBubble) aiBubble.style.display = 'flex';
+        }
       }
       return true;
     }
@@ -144,7 +149,7 @@ function showPage(id) {
   if(id === 'progress') { renderProgress(); renderBodyComp(); }
   if(id === 'training') { renderTrainingHistory(); renderTrainingReminder(); }
   if(id === 'settings') { renderSettings(); }
-  if(id === 'nutrition') { renderNutrition(); renderCalorieTracker(); }
+  if(id === 'nutrition') { renderNutrition(); }
   if(id === 'dashboard') { renderDashboard(); renderCalorieTracker(); }
 
   // Hide AI chat bubble (meal plan) on Training and Settings tabs so it doesn't block UI
@@ -298,6 +303,36 @@ function calcStreak() {
 // ══ WEIGHT CHART ══════════════════════════════════════════════
 let weightChart = null;
 
+function getChartTheme() {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+  const pick = (name, darkFb, lightFb) => {
+    const val = cs ? cs.getPropertyValue(name).trim() : '';
+    return val || (isLight ? (lightFb || darkFb) : darkFb);
+  };
+  return {
+    isLight,
+    red:    pick('--red',    '#e63946'),
+    orange: pick('--orange', '#ff6b35'),
+    blue:   pick('--blue',   '#60a5fa'),
+    green:  pick('--green',  '#4ade80'),
+    yellow: pick('--yellow', '#fbbf24'),
+    border: pick('--border', '#2a2a3c', '#d0d0dd'),
+    muted:  pick('--muted',  '#7070a0', '#6b6b8a'),
+    text:   pick('--text',   '#e8e8f2', '#1a1a2e'),
+    bg:     pick('--bg',     '#08080e', '#f5f5f8'),
+  };
+}
+
+function renderAllVisibleCharts() {
+  const progressPage = document.getElementById('page-progress');
+  if(!progressPage || !progressPage.classList.contains('active')) return;
+  renderWeightChart();
+  renderCircChart();
+  renderPRVolumeChart();
+  renderBFChart();
+}
+
 function renderWeightChart() {
   // Sort chronologically before slicing — both write paths keep the array in order
   // for fresh data, but localStorage loaded from an older/imported history may not be.
@@ -309,6 +344,7 @@ function renderWeightChart() {
   const data   = last7.map(w => w.val);
   const canvas = document.getElementById('weightChart');
   const ctx = canvas.getContext('2d');
+  const theme = getChartTheme();
 
   // Update accessible text summary for screen readers
   const desc = document.getElementById('weightChart-desc');
@@ -326,7 +362,7 @@ function renderWeightChart() {
 
   if(!data.length) {
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    ctx.fillStyle = '#7070a0';
+    ctx.fillStyle = theme.muted;
     ctx.font = '14px system-ui';
     ctx.textAlign = 'center';
     ctx.fillText('No weight data yet', canvas.width/2, 70);
@@ -349,17 +385,17 @@ function renderWeightChart() {
   const toY = v => pad.t + (H-pad.t-pad.b)*(1-(v-minV)/range);
 
   // Grid lines
-  ctx.strokeStyle = '#2a2a3c'; ctx.lineWidth=1;
+  ctx.strokeStyle = theme.border; ctx.lineWidth=1;
   [0,.25,.5,.75,1].forEach(f => {
     const y = pad.t + (H-pad.t-pad.b)*f;
     ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
     const val = (maxV - (maxV-minV)*f).toFixed(1);
-    ctx.fillStyle='#7070a0'; ctx.font='10px system-ui'; ctx.textAlign='right';
+    ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='right';
     ctx.fillText(val, pad.l-4, y+4);
   });
 
   // X labels
-  ctx.fillStyle='#7070a0'; ctx.font='10px system-ui'; ctx.textAlign='center';
+  ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='center';
   labels.forEach((l,i) => ctx.fillText(l, toX(i), H-4));
 
   // Gradient fill
@@ -374,13 +410,13 @@ function renderWeightChart() {
   // Line
   ctx.beginPath();
   data.forEach((v,i) => i===0 ? ctx.moveTo(toX(i),toY(v)) : ctx.lineTo(toX(i),toY(v)));
-  ctx.strokeStyle='#e63946'; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+  ctx.strokeStyle=theme.red; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
 
   // Dots
   data.forEach((v,i) => {
     ctx.beginPath(); ctx.arc(toX(i),toY(v),4,0,Math.PI*2);
-    ctx.fillStyle='#e63946'; ctx.fill();
-    ctx.strokeStyle='#08080e'; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle=theme.red; ctx.fill();
+    ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
   });
 }
 
@@ -449,7 +485,15 @@ function renderWeightHistory() {
 
 // ══ PROGRESS PAGE ════════════════════════════════════════════
 function renderProgress() {
-  renderDashboard();
+  const pSesEl = document.getElementById('p-sessions');
+  if(pSesEl) pSesEl.textContent = sessions.length;
+  const pStrEl = document.getElementById('p-streak');
+  if(pStrEl) pStrEl.textContent = calcStreak();
+  const pCalEl = document.getElementById('p-total-cals');
+  if(pCalEl) {
+    const tc = totalCalsBurned();
+    pCalEl.textContent = tc >= 1000 ? (tc/1000).toFixed(1)+'k' : tc;
+  }
   renderProgressSummary();
   renderWeekStreak();
   renderWeightChart();
@@ -1205,20 +1249,26 @@ async function testAIConnection() {
     return;
   }
   
-  // Temporarily override the config to test
-  const originalConfig = { ...aiConfig };
   const model = getSelectedModelValue();
   if (!model) {
     statusEl.textContent = 'Please select a model or enter a custom model ID.';
     statusEl.style.color = 'var(--red)';
     return;
   }
-  aiConfig = { ...originalConfig, provider: provider, model: model, apiKey: testKey, apiKeys: { [provider]: testKey } };
-  
+  const tempConfig = {
+    ...aiConfig,
+    provider,
+    model,
+    apiKeys: { ...(aiConfig.apiKeys || {}), [provider]: testKey }
+  };
+
   try {
-    const res = await callAIRequest([{ role: 'user', content: 'Say the exact word "SUCCESS" and nothing else.' }]);
+    const res = await callAIRequest(
+      [{ role: 'user', content: 'Say the exact word "SUCCESS" and nothing else.' }],
+      { config: tempConfig, apiKey: testKey }
+    );
     if (res && /\bSUCCESS\b/i.test(res)) {
-      const saved = originalConfig.provider === provider && originalConfig.model === model && (originalConfig.apiKeys || {})[provider] === testKey;
+      const saved = aiConfig.provider === provider && aiConfig.model === model && (aiConfig.apiKeys || {})[provider] === testKey;
       statusEl.textContent = 'Connection successful! \u2705' + (saved ? '' : ' Press Save AI Config to use this key and model in the app.');
       statusEl.style.color = 'var(--green)';
     } else {
@@ -1228,8 +1278,6 @@ async function testAIConnection() {
   } catch (err) {
     statusEl.textContent = 'Error: ' + err.message;
     statusEl.style.color = 'var(--red)';
-  } finally {
-    aiConfig = originalConfig;
   }
 }
 
@@ -1259,29 +1307,15 @@ function toggleApiKeyVis() {
 }
 
 // ── Data Export / Import ──────────────────────────────────
+const BACKUP_EXCLUDED_KEYS = ['fitdash_ai_config', 'fitdash_firebase_config', 'fitdash_sync_meta'];
+const MAX_BACKUP_IMPORT_BYTES = 5 * 1024 * 1024;
+
 function exportAllData() {
   const data = {};
   for(let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if(!k.startsWith('fitdash_')) continue;
-    try {
-      if(k === 'fitdash_ai_config') {
-        const raw = localStorage.getItem(k);
-        if(raw) {
-          const parsed = JSON.parse(raw);
-          if(parsed && parsed.apiKey && !parsed.storeKey) {
-            // Do not include raw API key in exported backup unless explicitly stored
-            parsed.apiKey = '[REDACTED]';
-          }
-          data[k] = JSON.stringify(parsed);
-        }
-        continue;
-      }
-      data[k] = localStorage.getItem(k);
-    } catch(err) {
-      // fallback: include raw value
-      data[k] = localStorage.getItem(k);
-    }
+    if(!k || !k.startsWith('fitdash_') || BACKUP_EXCLUDED_KEYS.includes(k)) continue;
+    data[k] = localStorage.getItem(k);
   }
   const blob = new Blob([JSON.stringify(data, null, 2)], { type:'application/json' });
   const url = URL.createObjectURL(blob);
@@ -1294,20 +1328,34 @@ function exportAllData() {
 function importAllData(event) {
   const file = event.target.files[0];
   if(!file) return;
+  if(file.size > MAX_BACKUP_IMPORT_BYTES) {
+    alert(`Backup file is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is ${MAX_BACKUP_IMPORT_BYTES / (1024 * 1024)} MB.`);
+    event.target.value = '';
+    return;
+  }
   const reader = new FileReader();
   reader.onload = function(e) {
     try {
       const data = JSON.parse(e.target.result);
-      if(typeof data !== 'object') throw new Error('Invalid format');
-      if(!confirm(`Import ${Object.keys(data).length} data keys? This will overwrite your current data.`)) return;
-      Object.entries(data).forEach(([k, v]) => {
-        if(k.startsWith('fitdash_')) {
-          // Export stores raw localStorage strings (already JSON-stringified).
-          // save() will JSON.stringify again, so parse first to restore the original value.
-          let parsed = v;
+      if(!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid format');
+      if(data.encrypted === true || (data.iv && data.ciphertext)) {
+        alert('This appears to be an encrypted backup file and cannot be imported directly. Please import an unencrypted FitDash JSON backup.');
+        return;
+      }
+      const importable = Object.entries(data).filter(([k]) => k.startsWith('fitdash_') && !BACKUP_EXCLUDED_KEYS.includes(k));
+      if(importable.length === 0) {
+        alert('No importable FitDash data keys were found in this backup file.');
+        return;
+      }
+      if(!confirm(`Import ${importable.length} data keys? This will overwrite your current data.`)) return;
+      importable.forEach(([k, v]) => {
+        // Export stores raw localStorage strings (already JSON-stringified).
+        // save() will JSON.stringify again, so parse first to restore the original value.
+        let parsed = v;
+        if(typeof v === 'string') {
           try { parsed = JSON.parse(v); } catch(_) { /* v is a plain string, use as-is */ }
-          save(k, parsed);
         }
+        save(k, parsed);
       });
       // run migrations after import
       try { migrateStorage(); } catch(_) {}
@@ -1661,7 +1709,7 @@ function logBodyComp() {
   if(waist <= neck) { alert('Waist must be larger than neck circumference.'); return; }
 
   const bf = Math.round(calcNavyBF(waist, neck, hip, height, gender) * 10) / 10;
-  if(bf < 2 || bf > 60) { alert('Calculated body fat seems unrealistic. Check your measurements.'); return; }
+  if(!Number.isFinite(bf) || bf < 2 || bf > 60) { alert('Calculated body fat seems unrealistic. Check your measurements.'); return; }
   const leanMass = Math.round(weight * (1 - bf/100) * 10) / 10;
   const fatMass  = Math.round(weight * (bf/100) * 10) / 10;
 
@@ -1767,7 +1815,8 @@ function renderBodyComp() {
   if(userGoals.targetBF && goalWrap) {
     goalWrap.style.display = '';
     const startBF = bodyComp[0].bf;
-    const progress = Math.min(100, Math.max(0, Math.round(((startBF - latest.bf) / (startBF - userGoals.targetBF)) * 100)));
+    const denom = startBF - userGoals.targetBF;
+    const progress = denom === 0 ? (latest.bf <= userGoals.targetBF ? 100 : 0) : Math.min(100, Math.max(0, Math.round(((startBF - latest.bf) / denom) * 100)));
     goalWrap.innerHTML = `
       <div class="goal-progress-labels">
         <span>Current: ${latest.bf}%</span><span>Target: ${userGoals.targetBF}%</span>
@@ -1834,6 +1883,7 @@ function clearCircHistory() {
   circHistory = [];
   save('fitdash_circ', circHistory);
   renderCircHistory();
+  renderCircChart();
 }
 
 function renderCircHistory() {
@@ -1922,6 +1972,7 @@ function deleteCircEntry(date) {
   circHistory = circHistory.filter(e => e.date !== date);
   save('fitdash_circ', circHistory);
   renderCircHistory();
+  renderCircChart();
 }
 
 function renderCircChart() {
@@ -1929,13 +1980,14 @@ function renderCircChart() {
   if(!canvas) return;
   const desc = document.getElementById('circChart-desc');
   const ctx = canvas.getContext('2d');
+  const theme = getChartTheme();
   const sorted = [...circHistory].sort((a,b) => a.date.localeCompare(b.date)).slice(-7);
   const labels = sorted.map(e => parseLocalDate(e.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
   const parts = [
-    { id:'waist', label:'Waist', color:'var(--red)' },
-    { id:'hips', label:'Hips', color:'var(--orange)' },
-    { id:'chest', label:'Chest', color:'var(--blue)' },
-    { id:'shoulders', label:'Shoulders', color:'var(--green)' }
+    { id:'waist', label:'Waist', color: theme.red },
+    { id:'hips', label:'Hips', color: theme.orange },
+    { id:'chest', label:'Chest', color: theme.blue },
+    { id:'shoulders', label:'Shoulders', color: theme.green }
   ];
   const datasets = parts.map(p => ({ ...p, values: sorted.map(entry => entry[p.id] != null ? entry[p.id] : null) }));
   const nonEmpty = datasets.filter(ds => ds.values.some(v => v !== null));
@@ -1949,7 +2001,7 @@ function renderCircChart() {
   ctx.clearRect(0,0,W,H);
 
   if(!nonEmpty.length) {
-    ctx.fillStyle = '#7070a0';
+    ctx.fillStyle = theme.muted;
     ctx.font = '14px system-ui';
     ctx.textAlign = 'center';
     ctx.fillText('Add measurements to see circumference trends', W/2, H/2);
@@ -1957,23 +2009,55 @@ function renderCircChart() {
     return;
   }
 
+  ctx.font = '11px system-ui';
+  const pad = {l:42,r:20,t:26,b:34};
+  const titleText = 'Circumference (cm)';
+  const titleW = ctx.measureText(titleText).width;
+  const legendGap = 12;
+  const legendItems = nonEmpty.map(ds => ({
+    label: ds.label,
+    color: ds.color,
+    width: 14 + ctx.measureText(ds.label).width
+  }));
+  const totalInlineW = legendItems.reduce((sum, it) => sum + it.width, 0) + Math.max(0, legendItems.length - 1) * legendGap;
+  const legendPositions = [];
+  if(pad.l + titleW + 16 + totalInlineW <= W - pad.r) {
+    let lx = W - pad.r - totalInlineW;
+    legendItems.forEach(it => {
+      legendPositions.push({ ...it, x: lx, y: 16 });
+      lx += it.width + legendGap;
+    });
+  } else {
+    let lx = pad.l;
+    let ly = 30;
+    legendItems.forEach(it => {
+      if(lx > pad.l && lx + it.width > W - pad.r) {
+        lx = pad.l;
+        ly += 15;
+      }
+      legendPositions.push({ ...it, x: lx, y: ly });
+      lx += it.width + legendGap;
+    });
+    pad.t = ly + 10;
+  }
+
   const allValues = nonEmpty.flatMap(ds => ds.values.filter(v => v !== null));
   const minV = Math.min(...allValues) - 2;
   const maxV = Math.max(...allValues) + 2;
-  const pad = {l:42,r:20,t:26,b:34};
+  const range = maxV - minV || 1;
   const toX = i => pad.l + (W-pad.l-pad.r)*(labels.length > 1 ? i/(labels.length-1) : 0.5);
-  const toY = v => pad.t + (H-pad.t-pad.b)*(1 - (v-minV)/(maxV-minV));
+  const toY = v => pad.t + (H-pad.t-pad.b)*(1 - (v-minV)/range);
 
-  ctx.strokeStyle = '#2a2a3c'; ctx.lineWidth = 1;
+  ctx.strokeStyle = theme.border; ctx.lineWidth = 1;
   [0,.25,.5,.75,1].forEach(f => {
     const y = pad.t + (H-pad.t-pad.b)*f;
     ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    ctx.fillStyle = '#7070a0'; ctx.font = '10px system-ui'; ctx.textAlign = 'right';
+    ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'right';
     ctx.fillText((maxV - (maxV-minV)*f).toFixed(1), pad.l-6, y+4);
   });
 
-  ctx.fillStyle = '#7070a0'; ctx.font = '10px system-ui'; ctx.textAlign = 'center';
-  labels.forEach((label,i) => ctx.fillText(label, toX(i), H-10));
+  ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'center';
+  labels.forEach((label,i) => ctx.fillText(label, toX(i), H-14));
 
   nonEmpty.forEach(ds => {
     ctx.beginPath();
@@ -1991,20 +2075,19 @@ function renderCircChart() {
       const x = toX(i);
       const y = toY(v);
       ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle = ds.color; ctx.fill();
-      ctx.strokeStyle = '#08080e'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.strokeStyle = theme.bg; ctx.lineWidth = 2; ctx.stroke();
     });
   });
 
-  ctx.fillStyle = '#e8e8f2'; ctx.font = '11px system-ui'; ctx.textAlign = 'left';
-  ctx.fillText('Circumference (cm)', pad.l, pad.t - 10);
-  ctx.fillText('Date', W/2, H - 4);
+  ctx.fillStyle = theme.text; ctx.font = '11px system-ui'; ctx.textAlign = 'left';
+  ctx.fillText(titleText, pad.l, 16);
+  ctx.textAlign = 'center';
+  ctx.fillText('Date', W/2, H - 3);
+  ctx.textAlign = 'left';
 
-  let legendX = W - pad.r - 120;
-  const legendY = pad.t - 10;
-  nonEmpty.forEach(ds => {
-    ctx.fillStyle = ds.color; ctx.fillRect(legendX, legendY - 8, 10, 10);
-    ctx.fillStyle = '#e8e8f2'; ctx.fillText(ds.label, legendX + 14, legendY);
-    legendX += 70;
+  legendPositions.forEach(item => {
+    ctx.fillStyle = item.color; ctx.fillRect(item.x, item.y - 8, 10, 10);
+    ctx.fillStyle = theme.text; ctx.fillText(item.label, item.x + 14, item.y);
   });
 
   if(desc) {
@@ -2017,19 +2100,22 @@ function renderPRVolumeChart() {
   const canvas = document.getElementById('prChart');
   if(!canvas) return;
   const ctx = canvas.getContext('2d');
+  const theme = getChartTheme();
   const sorted = [...sessions].sort((a,b) => a.date.localeCompare(b.date)).slice(-10);
   const labels = sorted.map(s => parseLocalDate(s.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
   const volume = sorted.map(s => s.volumeKg || 0);
   const duration = sorted.map(s => s.durationSecs ? Math.round(s.durationSecs/60) : null);
   const maxWeight = sorted.map(s => {
-    const weights = Object.values(s.exercises || {}).flatMap(setObj => Object.values(setObj)).map(parseWeightFromSetStr).filter(v => v !== null);
-    return weights.length ? Math.max(...weights) : 0;
+    const sessionWeights = typeof setsFromSession === 'function'
+      ? setsFromSession(s).map(set => set.weight).filter(w => w > 0)
+      : [];
+    return sessionWeights.length ? Math.max(...sessionWeights) : 0;
   });
 
   const prDescEl = document.getElementById('prChart-desc');
   if(!sorted.length || (volume.every(v => v === 0) && duration.every(v => v === null) && maxWeight.every(v => v === 0))) {
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    ctx.fillStyle = '#7070a0';
+    ctx.fillStyle = theme.muted;
     ctx.font = '14px system-ui';
     ctx.textAlign = 'center';
     ctx.fillText('Log workouts to see volume, PR and duration trends', canvas.width/2, 90);
@@ -2057,17 +2143,17 @@ function renderPRVolumeChart() {
   const toYWt = v => pad.t + (H-pad.t-pad.b)*(1 - v/wtRange);
   const toYDur = v => pad.t + (H-pad.t-pad.b)*(1 - v/durRange);
 
-  ctx.strokeStyle = '#2a2a3c'; ctx.lineWidth = 1;
+  ctx.strokeStyle = theme.border; ctx.lineWidth = 1;
   [0,.25,.5,.75,1].forEach(f => {
     const y = pad.t + (H-pad.t-pad.b)*f;
     ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    ctx.fillStyle = '#7070a0'; ctx.font = '10px system-ui'; ctx.textAlign = 'right';
+    ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'right';
     ctx.fillText(Math.round((1-f)*volRange), pad.l-6, y+4);
     ctx.textAlign = 'left';
     ctx.fillText(Math.round((1-f)*durRange) + 'm', W-pad.r+6, y+4);
   });
 
-  ctx.fillStyle = '#7070a0'; ctx.font = '10px system-ui'; ctx.textAlign = 'center';
+  ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'center';
   labels.forEach((label,i) => ctx.fillText(label, toX(i), H-10));
 
   ctx.beginPath();
@@ -2075,14 +2161,14 @@ function renderPRVolumeChart() {
     const x=toX(i); const y=toYVol(v);
     i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
   });
-  ctx.strokeStyle='rgba(96,165,250,0.95)'; ctx.lineWidth=2.5; ctx.stroke();
+  ctx.strokeStyle=theme.blue; ctx.lineWidth=2.5; ctx.stroke();
 
   ctx.beginPath();
   maxWeight.forEach((v,i)=>{
     const x=toX(i); const y=toYWt(v);
     i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
   });
-  ctx.strokeStyle='rgba(74,222,128,0.95)'; ctx.lineWidth=2.5; ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle=theme.green; ctx.lineWidth=2.5; ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
 
   ctx.beginPath();
   duration.forEach((v,i)=>{
@@ -2090,21 +2176,21 @@ function renderPRVolumeChart() {
     const x=toX(i); const y=toYDur(v);
     i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
   });
-  ctx.strokeStyle='rgba(251,191,36,0.95)'; ctx.lineWidth=2.5; ctx.stroke();
+  ctx.strokeStyle=theme.yellow; ctx.lineWidth=2.5; ctx.stroke();
 
   volume.forEach((v,i)=>{
     const x=toX(i); const y=toYVol(v);
-    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle='rgba(96,165,250,1)'; ctx.fill(); ctx.strokeStyle='#08080e'; ctx.lineWidth=2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle=theme.blue; ctx.fill(); ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
   });
 
-  maxWeight.forEach((v,i)=>{ if(v===0) return; const x=toX(i); const y=toYWt(v); ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle='rgba(74,222,128,1)'; ctx.fill(); ctx.strokeStyle='#08080e'; ctx.lineWidth=2; ctx.stroke(); });
-  duration.forEach((v,i)=>{ if(v===null) return; const x=toX(i); const y=toYDur(v); ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle='rgba(251,191,36,1)'; ctx.fill(); ctx.strokeStyle='#08080e'; ctx.lineWidth=2; ctx.stroke(); });
+  maxWeight.forEach((v,i)=>{ if(v===0) return; const x=toX(i); const y=toYWt(v); ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle=theme.green; ctx.fill(); ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke(); });
+  duration.forEach((v,i)=>{ if(v===null) return; const x=toX(i); const y=toYDur(v); ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle=theme.yellow; ctx.fill(); ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke(); });
 
-  ctx.fillStyle='#e8e8f2'; ctx.font='11px system-ui'; ctx.textAlign='left'; ctx.fillText('Volume (kg)', pad.l, pad.t - 12);
+  ctx.fillStyle=theme.text; ctx.font='11px system-ui'; ctx.textAlign='left'; ctx.fillText('Volume (kg)', pad.l, pad.t - 12);
   ctx.fillText('Weight / Duration', pad.l + 130, pad.t - 12);
-  ctx.fillStyle='rgba(96,165,250,1)'; ctx.fillRect(W - pad.r - 150, pad.t - 18, 10, 10); ctx.fillStyle='#e8e8f2'; ctx.fillText('Volume (kg)', W - pad.r - 134, pad.t - 8);
-  ctx.fillStyle='rgba(74,222,128,1)'; ctx.fillRect(W - pad.r - 70, pad.t - 18, 10, 10); ctx.fillStyle='#e8e8f2'; ctx.fillText('Max weight (kg)', W - pad.r - 54, pad.t - 8);
-  ctx.fillStyle='rgba(251,191,36,1)'; ctx.fillRect(W - pad.r - 150, pad.t + 2, 10, 10); ctx.fillStyle='#e8e8f2'; ctx.fillText('Duration (mins)', W - pad.r - 134, pad.t + 12);
+  ctx.fillStyle=theme.blue; ctx.fillRect(W - pad.r - 150, pad.t - 18, 10, 10); ctx.fillStyle=theme.text; ctx.fillText('Volume (kg)', W - pad.r - 134, pad.t - 8);
+  ctx.fillStyle=theme.green; ctx.fillRect(W - pad.r - 70, pad.t - 18, 10, 10); ctx.fillStyle=theme.text; ctx.fillText('Max weight (kg)', W - pad.r - 54, pad.t - 8);
+  ctx.fillStyle=theme.yellow; ctx.fillRect(W - pad.r - 150, pad.t + 2, 10, 10); ctx.fillStyle=theme.text; ctx.fillText('Duration (mins)', W - pad.r - 134, pad.t + 12);
   // Accessible summary for screen readers
   if(prDescEl) {
     const latestVol = volume.length ? volume[volume.length-1] : 0;
@@ -2119,6 +2205,7 @@ function renderBFChart() {
   const canvas = document.getElementById('bfChart');
   if(!canvas) return;
   const ctx = canvas.getContext('2d');
+  const theme = getChartTheme();
   const sorted = [...bodyComp].sort((a,b) => a.date.localeCompare(b.date)).slice(-10);
   const data = sorted.map(e => e.bf);
   const labels = sorted.map(e => parseLocalDate(e.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
@@ -2146,14 +2233,14 @@ function renderBFChart() {
   const toY = v => pad.t + (H-pad.t-pad.b)*(1-(v-minV)/range);
 
   // Grid
-  ctx.strokeStyle = '#2a2a3c'; ctx.lineWidth=1;
+  ctx.strokeStyle = theme.border; ctx.lineWidth=1;
   [0,.5,1].forEach(f => {
     const y = pad.t + (H-pad.t-pad.b)*f;
     ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    ctx.fillStyle='#7070a0'; ctx.font='10px system-ui'; ctx.textAlign='right';
+    ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='right';
     ctx.fillText((maxV-(maxV-minV)*f).toFixed(1)+'%', pad.l-4, y+4);
   });
-  ctx.fillStyle='#7070a0'; ctx.font='10px system-ui'; ctx.textAlign='center';
+  ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='center';
   labels.forEach((l,i) => ctx.fillText(l, toX(i), H-4));
 
   // Gradient fill
@@ -2166,23 +2253,23 @@ function renderBFChart() {
   // Line
   ctx.beginPath();
   data.forEach((v,i) => i===0 ? ctx.moveTo(toX(i),toY(v)) : ctx.lineTo(toX(i),toY(v)));
-  ctx.strokeStyle='#ff6b35'; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+  ctx.strokeStyle=theme.orange; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
 
   // Dots
   data.forEach((v,i) => {
     ctx.beginPath(); ctx.arc(toX(i),toY(v),4,0,Math.PI*2);
-    ctx.fillStyle='#ff6b35'; ctx.fill();
-    ctx.strokeStyle=document.documentElement.dataset.theme==='light'?'#f5f5f8':'#08080e'; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle=theme.orange; ctx.fill();
+    ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
   });
 
   // Target line
   if(userGoals.targetBF && userGoals.targetBF >= minV && userGoals.targetBF <= maxV) {
     const ty = toY(userGoals.targetBF);
     ctx.setLineDash([5,5]);
-    ctx.strokeStyle='#4ade80'; ctx.lineWidth=1;
+    ctx.strokeStyle=theme.green; ctx.lineWidth=1;
     ctx.beginPath(); ctx.moveTo(pad.l,ty); ctx.lineTo(W-pad.r,ty); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle='#4ade80'; ctx.font='10px system-ui'; ctx.textAlign='left';
+    ctx.fillStyle=theme.green; ctx.font='10px system-ui'; ctx.textAlign='left';
     ctx.fillText('Target', W-pad.r-35, ty-5);
   }
 }

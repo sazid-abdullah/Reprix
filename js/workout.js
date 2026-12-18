@@ -307,7 +307,8 @@ function promptMoveExercise(code) {
   if (!modal) {
     modal = document.createElement('div');
     modal.id = 'move-modal';
-    modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.8);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;backdrop-filter:blur(5px);';
+    modal.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.82);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;';
+    modal.addEventListener('click', e => { if (e.target === modal) modal.style.display = 'none'; });
     document.body.appendChild(modal);
   }
   
@@ -318,10 +319,10 @@ function promptMoveExercise(code) {
       <p style="font-size:13px;color:var(--muted);margin-bottom:20px;text-align:center;">Where do you want to move <strong>${escapeHtml(code)}</strong>?</p>
       
       <div style="display:grid;grid-template-columns:1fr;gap:10px;">
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" data-move-target="A">Block A (Legs & Calves)</button>
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" data-move-target="B">Block B (Back & Chest)</button>
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ffffff;border:1px solid #353548;border-radius:8px;cursor:pointer;" data-move-target="C">Block C (Full Body Circuit)</button>
-        <button class="btn-secondary" style="padding:12px;font-size:14px;background:#111118;color:#ff6b35;border:1px solid #ff6b35;border-radius:8px;cursor:pointer;" data-move-target="🛠️">Custom Pool 🛠️</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:var(--surface);color:var(--text);border:1px solid var(--border2);border-radius:8px;cursor:pointer;" data-move-target="A">Block A (Legs & Calves)</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:var(--surface);color:var(--text);border:1px solid var(--border2);border-radius:8px;cursor:pointer;" data-move-target="B">Block B (Back & Chest)</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:var(--surface);color:var(--text);border:1px solid var(--border2);border-radius:8px;cursor:pointer;" data-move-target="C">Block C (Full Body Circuit)</button>
+        <button class="btn-secondary" style="padding:12px;font-size:14px;background:var(--surface);color:var(--orange);border:1px solid var(--orange);border-radius:8px;cursor:pointer;" data-move-target="🛠️">Custom Pool 🛠️</button>
       </div>
     </div>
   `;
@@ -346,7 +347,7 @@ function executeMove(code, target) {
  */
 const PR_KEY_MAP = (() => {
   const map = {};
-  getFullWorkoutPlan().forEach(block => {
+  [...WORKOUT_PLAN, ...GYM_WORKOUT_PLAN].forEach(block => {
     block.exercises.forEach(ex => {
       // Find the EXERCISES entry whose code suffix matches, e.g. "(A1)"
       const match = EXERCISES.find(e => e.endsWith(`(${ex.code})`));
@@ -693,7 +694,8 @@ function renderWorkoutStep() {
     // completed log preview
     renderLogPreview();
   } catch(e) {
-    alert("RENDER ERROR: " + e.message + "\nStack: " + e.stack);
+    if(typeof FITDASH_DEBUG !== 'undefined' && FITDASH_DEBUG) console.error('fitdash: renderWorkoutStep failed', e);
+    alert('Could not display this workout step. Please close and restart the workout.');
     throw e; // rethrow so calling function knows it failed
   }
 }
@@ -1099,6 +1101,8 @@ document.addEventListener('keydown', e => {
   if(e.key !== 'Escape') return;
   const swapModal = document.getElementById('swap-modal');
   if (swapModal && swapModal.style.display === 'flex') { closeSwapModal(); return; }
+  const moveModal = document.getElementById('move-modal');
+  if (moveModal && moveModal.style.display === 'flex') { moveModal.style.display = 'none'; return; }
   // Priority order: exit panel → workout overlay → post-workout → pre-workout → recovery modal → log modal
   const exitPanel = document.getElementById('wo-exit-panel');
   if(exitPanel && exitPanel.classList.contains('open')) { toggleExitPanel(); return; }
@@ -1117,8 +1121,11 @@ document.addEventListener('keydown', e => {
 
   if (didClose) {
     if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
-      const aiBubble = document.getElementById('ai-chat-bubble');
-      if (aiBubble) aiBubble.style.display = 'flex';
+      const aiPanel = document.getElementById('ai-chat-panel');
+      if (!(woOverlay && woOverlay.style.display === 'block') && !(aiPanel && aiPanel.classList.contains('open'))) {
+        const aiBubble = document.getElementById('ai-chat-bubble');
+        if (aiBubble) aiBubble.style.display = 'flex';
+      }
     }
   }
 });
@@ -1176,10 +1183,13 @@ let _chartResizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(_chartResizeTimer);
   _chartResizeTimer = setTimeout(() => {
-    if(document.getElementById('page-progress').classList.contains('active')) {
+    if(typeof renderAllVisibleCharts === 'function') {
+      renderAllVisibleCharts();
+    } else if(document.getElementById('page-progress').classList.contains('active')) {
       renderWeightChart();
       renderCircChart();
       renderPRVolumeChart();
+      renderBFChart();
     }
   }, 150);   // 150 ms debounce — fast enough to feel instant, avoids mid-drag thrashing
 });
@@ -1262,14 +1272,14 @@ function renderTrainingBlocks(cfg) {
             <div class="ex-actions">
               <button class="form-chip-btn" onclick="openFormGuideByCode(this.dataset.code)" data-code="${escapeHtml(ex.code)}" aria-label="Form and muscles for ${escapeHtml(ex.name)}">${formTargetIcon()} Form &amp; Muscles</button>
               <button class="btn-ghost" style="padding:4px 8px;font-size:12px;border:1px solid var(--border);color:${isFavoriteExercise(ex.name) ? 'var(--yellow)' : 'var(--muted)'}" onclick="toggleFavoriteExercise(this.dataset.ex)" data-ex="${escapeHtml(ex.name)}" title="Pin to dashboard Quick Log" aria-label="Pin ${escapeHtml(ex.name)} to Quick Log">${isFavoriteExercise(ex.name) ? '★' : '☆'}</button>
-              ${ex._isCustom ? '' : `<button class="btn-ghost" style="padding:4px 8px;font-size:12px;color:var(--text);border:1px solid var(--border);" onclick="openSwapModal('${ex.code}')" title="Swap for an alternative (e.g. equipment unavailable)" aria-label="Swap ${escapeHtml(ex.name)}">🔁 Swap</button>`}
-              <button class="btn-ghost" style="padding:4px 8px;font-size:12px;color:var(--text);border:1px solid var(--border);" onclick="promptMoveExercise('${ex.code}')">⇄ Move</button>
+              ${ex._isCustom ? '' : `<button class="btn-ghost" style="padding:4px 8px;font-size:12px;color:var(--text);border:1px solid var(--border);" data-code="${escapeHtml(ex.code)}" onclick="openSwapModal(this.dataset.code)" title="Swap for an alternative (e.g. equipment unavailable)" aria-label="Swap ${escapeHtml(ex.name)}">🔁 Swap</button>`}
+              <button class="btn-ghost" style="padding:4px 8px;font-size:12px;color:var(--text);border:1px solid var(--border);" data-code="${escapeHtml(ex.code)}" onclick="promptMoveExercise(this.dataset.code)">⇄ Move</button>
               ${ex._isCustom && block.id === '🛠️' ? `<button class="btn-ghost" style="padding:4px 8px;font-size:12px;color:var(--red);border:1px solid var(--border);" onclick="deleteCustomExercise(${ex._id})">✕</button>` : ''}
             </div>
           </div>
         `).join('')}
       </div>
-      ${block.id === '🛠️' ? `<button class="btn-secondary" style="margin-top:12px;width:100%" onclick="showPage('settings')">+ Create Unique Exercise</button>` : ''}
+      ${block.id === '🛠️' ? `<button class="btn-secondary" style="margin-top:12px;width:100%" onclick="openCustomExerciseForm()">+ Create Unique Exercise</button>` : ''}
       <div class="sets-grid" id="sets-grid-${block.id}">${cfg.gridHTML(isCircuit)}</div>
       <div class="rest-note" id="rest-note-${block.id}">${cfg.note(block.id)}</div>
     </div>
@@ -1290,15 +1300,32 @@ renderTrainingHistory();
 
 // ══ CUSTOM EXERCISES ════════════════════════════════════════
 
+function openCustomExerciseForm() {
+  const form = document.getElementById('add-custom-ex-form');
+  if(!form) return;
+  form.style.display = 'block';
+  if(form.previousElementSibling && form.previousElementSibling.tagName === 'BUTTON') {
+    form.previousElementSibling.style.display = 'none';
+  }
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const nameEl = document.getElementById('cx-name');
+  if(nameEl && typeof nameEl.focus === 'function') {
+    try { nameEl.focus({ preventScroll: true }); } catch(_) {}
+  }
+}
+
 function saveCustomExercise() {
-  const name = document.getElementById('cx-name').value.trim();
-  const muscle = document.getElementById('cx-muscle').value.trim();
-  const tips = document.getElementById('cx-tips').value.trim();
+  const nameEl = document.getElementById('cx-name');
+  const muscleEl = document.getElementById('cx-muscle');
+  const tipsEl = document.getElementById('cx-tips');
+  const name = nameEl.value.trim();
+  const muscle = muscleEl.value.trim();
+  const tips = tipsEl.value.trim();
   const block = document.getElementById('cx-block').value;
   
   if(!name || !muscle || !tips) { alert('Name, Muscle, and Tips are required.'); return; }
   
-  // Auto-generate code
+  // Auto-generate non-colliding code
   let targetBlock = block;
   if(block === 'NEW') {
     const existingBlocks = new Set(['A','B','C', ...customExercises.map(cx => cx.block)]);
@@ -1309,12 +1336,29 @@ function saveCustomExercise() {
   
   const existingInBlock = customExercises.filter(cx => cx.block === targetBlock);
   const baseCount = (targetBlock === 'A' ? 2 : targetBlock === 'B' ? 3 : targetBlock === 'C' ? 6 : 0);
-  const exCode = targetBlock + (baseCount + existingInBlock.length + 1);
+  const existingNumericSuffixes = existingInBlock
+    .map(cx => {
+      const m = String(cx.code || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    })
+    .filter(Number.isFinite);
+  const exCode = targetBlock + (Math.max(baseCount, ...existingNumericSuffixes) + 1);
   
   const cx = { id: Date.now(), code: exCode, name, muscle, tips, block: targetBlock };
   customExercises.push(cx);
   save('fitdash_custom_ex', customExercises);
   _cachedFullPlanDeps = '';
+  nameEl.value = '';
+  muscleEl.value = '';
+  tipsEl.value = '';
+  const form = document.getElementById('add-custom-ex-form');
+  if(form) {
+    form.style.display = 'none';
+    if(form.previousElementSibling && form.previousElementSibling.tagName === 'BUTTON') {
+      form.previousElementSibling.style.display = 'block';
+    }
+  }
+  renderCustomExercises();
   if (document.getElementById('training-blocks-container')) renderTrainingBlocks(LEVEL_CONFIG[trainingLevel]);
 }
 
@@ -1354,7 +1398,7 @@ function renderCustomExercises() {
         </div>
         <div style="font-size:12px;color:var(--muted);margin-top:4px">${escapeHtml(cx.muscle)}</div>
       </div>
-      <div style="display:flex;gap:6px;align-items:center"><button class="form-chip-btn" onclick="openFormGuideByCode('${escapeHtml(cx.code)}')">${formTargetIcon()} Form</button><button class="del-btn" onclick="deleteCustomExercise(${cx.id})">×</button></div>
+      <div style="display:flex;gap:6px;align-items:center"><button class="form-chip-btn" data-code="${escapeHtml(cx.code)}" onclick="openFormGuideByCode(this.dataset.code)">${formTargetIcon()} Form</button><button class="del-btn" onclick="deleteCustomExercise(${cx.id})">×</button></div>
     </div>
   `).join('');
 }
@@ -1495,9 +1539,9 @@ function renderPRs() {
       <button class="pr-delete-btn del-btn del-btn-sm"
         title="Delete this PR"
         style="position:absolute;top:8px;right:8px">×</button>
-      <div class="pr-exname" style="padding-right:22px">${k}</div>
-      <div class="pr-value">${prs[k].weight} kg</div>
-      <div class="pr-date">${prs[k].date}</div>
+      <div class="pr-exname" style="padding-right:22px">${escapeHtml(k)}</div>
+      <div class="pr-value">${escapeHtml(prs[k].weight != null ? String(prs[k].weight) : '')} kg</div>
+      <div class="pr-date">${escapeHtml(prs[k].date != null ? String(prs[k].date) : '')}</div>
     </div>`).join('');
 
   // Delegated handler assigned via .onclick (not addEventListener) so repeated

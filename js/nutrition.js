@@ -357,6 +357,7 @@ function deleteFoodEntry(idx) {
   const today = getLocalDateStr();
   if(!calorieLog[today]) return;
   const deletedItem = calorieLog[today].splice(idx, 1)[0];
+  if (!deletedItem) return;
   save('fitdash_calorie_log', calorieLog);
   renderCalorieTracker();
   showUndoToast('Food entry deleted', () => {
@@ -634,7 +635,7 @@ function renderCalorieTracker() {
       <div style="display:flex;flex-wrap:wrap;gap:8px">${recentFoods.map(item => `
         <div class="recent-food-pill" style="display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:8px 10px;">
           <button class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${item.country}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
-          <button class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" onclick="removeRecentFood('${escapeHtml(item.name)}');event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood('${escapeHtml(item.name)}'); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
+          <button class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" data-name="${escapeHtml(item.name)}" onclick="removeRecentFood(this.dataset.name);event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood(this.dataset.name); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
         </div>`).join('')}</div>
     </div>`;
   }

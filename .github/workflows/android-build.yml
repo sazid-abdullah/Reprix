@@ -30,12 +30,16 @@ jobs:
           java-version: 21
 
       - name: Install Capacitor
-        run: |
-          npm install --no-audit --no-fund
-          npm install @capacitor/assets sharp --save-dev
+        run: npm install --no-audit --no-fund
+
+      - name: Generate web icons
+        run: node dev-tools/generate-icons.js
 
       - name: Check for broken glyphs
         run: npm run check:glyphs
+
+      - name: Run unit & guardrail tests
+        run: npm test
 
       - name: Copy web assets into www/
         run: npm run build
@@ -45,9 +49,8 @@ jobs:
           if [ ! -d android ]; then npx cap add android; fi
           npx cap sync android
 
-      - name: Generate App Icons
+      - name: Generate Android App Icons
         run: |
-          node dev-tools/generate-icons.js
           mkdir -p assets
           cp icons/logo.svg assets/icon.svg
           npx @capacitor/assets generate --android

@@ -6,6 +6,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "serve": "python3 -m http.server 8765",
+    "test": "node --test tests/fitdash.test.mjs",
     "build": "node scripts/build-www.mjs",
     "check:glyphs": "node scripts/check-glyphs.mjs",
     "cap:sync": "npm run build && npx cap sync android",

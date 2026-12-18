@@ -1,6 +1,461 @@
-﻿// ══ AI COACH CHAT ═══════════════════════════════════════
+﻿// ══ AI COACH CHAT & INDEXEDDB HISTORY ══════════════════════════
+const FITDASH_AI_CHAT_DB = 'fitdash_ai_chats_v1';
+const FITDASH_AI_CHAT_DB_VERSION = 1;
+const MAX_AI_CHAT_IMPORT_BYTES = 5 * 1024 * 1024;
+const AI_CHAT_EXPORT_APP = 'fitdash-ai-chats';
+const AI_CHAT_EXPORT_VERSION = 1;
+const AI_CHAT_ACTIVE_META_ID = 'active_thread';
+
 let chatHistory = safeLoad('fitdash_chat', []);
+if(!Array.isArray(chatHistory)) chatHistory = [];
 let chatStreaming = false;
+let activeChatId = null;
+let activeChatCreatedAt = null;
+let activeChatTitle = '';
+let chatHistoryOpen = false;
+let _chatHistoryConfirmClear = false;
+let _chatHistoryPasteOpen = false;
+let _aiChatDbPromise = null;
+let _aiChatIdbUnavailable = false;
+
+function openAIChatDb() {
+  if(_aiChatIdbUnavailable || typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if(_aiChatDbPromise) return _aiChatDbPromise;
+  _aiChatDbPromise = new Promise(resolve => {
+    try {
+      const req = indexedDB.open(FITDASH_AI_CHAT_DB, FITDASH_AI_CHAT_DB_VERSION);
+      req.onupgradeneeded = event => {
+        const db = event.target.result;
+        if(!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: 'id' });
+        if(!db.objectStoreNames.contains('chat_meta')) db.createObjectStore('chat_meta', { keyPath: 'id' });
+      };
+      req.onblocked = () => {
+        _aiChatDbPromise = null;
+        resolve(null);
+      };
+      req.onsuccess = event => {
+        const db = event.target.result;
+        db.onversionchange = () => {
+          try { db.close(); } catch(_) {}
+          _aiChatDbPromise = null;
+        };
+        db.onclose = () => {
+          _aiChatDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        _aiChatIdbUnavailable = true;
+        _aiChatDbPromise = null;
+        resolve(null);
+      };
+    } catch(_) {
+      _aiChatIdbUnavailable = true;
+      _aiChatDbPromise = null;
+      resolve(null);
+    }
+  });
+  return _aiChatDbPromise;
+}
+
+async function idbRun(storeName, mode, op) {
+  const db = await openAIChatDb();
+  if(!db) return null;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(storeName, mode);
+      const store = tx.objectStore(storeName);
+      const req = op(store);
+      let result;
+      req.onsuccess = () => { result = req.result; };
+      tx.oncomplete = () => resolve(result === undefined ? (mode === 'readonly' ? null : true) : result);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
+    } catch(_) {
+      resolve(null);
+    }
+  });
+}
+
+function idbGet(storeName, key) { return idbRun(storeName, 'readonly', s => s.get(key)); }
+function idbPut(storeName, val) { return idbRun(storeName, 'readwrite', s => s.put(val)); }
+function idbDelete(storeName, key) { return idbRun(storeName, 'readwrite', s => s.delete(key)); }
+function idbGetAll(storeName) { return idbRun(storeName, 'readonly', s => s.getAll()).then(r => Array.isArray(r) ? r : []); }
+function idbClear(storeName) { return idbRun(storeName, 'readwrite', s => s.clear()); }
+
+function generateChatId() {
+  if(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return 'chat_' + crypto.randomUUID();
+  }
+  return 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+}
+
+function deriveChatTitle(messages) {
+  const firstUser = (messages || []).find(m => m && m.role === 'user' && typeof m.content === 'string' && m.content.trim());
+  if(!firstUser) return 'New chat';
+  const collapsed = firstUser.content.trim().replace(/\s+/g, ' ');
+  return collapsed.length > 60 ? collapsed.slice(0, 60).trimEnd() + '…' : collapsed;
+}
+
+function getPersistableChatMessages(list) {
+  if(!Array.isArray(list)) return [];
+  return list
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && !m.isError && typeof m.content === 'string' && m.content.trim() && !isUIErrorMessage(m.content))
+    .map(m => ({
+      role: m.role,
+      content: m.content,
+      ts: Number.isFinite(Number(m.ts)) ? Number(m.ts) : Date.now()
+    }));
+}
+
+async function saveChatThreadToDb() {
+  const msgs = getPersistableChatMessages(chatHistory);
+  if(!msgs.length) return null;
+  const now = Date.now();
+  if(!activeChatId) activeChatId = generateChatId();
+  if(!activeChatCreatedAt) activeChatCreatedAt = msgs[0].ts || now;
+  activeChatTitle = deriveChatTitle(msgs);
+  const thread = {
+    id: activeChatId,
+    title: activeChatTitle,
+    createdAt: activeChatCreatedAt,
+    updatedAt: now,
+    messages: msgs
+  };
+  await idbPut('chats', thread);
+  await idbPut('chat_meta', { id: AI_CHAT_ACTIVE_META_ID, chatId: activeChatId, updatedAt: now });
+  if(chatHistoryOpen) renderChatHistory();
+  return thread;
+}
+
+async function initAIChatHistory() {
+  const db = await openAIChatDb();
+  if(!db) return;
+  try {
+    const meta = await idbGet('chat_meta', AI_CHAT_ACTIVE_META_ID);
+    if(meta && meta.chatId) {
+      const thread = await idbGet('chats', meta.chatId);
+      if(thread && Array.isArray(thread.messages) && thread.messages.length) {
+        activeChatId = thread.id;
+        activeChatCreatedAt = thread.createdAt || Date.now();
+        activeChatTitle = thread.title || deriveChatTitle(thread.messages);
+        chatHistory = thread.messages.slice();
+        save('fitdash_chat', chatHistory.slice(-20));
+        renderChatMessages();
+        return;
+      }
+    }
+    const seed = getPersistableChatMessages(chatHistory);
+    if(seed.length) {
+      await saveChatThreadToDb();
+    }
+  } catch(_) {}
+}
+
+function setChatHistoryView(open) {
+  chatHistoryOpen = !!open;
+  const histPanel = document.getElementById('chat-history-panel');
+  const msgEl = document.getElementById('chat-messages');
+  const chipsEl = document.querySelector('#ai-chat-panel .chat-chips');
+  const inputWrap = document.querySelector('#ai-chat-panel .chat-input-wrap');
+  const histBtn = document.getElementById('chat-history-btn');
+  if(histPanel) histPanel.hidden = !chatHistoryOpen;
+  if(msgEl) msgEl.style.display = chatHistoryOpen ? 'none' : '';
+  if(chipsEl) chipsEl.style.display = chatHistoryOpen ? 'none' : '';
+  if(inputWrap) inputWrap.style.display = chatHistoryOpen ? 'none' : '';
+  if(histBtn) {
+    histBtn.classList.toggle('active', chatHistoryOpen);
+    histBtn.setAttribute('aria-pressed', chatHistoryOpen ? 'true' : 'false');
+  }
+}
+
+function toggleChatHistory() {
+  if(chatHistoryOpen) {
+    setChatHistoryView(false);
+    return;
+  }
+  _chatHistoryConfirmClear = false;
+  _chatHistoryPasteOpen = false;
+  setChatHistoryView(true);
+  renderChatHistory();
+}
+
+async function startNewChat() {
+  if(chatStreaming) return;
+  activeChatId = null;
+  activeChatCreatedAt = null;
+  activeChatTitle = '';
+  chatHistory = [];
+  save('fitdash_chat', []);
+  await idbDelete('chat_meta', AI_CHAT_ACTIVE_META_ID).catch(() => {});
+  setChatHistoryView(false);
+  renderChatMessages();
+  const input = document.getElementById('chat-input');
+  if(input) input.focus();
+}
+
+function formatChatThreadDate(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  if(Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+async function renderChatHistory(statusMsg = '', statusKind = 'info') {
+  const panel = document.getElementById('chat-history-panel');
+  if(!panel) return;
+  const threads = (await idbGetAll('chats')).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  const idbNotice = _aiChatIdbUnavailable ? 'IndexedDB is unavailable in this browser — history is kept for the current session only.' : '';
+  const finalMsg = statusMsg || idbNotice;
+  const finalKind = statusMsg ? statusKind : (idbNotice ? 'error' : 'info');
+
+  let html = `
+    <div class="chat-history-toolbar">
+      <div class="chat-history-heading">Saved Chats (${threads.length})</div>
+      <div class="chat-history-actions">
+        <button type="button" class="chat-history-btn" onclick="exportChatHistoryJson()">⬇ Export JSON</button>
+        <button type="button" class="chat-history-btn" onclick="document.getElementById('chat-history-import-file').click()">⬆ Import File</button>
+        <input type="file" id="chat-history-import-file" accept=".json,application/json" hidden onchange="importChatHistoryFile(event)">
+        <button type="button" class="chat-history-btn" onclick="_chatHistoryPasteOpen=!_chatHistoryPasteOpen;renderChatHistory()">📋 Paste JSON</button>
+        ${threads.length ? '<button type="button" class="chat-history-btn danger" onclick="confirmClearAllChatHistory()">🗑 Clear All</button>' : ''}
+      </div>
+    </div>`;
+
+  if(_chatHistoryConfirmClear) {
+    html += `
+      <div class="chat-history-confirm">
+        <span>Delete all saved AI chat threads? This cannot be undone.</span>
+        <div class="chat-history-actions">
+          <button type="button" class="chat-history-btn danger" onclick="confirmClearAllChatHistory(true)">Yes, Clear All</button>
+          <button type="button" class="chat-history-btn" onclick="confirmClearAllChatHistory(false)">Cancel</button>
+        </div>
+      </div>`;
+  }
+
+  if(_chatHistoryPasteOpen) {
+    html += `
+      <div class="chat-history-paste">
+        <textarea id="chat-history-paste-input" placeholder='Paste exported FitDash AI chat JSON here...'></textarea>
+        <div class="chat-history-actions">
+          <button type="button" class="chat-history-btn" onclick="importChatHistoryPaste()">Import Pasted JSON</button>
+          <button type="button" class="chat-history-btn" onclick="_chatHistoryPasteOpen=false;renderChatHistory()">Cancel</button>
+        </div>
+      </div>`;
+  }
+
+  html += `<div id="chat-history-status" class="chat-history-status${finalKind === 'error' ? ' error' : (finalKind === 'success' ? ' success' : '')}"${finalMsg ? '' : ' hidden'}>${escapeHtml(finalMsg)}</div>`;
+
+  if(!threads.length) {
+    html += '<div class="chat-history-empty">No saved chat threads yet. Send a message to start a thread.</div>';
+  } else {
+    html += '<div class="chat-history-list">' + threads.map(t => {
+      const idEsc = escapeHtml(t.id);
+      const count = Array.isArray(t.messages) ? t.messages.length : 0;
+      const isActive = t.id === activeChatId;
+      return `
+        <div class="chat-history-item" data-active="${isActive ? 'true' : 'false'}">
+          <button type="button" class="chat-history-item-main" data-chat-id="${idEsc}" onclick="openChatFromHistory(this.dataset.chatId)">
+            <div class="chat-history-item-title">${escapeHtml(t.title || deriveChatTitle(t.messages))}</div>
+            <div class="chat-history-item-meta">${escapeHtml(formatChatThreadDate(t.updatedAt || t.createdAt))} · ${count} msg${count === 1 ? '' : 's'}</div>
+          </button>
+          <button type="button" class="del-btn del-btn-sm" data-chat-id="${idEsc}" onclick="deleteChatFromHistory(this.dataset.chatId)" title="Delete chat" aria-label="Delete chat">×</button>
+        </div>`;
+    }).join('') + '</div>';
+  }
+
+  panel.innerHTML = html;
+}
+
+function setChatHistoryStatus(msg, kind = 'info') {
+  const el = document.getElementById('chat-history-status');
+  if(!el) return;
+  el.textContent = msg;
+  el.className = 'chat-history-status' + (kind === 'error' ? ' error' : (kind === 'success' ? ' success' : ''));
+  el.hidden = !msg;
+}
+
+async function openChatFromHistory(id) {
+  if(!id || chatStreaming) return;
+  const thread = await idbGet('chats', id);
+  if(!thread || !Array.isArray(thread.messages)) {
+    setChatHistoryStatus('Could not load that chat thread.', 'error');
+    return;
+  }
+  activeChatId = thread.id;
+  activeChatCreatedAt = thread.createdAt || Date.now();
+  activeChatTitle = thread.title || deriveChatTitle(thread.messages);
+  chatHistory = thread.messages.slice();
+  save('fitdash_chat', chatHistory.slice(-20));
+  await idbPut('chat_meta', { id: AI_CHAT_ACTIVE_META_ID, chatId: activeChatId, updatedAt: Date.now() }).catch(() => {});
+  setChatHistoryView(false);
+  renderChatMessages();
+}
+
+async function deleteChatFromHistory(id) {
+  if(!id) return;
+  await idbDelete('chats', id);
+  if(activeChatId === id) {
+    activeChatId = null;
+    activeChatCreatedAt = null;
+    activeChatTitle = '';
+    chatHistory = [];
+    save('fitdash_chat', []);
+    await idbDelete('chat_meta', AI_CHAT_ACTIVE_META_ID).catch(() => {});
+    renderChatMessages();
+  }
+  await renderChatHistory('Deleted chat thread.', 'success');
+}
+
+async function confirmClearAllChatHistory(confirmed) {
+  if(confirmed === undefined) {
+    _chatHistoryConfirmClear = true;
+    await renderChatHistory();
+    return;
+  }
+  _chatHistoryConfirmClear = false;
+  if(!confirmed) {
+    await renderChatHistory();
+    return;
+  }
+  await idbClear('chats');
+  await idbClear('chat_meta');
+  activeChatId = null;
+  activeChatCreatedAt = null;
+  activeChatTitle = '';
+  chatHistory = [];
+  save('fitdash_chat', []);
+  renderChatMessages();
+  await renderChatHistory('Cleared all chat history.', 'success');
+}
+
+async function exportChatHistoryJson() {
+  const threads = (await idbGetAll('chats')).sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  const payload = {
+    app: AI_CHAT_EXPORT_APP,
+    version: AI_CHAT_EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    threads: threads.map(t => ({
+      id: String(t.id),
+      title: String(t.title || deriveChatTitle(t.messages)),
+      createdAt: Number(t.createdAt) || Date.now(),
+      updatedAt: Number(t.updatedAt) || Number(t.createdAt) || Date.now(),
+      messages: getPersistableChatMessages(t.messages)
+    }))
+  };
+  const json = JSON.stringify(payload, null, 2);
+  try {
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fitdash-ai-chats-${getLocalDateStr()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setChatHistoryStatus(`Exported ${payload.threads.length} chat thread(s) as JSON.`, 'success');
+  } catch(_) {
+    try {
+      await navigator.clipboard.writeText(json);
+      setChatHistoryStatus(`Copied ${payload.threads.length} chat thread(s) to clipboard.`, 'success');
+    } catch(err) {
+      setChatHistoryStatus('Export failed: could not download or copy JSON.', 'error');
+    }
+  }
+}
+
+async function mergeImportedChatThreads(rawText) {
+  let data;
+  try {
+    data = JSON.parse(rawText);
+  } catch(_) {
+    setChatHistoryStatus('Invalid JSON file or text.', 'error');
+    return;
+  }
+  if(!data || typeof data !== 'object' || Array.isArray(data) || data.app !== AI_CHAT_EXPORT_APP || data.version !== AI_CHAT_EXPORT_VERSION || !Array.isArray(data.threads)) {
+    setChatHistoryStatus('Invalid chat backup format (expected fitdash-ai-chats v1).', 'error');
+    return;
+  }
+
+  const existingList = await idbGetAll('chats');
+  const byId = new Map(existingList.map(t => [t.id, t]));
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+
+  for(const rawThread of data.threads) {
+    if(!rawThread || typeof rawThread !== 'object' || typeof rawThread.id !== 'string' || !rawThread.id.trim()) {
+      skipped++;
+      continue;
+    }
+    const cleanMsgs = Array.isArray(rawThread.messages)
+      ? rawThread.messages
+          .filter(m => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim() && !isUIErrorMessage(m.content))
+          .map(m => ({ role: m.role, content: m.content, ts: Number.isFinite(Number(m.ts)) ? Number(m.ts) : Date.now() }))
+      : [];
+    if(!cleanMsgs.length) {
+      skipped++;
+      continue;
+    }
+    const id = rawThread.id.trim();
+    const createdAt = Number.isFinite(Number(rawThread.createdAt)) ? Number(rawThread.createdAt) : (cleanMsgs[0].ts || Date.now());
+    const updatedAt = Number.isFinite(Number(rawThread.updatedAt)) ? Number(rawThread.updatedAt) : createdAt;
+    const title = (typeof rawThread.title === 'string' && rawThread.title.trim()) ? rawThread.title.trim().slice(0, 80) : deriveChatTitle(cleanMsgs);
+    const incoming = { id, title, createdAt, updatedAt, messages: cleanMsgs };
+
+    const existing = byId.get(id);
+    if(!existing) {
+      await idbPut('chats', incoming);
+      byId.set(id, incoming);
+      added++;
+    } else if(updatedAt > (Number(existing.updatedAt) || 0)) {
+      await idbPut('chats', incoming);
+      byId.set(id, incoming);
+      updated++;
+      if(activeChatId === id) {
+        activeChatTitle = incoming.title;
+        activeChatCreatedAt = incoming.createdAt;
+        chatHistory = incoming.messages.slice();
+        save('fitdash_chat', chatHistory.slice(-20));
+        renderChatMessages();
+      }
+    } else {
+      skipped++;
+    }
+  }
+
+  _chatHistoryPasteOpen = false;
+  await renderChatHistory(`Import complete: ${added} added, ${updated} updated, ${skipped} skipped.`, 'success');
+}
+
+function importChatHistoryFile(event) {
+  const file = event && event.target && event.target.files && event.target.files[0];
+  if(!file) return;
+  if(file.size > MAX_AI_CHAT_IMPORT_BYTES) {
+    setChatHistoryStatus(`File too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Max allowed is 5 MB.`, 'error');
+    event.target.value = '';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = e => { mergeImportedChatThreads(String(e.target.result || '')); };
+  reader.onerror = () => { setChatHistoryStatus('Failed to read the selected file.', 'error'); };
+  reader.readAsText(file);
+  event.target.value = '';
+}
+
+async function importChatHistoryPaste() {
+  const textarea = document.getElementById('chat-history-paste-input');
+  const raw = textarea ? textarea.value.trim() : '';
+  if(!raw) {
+    setChatHistoryStatus('Paste exported JSON first.', 'error');
+    return;
+  }
+  const byteLen = typeof Blob !== 'undefined' ? new Blob([raw]).size : raw.length;
+  if(byteLen > MAX_AI_CHAT_IMPORT_BYTES) {
+    setChatHistoryStatus('Pasted JSON exceeds the 5 MB size limit.', 'error');
+    return;
+  }
+  await mergeImportedChatThreads(raw);
+}
 
 function toggleChat() {
   const panel = document.getElementById('ai-chat-panel');
@@ -10,6 +465,7 @@ function toggleChat() {
     bubble.classList.add('hidden');
   } else {
     bubble.classList.remove('hidden');
+    setChatHistoryView(false);
   }
   // hide mobile action bar when chat is open to avoid overlap on small screens
   const mobileBar = document.getElementById('mobile-action-bar');
@@ -18,7 +474,7 @@ function toggleChat() {
     renderChatMessages();
     updateChatModelLabel();
     refreshProviderModels(aiConfig.provider).then(list => { if(list) updateChatModelLabel(); }).catch(() => {});
-    setTimeout(() => document.getElementById('chat-input').focus(), 300);
+    setTimeout(() => { const inp = document.getElementById('chat-input'); if(inp) inp.focus(); }, 300);
   }
 }
 
@@ -47,11 +503,19 @@ function renderChatMessages() {
     el.innerHTML = `<div class="chat-msg system">👋 Hi! I'm your AI fitness coach. Ask me anything about nutrition, training, or your progress. Set up your API key in Settings first!</div>`;
     return;
   }
-  el.innerHTML = chatHistory.map(m => {
+  const frag = document.createDocumentFragment();
+  chatHistory.forEach(m => {
     const cls = m.role === 'user' ? 'user' : 'assistant';
-    const content = m.role === 'user' ? escapeHtml(m.content) : formatAIResponse(m.content);
-    return `<div class="chat-msg ${cls}">${content}</div>`;
-  }).join('');
+    const msgEl = document.createElement('div');
+    msgEl.className = `chat-msg ${cls}`;
+    msgEl.innerHTML = m.role === 'user' ? escapeHtml(m.content) : formatAIResponse(m.content);
+    if(cls === 'assistant' && !m.isError && !isUIErrorMessage(m.content)) {
+      attachAIActions(msgEl, m.content);
+    }
+    frag.appendChild(msgEl);
+  });
+  el.innerHTML = '';
+  el.appendChild(frag);
   el.scrollTop = el.scrollHeight;
 }
 
@@ -157,7 +621,16 @@ ${aiConfig.shareHealthData === false ? `PRIVACY MODE:
 TODAY:
 - Food log: ${todayFoodSummary}
 - Water: ${todayWater}ml / ${g.waterTarget||3000}ml
-- Sleep: ${recentSleep}`}
+- Sleep: ${recentSleep}
+
+PROGRESS & HISTORY:
+- Workouts logged: ${totalSes} | Current streak: ${streak} day(s)
+- Recent weight trend (last 7): ${weightTrend}
+- Body composition: ${bodyCompInfo}
+- Personal records: ${prList}
+- Recent sessions:
+  ${sessionSummary}
+- Branded labels logged today (${labelCountry}): ${labelSummary}`}
 
 INSTRUCTIONS:
 - Use evidence-based nutrition and training guidance.
@@ -215,7 +688,9 @@ async function sendChatMessage(opts = {}) {
     return;
   }
 
-  chatHistory.push({ role:'user', content: text });
+  chatHistory.push({ role:'user', content: text, ts: Date.now() });
+  save('fitdash_chat', chatHistory.slice(-20));
+  saveChatThreadToDb().catch(() => {});
   input.value = '';
   input.style.height = '';
   renderChatMessages();
@@ -253,13 +728,9 @@ async function sendChatMessage(opts = {}) {
     const typingEl = document.getElementById('chat-typing');
     if(typingEl) typingEl.remove();
 
-    chatHistory.push({ role: 'assistant', content: response });
-    // Keep last 20
-    if(chatHistory.length > 20) chatHistory = chatHistory.slice(-20);
-    save('fitdash_chat', chatHistory);
-
-    // Parse actions from AI response
-    parseAIActions(response);
+    chatHistory.push({ role: 'assistant', content: response, ts: Date.now() });
+    save('fitdash_chat', chatHistory.slice(-20));
+    saveChatThreadToDb().catch(() => {});
 
     renderChatMessages();
   } catch(err) {
@@ -267,7 +738,7 @@ async function sendChatMessage(opts = {}) {
     if(typingEl) typingEl.remove();
     const errMsg = friendlyAIError(err);
     chatHistory.push({ role: 'assistant', content: errMsg, isError: true });
-    save('fitdash_chat', chatHistory);
+    save('fitdash_chat', chatHistory.slice(-20));
     renderChatMessages();
   } finally {
     chatStreaming = false;
@@ -275,20 +746,20 @@ async function sendChatMessage(opts = {}) {
   }
 }
 
-async function callAI(messages) {
-  const primaryConfig = { ...aiConfig };
+async function callAI(messages, opts = {}) {
+  const baseConfig = { ...(opts.config || aiConfig) };
   try {
-    return await callAIRequest(messages);
+    return await callAIRequest(messages, { ...opts, config: baseConfig });
   } catch(primaryError) {
     const statusMatch = String(primaryError.message || '').match(/^(\d+):/);
     const statusCode = statusMatch ? Number(statusMatch[1]) : 0;
     const canFallback = [400, 404, 408, 409, 429].includes(statusCode) || statusCode >= 500;
     let fallbackModels = canFallback
-      ? (typeof getRecommendedModels === 'function' ? getRecommendedModels(primaryConfig.provider) : []).map(model => model.id).filter(model => model !== primaryConfig.model)
+      ? (typeof getRecommendedModels === 'function' ? getRecommendedModels(baseConfig.provider) : []).map(model => model.id).filter(model => model !== baseConfig.model)
       : [];
     if(canFallback && !fallbackModels.length) {
-      const live = (typeof getLiveModels === 'function' ? getLiveModels(primaryConfig.provider) : null) || [];
-      const seen = new Set([primaryConfig.model]);
+      const live = (typeof getLiveModels === 'function' ? getLiveModels(baseConfig.provider) : null) || [];
+      const seen = new Set([baseConfig.model]);
       const alternateLive = [];
       for(const m of live) {
         if(m && m.id && !seen.has(m.id)) {
@@ -296,7 +767,7 @@ async function callAI(messages) {
           alternateLive.push(m);
         }
       }
-      if(primaryConfig.provider === 'openrouter') {
+      if(baseConfig.provider === 'openrouter') {
         const isFree = m => !!(m.free || (typeof m.id === 'string' && (m.id.endsWith(':free') || m.id.includes(':free'))));
         const freeModels = alternateLive.filter(isFree);
         const paidModels = alternateLive.filter(m => !isFree(m));
@@ -308,35 +779,34 @@ async function callAI(messages) {
     if(!fallbackModels.length) throw primaryError;
 
     for(const fallbackModel of fallbackModels) {
-      aiConfig = { ...primaryConfig, model:fallbackModel };
       try {
-        return await callAIRequest(messages);
+        return await callAIRequest(messages, { ...opts, config: { ...baseConfig, model: fallbackModel } });
       } catch(fallbackError) {
         primaryError = fallbackError;
       }
     }
     throw primaryError;
-  } finally {
-    aiConfig = primaryConfig;
   }
 }
 
 const GROQ_WEB_SEARCH_MODEL = 'groq/compound-mini';
 
-function webSearchAvailable() {
-  return aiConfig.webSearch !== false && ['groq', 'gemini', 'openrouter'].includes(aiConfig.provider);
+function webSearchAvailable(cfg = aiConfig) {
+  const c = cfg || aiConfig;
+  return c.webSearch !== false && ['groq', 'gemini', 'openrouter'].includes(c.provider);
 }
 
 async function callAIWithWebSearch(messages, opts = {}) {
-  if(webSearchAvailable()) {
+  const cfg = opts.config || aiConfig;
+  if(webSearchAvailable(cfg)) {
     try {
-      const result = await callAIRequestDetailed(messages, { ...opts, webSearch:true });
-      return { ...result, webSearch:true };
+      const result = await callAIRequestDetailed(messages, { ...opts, config: cfg, webSearch: true });
+      return { ...result, webSearch: true };
     } catch(err) {
       console.warn('Web search lookup failed, falling back to model knowledge:', err.message);
     }
   }
-  return { text: await callAI(messages), sources: [], webSearch:false };
+  return { text: await callAI(messages, { ...opts, config: cfg }), sources: [], webSearch: false };
 }
 
 function dedupeSources(sources) {
@@ -352,12 +822,13 @@ function dedupeSources(sources) {
 const AI_REQUEST_TIMEOUT_MS = 60000;
 const AI_OFFLINE_MESSAGE = '📴 You\'re offline. The AI Coach needs an internet connection, but everything else in FitDash keeps working and saves on this device. Your **📚 Saved AI Plans** (Nutrition and Training tabs) are available offline.';
 
-function aiOfflineBlocked() {
-  return navigator.onLine === false && aiConfig.provider !== 'ollama';
+function aiOfflineBlocked(cfg = aiConfig) {
+  const c = cfg || aiConfig;
+  return navigator.onLine === false && c.provider !== 'ollama';
 }
 
-async function fetchAIWithTimeout(url, opts = {}) {
-  if(aiOfflineBlocked()) { const e = new Error('offline'); e.name = 'OfflineError'; throw e; }
+async function fetchAIWithTimeout(url, opts = {}, cfg = aiConfig) {
+  if(aiOfflineBlocked(cfg)) { const e = new Error('offline'); e.name = 'OfflineError'; throw e; }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
   try {
@@ -371,14 +842,15 @@ async function fetchAIWithTimeout(url, opts = {}) {
   }
 }
 
-function friendlyAIError(err) {
+function friendlyAIError(err, cfg = aiConfig) {
+  const c = cfg || aiConfig;
   const msg = String((err && err.message) || err || '');
   if(err && err.name === 'OfflineError') return AI_OFFLINE_MESSAGE;
   if(err && err.name === 'TimeoutError') return `⏱ The AI provider didn't respond within ${AI_REQUEST_TIMEOUT_MS / 1000}s. Your connection may be slow — try again, or pick a faster model in Settings.`;
   if(msg.startsWith('401') || msg.startsWith('403')) return '🔑 Invalid API key. Check your key in Settings.';
   if(msg.startsWith('429')) return '⏳ Rate limited. Wait a moment and try again.';
   if((err && err.name === 'NetworkError') || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-    return aiConfig.provider === 'ollama'
+    return c.provider === 'ollama'
       ? '🌐 Could not reach Ollama at localhost:11434. Make sure it is running.'
       : '🌐 Network error reaching the AI provider. Check your connection and try again.';
   }
@@ -391,26 +863,32 @@ async function throwIfNotOk(res) {
   throw new Error(`${res.status}: ${errText.slice(0,200)}`);
 }
 
-async function callAIRequest(messages) {
-  return (await callAIRequestDetailed(messages)).text;
+async function callAIRequest(messages, opts = {}) {
+  return (await callAIRequestDetailed(messages, opts)).text;
 }
 
 async function callAIRequestDetailed(rawMessages, opts = {}) {
+  const cfg = opts.config || aiConfig;
+  const provider = cfg.provider;
+  const model = cfg.model;
+  const apiKey = opts.apiKey !== undefined
+    ? opts.apiKey
+    : ((cfg !== aiConfig && ((cfg.apiKeys && cfg.apiKeys[provider]) || cfg.apiKey)) || getProviderApiKey(provider));
   const temperature = opts.temperature ?? 0.7;
   const messages = sanitizeChatMessages(rawMessages);
-  if(aiConfig.provider === 'ollama') {
+  if(provider === 'ollama') {
     const res = await fetchAIWithTimeout('http://localhost:11434/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model:aiConfig.model, messages, temperature, max_tokens:2048, stream:false })
-    });
+      body: JSON.stringify({ model, messages, temperature, max_tokens:2048, stream:false })
+    }, cfg);
     await throwIfNotOk(res);
     const data = await res.json();
     return { text: data.choices?.[0]?.message?.content || 'No response received.', sources: [] };
   }
 
-  if(aiConfig.provider === 'gemini') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(aiConfig.model)}:generateContent?key=${encodeURIComponent(getProviderApiKey(aiConfig.provider))}`;
+  if(provider === 'gemini') {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const systemMessage = messages.find(message => message.role === 'system');
 
     // Strict user/model alternation starting with user turn:
@@ -455,7 +933,7 @@ async function callAIRequestDetailed(rawMessages, opts = {}) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    });
+    }, cfg);
     await throwIfNotOk(res);
     const data = await res.json();
     const candidate = data.candidates?.[0];
@@ -467,12 +945,12 @@ async function callAIRequestDetailed(rawMessages, opts = {}) {
     };
   }
 
-  const isGroq = aiConfig.provider === 'groq';
+  const isGroq = provider === 'groq';
   const url = isGroq ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
 
   const headers = {
     'Content-Type': 'application/json',
-    'Authorization': `Bearer ${getProviderApiKey(aiConfig.provider)}`,
+    'Authorization': `Bearer ${apiKey}`,
   };
   if(!isGroq) {
     headers['HTTP-Referer'] = 'https://fitdash.app';
@@ -480,7 +958,7 @@ async function callAIRequestDetailed(rawMessages, opts = {}) {
   }
 
   const body = {
-    model: opts.webSearch && isGroq ? GROQ_WEB_SEARCH_MODEL : aiConfig.model,
+    model: opts.webSearch && isGroq ? GROQ_WEB_SEARCH_MODEL : model,
     messages,
     temperature,
     max_tokens: 2048,
@@ -488,7 +966,7 @@ async function callAIRequestDetailed(rawMessages, opts = {}) {
   };
   if(opts.webSearch && !isGroq) body.plugins = [{ id:'web', max_results:3 }];
 
-  const res = await fetchAIWithTimeout(url, { method:'POST', headers, body:JSON.stringify(body) });
+  const res = await fetchAIWithTimeout(url, { method:'POST', headers, body:JSON.stringify(body) }, cfg);
   await throwIfNotOk(res);
 
   const data = await res.json();
@@ -521,48 +999,39 @@ function extractFitdashPlanJSON(text) {
   return null;
 }
 
-function addActionButtonLater(label, action, actionKey) {
-  setTimeout(() => {
-    const msgs = document.querySelectorAll('.chat-msg.assistant');
-    const lastMsg = msgs[msgs.length - 1];
-    if(!lastMsg || lastMsg.querySelector(`[data-ai-action="${actionKey}"]`)) return;
-    const btn = document.createElement('button');
-    btn.className = 'apply-btn'; btn.dataset.aiAction = actionKey; btn.textContent = label;
-    btn.onclick = () => { action(btn); };
-    lastMsg.appendChild(btn);
-  }, 100);
+function attachAIActionButton(msgEl, label, action, actionKey) {
+  if(!msgEl || msgEl.querySelector(`[data-ai-action="${actionKey}"]`)) return;
+  const btn = document.createElement('button');
+  btn.className = 'apply-btn';
+  btn.dataset.aiAction = actionKey;
+  btn.textContent = label;
+  btn.onclick = () => { action(btn); };
+  msgEl.appendChild(btn);
 }
 
-function parseAIActions(content) {
-  // Check for meal plan
+function attachAIActions(msgEl, content) {
+  if(!msgEl || !content || typeof content !== 'string') return;
+
+  // Check for meal plan, recipe, or workout
   const planMatch = content.match(/\|\|\|FITDASH_PLAN\|\|\|([\s\S]*?)\|\|\|END_PLAN\|\|\|/);
   let planKind = null;
   try { planKind = planMatch ? (JSON.parse(planMatch[1]) || {}).kind : null; } catch(_) {}
   if(planMatch && planKind === 'recipe') {
     const recipe = normalizeAIRecipe(extractFitdashPlanJSON(content));
-    if(recipe) addActionButtonLater("➕ Log to Today's Calories", btn => logAIRecipe(recipe, btn), 'recipe-log');
+    if(recipe) attachAIActionButton(msgEl, "➕ Log to Today's Calories", btn => logAIRecipe(recipe, btn), 'recipe-log');
   } else if(planMatch && planKind === 'workout') {
     const workout = typeof normalizeAIWorkout === 'function' ? normalizeAIWorkout(extractFitdashPlanJSON(content)) : null;
     if(workout) {
-      addActionButtonLater('▶ Start This Workout Now', () => { toggleChat(); startGeneratedWorkout(workout); }, 'workout-start');
-      addActionButtonLater('💾 Save to My Routines', btn => saveGeneratedWorkoutAsRoutine(workout, btn), 'workout-save');
+      attachAIActionButton(msgEl, '▶ Start This Workout Now', () => { toggleChat(); startGeneratedWorkout(workout); }, 'workout-start');
+      attachAIActionButton(msgEl, '💾 Save to My Routines', btn => saveGeneratedWorkoutAsRoutine(workout, btn), 'workout-save');
     }
   } else if(planMatch) {
     try {
       const planData = JSON.parse(planMatch[1]);
-      // Add apply button to last message
-      setTimeout(() => {
-        const msgs = document.querySelectorAll('.chat-msg.assistant');
-        const lastMsg = msgs[msgs.length - 1];
-        if(lastMsg && !lastMsg.querySelector('.apply-btn')) {
-          const btn = document.createElement('button');
-          btn.className = 'apply-btn';
-          btn.textContent = '✅ Apply this meal plan';
-          btn.onclick = () => applyAIPlan(planData);
-          lastMsg.appendChild(btn);
-          lastMsg.appendChild(createSavePlanButton('meal', planData));
-        }
-      }, 100);
+      attachAIActionButton(msgEl, '✅ Apply this meal plan', () => applyAIPlan(planData), 'meal-plan');
+      if(!msgEl.querySelector('[data-ai-action="meal-library"]')) {
+        msgEl.appendChild(createSavePlanButton('meal', planData));
+      }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse AI plan:', e); }
   }
 
@@ -571,24 +1040,14 @@ function parseAIActions(content) {
   if(calMatch) {
     try {
       const calData = JSON.parse(calMatch[1]);
-      setTimeout(() => {
-        const msgs = document.querySelectorAll('.chat-msg.assistant');
-        const lastMsg = msgs[msgs.length - 1];
-        if(lastMsg && !lastMsg.querySelector('.apply-btn')) {
-          const btn = document.createElement('button');
-          btn.className = 'apply-btn';
-          btn.textContent = `✅ Set target to ${calData.value} cal`;
-          btn.onclick = () => {
-            userGoals.calTarget = calData.value;
-            save('fitdash_goals', userGoals);
-            if(document.getElementById('s-cal-target')) document.getElementById('s-cal-target').value = calData.value;
-            btn.textContent = '✓ Applied!';
-            btn.disabled = true;
-            renderCalorieTracker();
-          };
-          lastMsg.appendChild(btn);
-        }
-      }, 100);
+      attachAIActionButton(msgEl, `✅ Set target to ${calData.value} cal`, btn => {
+        userGoals.calTarget = calData.value;
+        save('fitdash_goals', userGoals);
+        if(document.getElementById('s-cal-target')) document.getElementById('s-cal-target').value = calData.value;
+        btn.textContent = '✓ Applied!';
+        btn.disabled = true;
+        renderCalorieTracker();
+      }, 'cal-target');
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse calorie data:', e); }
   }
 
@@ -597,51 +1056,33 @@ function parseAIActions(content) {
   if(foodMatch) {
     try {
       const foods = JSON.parse(foodMatch[1]);
-      setTimeout(() => {
-        const msgs = document.querySelectorAll('.chat-msg.assistant');
-        const lastMsg = msgs[msgs.length - 1];
-        if(lastMsg && !lastMsg.querySelector('.apply-btn')) {
-          const btn = document.createElement('button');
-          btn.className = 'apply-btn';
-          btn.textContent = `✅ Log ${foods.length} item(s) to today`;
-          btn.onclick = () => {
-            foods.forEach(f => {
-              addFoodEntry(f.name, f.grams, f.calories, f.protein||0, f.carbs||0, f.fat||0, 'ai', f.country || 'INT');
-              saveRecentFood({
-                name: f.name,
-                kcal: Math.round(f.calories || 0),
-                protein: Math.round(f.protein || 0),
-                carbs: Math.round(f.carbs || 0),
-                fat: Math.round(f.fat || 0),
-                grams: Math.round(f.grams || 0),
-                country: f.country || 'INT'
-              });
+      if(Array.isArray(foods)) {
+        attachAIActionButton(msgEl, `✅ Log ${foods.length} item(s) to today`, btn => {
+          foods.forEach(f => {
+            addFoodEntry(f.name, f.grams, f.calories, f.protein||0, f.carbs||0, f.fat||0, 'ai', f.country || 'INT');
+            saveRecentFood({
+              name: f.name,
+              kcal: Math.round(f.calories || 0),
+              protein: Math.round(f.protein || 0),
+              carbs: Math.round(f.carbs || 0),
+              fat: Math.round(f.fat || 0),
+              grams: Math.round(f.grams || 0),
+              country: f.country || 'INT'
             });
-            btn.textContent = '✓ Logged!';
-            btn.disabled = true;
-            renderCalorieTracker();
-          };
-          lastMsg.appendChild(btn);
-        }
-      }, 100);
+          });
+          btn.textContent = '✓ Logged!';
+          btn.disabled = true;
+          renderCalorieTracker();
+        }, 'food-log');
+      }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse food data:', e); }
   }
-
-  const addActionButton = (label, action, actionKey) => setTimeout(() => {
-    const msgs = document.querySelectorAll('.chat-msg.assistant');
-    const lastMsg = msgs[msgs.length - 1];
-    if(!lastMsg || lastMsg.querySelector(`[data-ai-action="${actionKey}"]`)) return;
-    const btn = document.createElement('button');
-    btn.className = 'apply-btn'; btn.dataset.aiAction = actionKey; btn.textContent = label;
-    btn.onclick = () => { action(btn); };
-    lastMsg.appendChild(btn);
-  }, 100);
 
   const goalsMatch = content.match(/\|\|\|FITDASH_GOALS\|\|\|([\s\S]*?)\|\|\|END_GOALS\|\|\|/);
   if(goalsMatch) {
     try {
       const requested = JSON.parse(goalsMatch[1]);
-      addActionButton('✅ Apply goal changes', btn => {
+      attachAIActionButton(msgEl, '✅ Apply goal changes', btn => {
         ['calTarget','proteinTarget','carbTarget','fatTarget','waterTarget'].forEach(key => { if(Number.isFinite(Number(requested[key]))) userGoals[key] = Number(requested[key]); });
         if(['cut','recomp','bulk'].includes(requested.goalType)) userGoals.goalType = requested.goalType;
         save('fitdash_goals', userGoals); btn.textContent = '✓ Goals applied'; btn.disabled = true; renderCalorieTracker();
@@ -653,7 +1094,7 @@ function parseAIActions(content) {
   if(exerciseMatch) {
     try {
       const exercise = JSON.parse(exerciseMatch[1]);
-      if(exercise.name && exercise.muscle && exercise.tips) addActionButton(`✅ Add ${exercise.name}`, btn => {
+      if(exercise.name && exercise.muscle && exercise.tips) attachAIActionButton(msgEl, `✅ Add ${exercise.name}`, btn => {
         const block = ['A','B','C'].includes(exercise.block) ? exercise.block : 'C';
         const existing = customExercises.filter(cx => cx.block === block);
         const baseCount = block === 'A' ? 2 : block === 'B' ? 3 : 6;
@@ -667,7 +1108,7 @@ function parseAIActions(content) {
   if(groceryMatch) {
     try {
       const grocery = JSON.parse(groceryMatch[1]);
-      if(Array.isArray(grocery)) addActionButton('✅ Save grocery list', btn => { save('fitdash_grocery_list', grocery.map(item => typeof item === 'string' ? item : `${item.name || 'Item'}${item.quantity ? ` — ${item.quantity}` : ''}`)); renderSavedGroceryList(); btn.textContent = '✓ Grocery list saved'; btn.disabled = true; }, 'grocery');
+      if(Array.isArray(grocery)) attachAIActionButton(msgEl, '✅ Save grocery list', btn => { save('fitdash_grocery_list', grocery.map(item => typeof item === 'string' ? item : `${item.name || 'Item'}${item.quantity ? ` — ${item.quantity}` : ''}`)); renderSavedGroceryList(); btn.textContent = '✓ Grocery list saved'; btn.disabled = true; }, 'grocery');
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse grocery data:', e); }
   }
 
@@ -676,8 +1117,8 @@ function parseAIActions(content) {
     try {
       const template = JSON.parse(templateMatch[1]);
       if(template && template.name && Array.isArray(template.plan)) {
-        addActionButton('✅ Save as routine', btn => { const r = saveTemplateAsRoutine(template); if(!r) return; btn.textContent=`✓ Saved routine "${r.name}" — pick it on Training`; btn.disabled=true; }, 'template');
-        addActionButton('💾 Save to AI Plans library', btn => saveAIPlanToLibrary('workout', template, btn), 'template-library');
+        attachAIActionButton(msgEl, '✅ Save as routine', btn => { const r = saveTemplateAsRoutine(template); if(!r) return; btn.textContent=`✓ Saved routine "${r.name}" — pick it on Training`; btn.disabled=true; }, 'template');
+        attachAIActionButton(msgEl, '💾 Save to AI Plans library', btn => saveAIPlanToLibrary('workout', template, btn), 'template-library');
       }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse template data:', e); }
   }
@@ -718,7 +1159,7 @@ if (activePlan === 'ai' && !aiPlan) activePlan = 'hv';
 function renderSavedCustomDishes() {
   const el = document.getElementById('saved-custom-dishes');
   if(!el) return;
-  el.innerHTML = customDishes.length ? `<div style="font-size:12px;font-weight:700;margin-bottom:8px">Saved custom dishes</div>${customDishes.slice(0,8).map((dish, index) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px"><span><strong>${escapeHtml(dish.name)}</strong> · ${dish.calories || '?'} cal · ${dish.servings || 1} serving(s)</span><button class="btn-ghost" onclick="loadCustomDish(${index})" style="font-size:11px;padding:4px 8px">Edit with AI</button></div>`).join('')}` : '';
+  el.innerHTML = customDishes.length ? `<div style="font-size:12px;font-weight:700;margin-bottom:8px">Saved custom dishes</div>${customDishes.slice(0,8).map((dish, index) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:12px"><span><strong>${escapeHtml(dish.name)}</strong> · ${escapeHtml(dish.calories != null && dish.calories !== '' ? String(dish.calories) : '?')} cal · ${escapeHtml(String(dish.servings || 1))} serving(s)</span><button class="btn-ghost" onclick="loadCustomDish(${index})" style="font-size:11px;padding:4px 8px">Edit with AI</button></div>`).join('')}` : '';
 }
 
 function loadCustomDish(index) {
@@ -757,7 +1198,7 @@ async function generateCustomDish() {
     if(!match) throw new Error('AI response did not contain recipe JSON.');
     const dish = JSON.parse(match[1].trim());
     if(!dish.name || !Array.isArray(dish.ingredients) || !Array.isArray(dish.steps)) throw new Error('Recipe is missing ingredients or cooking steps.');
-    result.innerHTML = `<div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px"><strong>${escapeHtml(dish.name)}</strong><div style="font-size:12px;color:var(--muted);margin-top:5px">${dish.calories || '?'} cal · P ${dish.protein || '?'}g · C ${dish.carbs || '?'}g · F ${dish.fat || '?'}g</div><div style="font-size:12px;margin-top:8px"><strong>Ingredients:</strong> ${escapeHtml(dish.ingredients.join(', '))}</div><div style="font-size:12px;margin-top:8px"><strong>Cooking steps:</strong><br>${dish.steps.map((step,index)=>`${index+1}. ${escapeHtml(step)}`).join('<br>')}</div><button class="apply-btn" id="apply-custom-dish">✅ Save custom dish</button></div>`;
+    result.innerHTML = `<div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px"><strong>${escapeHtml(dish.name)}</strong><div style="font-size:12px;color:var(--muted);margin-top:5px">${escapeHtml(dish.calories != null && dish.calories !== '' ? String(dish.calories) : '?')} cal · P ${escapeHtml(dish.protein != null && dish.protein !== '' ? String(dish.protein) : '?')}g · C ${escapeHtml(dish.carbs != null && dish.carbs !== '' ? String(dish.carbs) : '?')}g · F ${escapeHtml(dish.fat != null && dish.fat !== '' ? String(dish.fat) : '?')}g</div><div style="font-size:12px;margin-top:8px"><strong>Ingredients:</strong> ${escapeHtml(dish.ingredients.join(', '))}</div><div style="font-size:12px;margin-top:8px"><strong>Cooking steps:</strong><br>${dish.steps.map((step,index)=>`${index+1}. ${escapeHtml(step)}`).join('<br>')}</div><button class="apply-btn" id="apply-custom-dish">✅ Save custom dish</button></div>`;
     document.getElementById('apply-custom-dish').onclick = event => { customDishes.unshift({...dish, servings}); customDishes=customDishes.slice(0,20); save('fitdash_custom_dishes',customDishes); renderSavedCustomDishes(); event.target.textContent='✓ Dish saved'; event.target.disabled=true; };
     status.textContent = 'Recipe ready. Review it before saving.'; status.style.color = 'var(--green)';
   } catch(err) { status.textContent = `Recipe failed: ${err.message.slice(0,120)}`; status.style.color = 'var(--red)'; }
@@ -769,8 +1210,9 @@ function applyAIPlan(planData) {
   renderAIPlan();
   switchPlan('ai');
   // Notify in chat
-  chatHistory.push({ role:'assistant', content:'✅ Your personalized meal plan has been applied! Check the **Nutrition** tab → **🤖 My Plan** to see it.' });
-  save('fitdash_chat', chatHistory);
+  chatHistory.push({ role:'assistant', content:'✅ Your personalized meal plan has been applied! Check the **Nutrition** tab → **🤖 My Plan** to see it.', ts: Date.now() });
+  save('fitdash_chat', chatHistory.slice(-20));
+  saveChatThreadToDb().catch(() => {});
   renderChatMessages();
 }
 
@@ -790,7 +1232,7 @@ function renderAIPlan() {
   const m = aiPlan.meals;
   let html = `<div style="margin-bottom:16px">
     <div style="font-size:12px;color:var(--muted);background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 14px">
-      🤖 <strong style="color:var(--text)">AI-Generated · ${aiPlan.dailyCal||'?'} cal/day</strong>&nbsp;·&nbsp;Created ${aiPlan.createdAt||''}
+      🤖 <strong style="color:var(--text)">AI-Generated · ${escapeHtml(aiPlan.dailyCal != null && aiPlan.dailyCal !== '' ? String(aiPlan.dailyCal) : '?')} cal/day</strong>&nbsp;·&nbsp;Created ${escapeHtml(aiPlan.createdAt || '')}
     </div>
   </div>`;
 
@@ -800,9 +1242,9 @@ function renderAIPlan() {
     out += meals.map((m, i) => `
       <div class="meal-card" id="mc-ai-${title.toLowerCase()}-${i}">
         <div class="meal-card-header" onclick="toggleMeal('mc-ai-${title.toLowerCase()}-${i}')">
-          <div class="meal-icon">${m.emoji||'🍽️'}</div>
+          <div class="meal-icon">${escapeHtml(m.emoji || '🍽️')}</div>
           <div class="meal-name">${escapeHtml(m.name)}</div>
-          <div class="meal-cals">${m.kcal} cal</div>
+          <div class="meal-cals">${escapeHtml(m.kcal != null && m.kcal !== '' ? String(m.kcal) : '?')} cal</div>
           <div class="meal-chevron">▼</div>
         </div>
         <div class="meal-card-body">
@@ -823,8 +1265,8 @@ function renderAIPlan() {
     html += '<div class="meal-section"><div class="meal-header"><div class="meal-title">🍬 Snacks</div></div>';
     html += '<div class="snack-grid">' + m.snacks.map(s => `
       <div class="snack-item">
-        <div class="snack-emoji">${s.emoji||'🍎'}</div>
-        <div><div class="snack-name">${escapeHtml(s.name)}</div><div class="snack-cal">${s.kcal} cal</div></div>
+        <div class="snack-emoji">${escapeHtml(s.emoji || '🍎')}</div>
+        <div><div class="snack-name">${escapeHtml(s.name)}</div><div class="snack-cal">${escapeHtml(s.kcal != null && s.kcal !== '' ? String(s.kcal) : '?')} cal</div></div>
       </div>`).join('') + '</div></div>';
   }
 
@@ -962,3 +1404,4 @@ function renderSavedAIPlans() {
 }
 
 renderSavedAIPlans();
+initAIChatHistory();

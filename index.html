@@ -1047,9 +1047,12 @@
 <div id="ai-chat-panel">
   <div class="chat-header">
     <div class="chat-header-title">🤖 AI Coach</div>
+    <button type="button" class="chat-header-btn" id="chat-history-btn" onclick="toggleChatHistory()" aria-pressed="false" title="Chat history">History</button>
+    <button type="button" class="chat-header-btn" id="chat-new-btn" onclick="startNewChat()" title="Start a new chat">New chat</button>
     <select class="chat-header-model" id="chat-model-label" onchange="onChatModelChange(this.value)" aria-label="AI model"></select>
     <button class="chat-close-btn" onclick="toggleChat()">✕</button>
   </div>
+  <div id="chat-history-panel" class="chat-history-panel" hidden></div>
   <div class="chat-messages" id="chat-messages">
     <div class="chat-msg system">👋 Hi! I'm your AI fitness coach. Ask me anything about nutrition, training, or your progress. Set up your API key in Settings first!</div>
   </div>
