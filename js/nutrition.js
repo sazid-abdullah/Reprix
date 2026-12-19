@@ -974,7 +974,7 @@ function renderHVFilters() {
       </div>
     </div>`).join('') +
     (prefs.budget !== 'all' ? `<div class="hv-filter-hint">🛒 ${escapeHtml(prefs.budget === 'budget' ? HV_BUDGET_HINTS.budget : prefs.budget === 'moderate' ? HV_BUDGET_HINTS.budget + ' + ' + HV_BUDGET_HINTS.moderate : 'Everything, incl. ' + HV_BUDGET_HINTS.premium)}</div>` : '') +
-    (prefs.diet === 'halal' ? '<div class="hv-filter-hint">✅ Every FitDash recipe is pork- and alcohol-free.</div>' : '');
+    (prefs.diet === 'halal' ? '<div class="hv-filter-hint">✅ Every Reprix recipe is pork- and alcohol-free.</div>' : '');
 }
 
 function hvRecipeCardHtml(r, region) {
@@ -1111,7 +1111,7 @@ async function generateHVMealAI() {
   setHVStatus('🤖 Building a high-volume meal for your pantry...');
   try {
     const response = await callAI([
-      { role:'system', content:'You are FitDash\'s nutrition coach. Follow the FitDash High-Volume Satiety Principle: lean protein plus a large volume of low-calorie vegetables, measured starch, minimal oil. Use locally available, affordable ingredients for the chosen region and budget. All food must be halal. Reply with one short sentence, then exactly |||FITDASH_PLAN|||{JSON}|||END_PLAN||| where JSON = {"kind":"recipe","name":string,"emoji":string,"kcal":number,"protein":number,"carbs":number,"fat":number,"costEstimate":string (local currency),"ingredients":[{"item":string,"grams":number}],"steps":[string],"volumeSwap":string}.' },
+      { role:'system', content:'You are Reprix\'s nutrition coach. Follow the Reprix High-Volume Satiety Principle: lean protein plus a large volume of low-calorie vegetables, measured starch, minimal oil. Use locally available, affordable ingredients for the chosen region and budget. All food must be halal. Reply with one short sentence, then exactly |||FITDASH_PLAN|||{JSON}|||END_PLAN||| where JSON = {"kind":"recipe","name":string,"emoji":string,"kcal":number,"protein":number,"carbs":number,"fat":number,"costEstimate":string (local currency),"ingredients":[{"item":string,"grams":number}],"steps":[string],"volumeSwap":string}.' },
       { role:'user', content:`Region & pantry: ${label('region')}. Budget: ${label('budget')}${prefs.budget !== 'all' ? ` (${HV_BUDGET_HINTS[prefs.budget]})` : ''}. Diet: ${label('diet')}. Prep time: ${label('prep')}. ${target} Give ingredient weights in grams, a cost estimate, 3–5 numbered steps and one practical volume swap.` },
     ]);
     const recipe = normalizeAIRecipe(extractFitdashPlanJSON(response));

@@ -523,6 +523,7 @@ function clearSessionSwaps() {
 // AI templates are { name, plan:[{ name, exercises:[exerciseName] }] }. Map them slot-by-slot
 // onto the current program: differing names become swaps, uncovered slots are skipped.
 function routineFromTemplate(template, category) {
+  if(!template || typeof template !== 'object') return null;
   const plan = category === 'gym' ? GYM_WORKOUT_PLAN : WORKOUT_PLAN;
   const srcBlocks = Array.isArray(template.plan) ? template.plan : (Array.isArray(template.blocks) ? template.blocks : []);
   const rawBlocks = srcBlocks.filter(b => b && typeof b === 'object').map((b, i) => ({
@@ -566,6 +567,8 @@ function routineFromTemplate(template, category) {
     blocks = out.filter(b => b.exercises.length);
   }
 
+  if(!blocks.length) return null;
+
   const swaps = {}; const skip = []; const blockMeta = {};
   plan.forEach((block, bIdx) => {
     const gen = blocks[bIdx];
@@ -575,10 +578,11 @@ function routineFromTemplate(template, category) {
       if(!g || !g.name) { skip.push(ex.code); return; }
       const hasMeta = !!(g.muscle || g.tips || g.reps || g.equip);
       if(g.name !== ex.name || hasMeta) {
+        const renamed = g.name !== ex.name;
         swaps[ex.code] = {
           name: g.name,
-          muscle: g.muscle !== undefined ? g.muscle : '',
-          tips: g.tips !== undefined ? g.tips : '',
+          ...(g.muscle ? { muscle: g.muscle } : (renamed ? { muscle: '' } : {})),
+          ...(g.tips ? { tips: g.tips } : (renamed ? { tips: '' } : {})),
           ...(g.reps ? { reps: g.reps } : {}),
           ...(g.equip ? { equip: g.equip } : {}),
         };

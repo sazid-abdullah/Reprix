@@ -424,3 +424,323 @@ describe('js/ai.js chat history & message sanitization helpers', () => {
     assert.equal(persistable[1].ts, 12345);
   });
 });
+
+function setupAppSandbox(scripts, extraGlobals = {}) {
+  const els = new Map();
+  const makePersistentEl = (id = '') => {
+    const el = makeElementStub(id);
+    const classes = new Set();
+    el.classList = {
+      add(c) { classes.add(c); },
+      remove(c) { classes.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+        if (force) classes.add(c); else classes.delete(c);
+        return !!force;
+      },
+      contains(c) { return classes.has(c); },
+    };
+    el.closest = () => makeElementStub();
+    return el;
+  };
+  const getEl = (id) => {
+    if (!els.has(id)) els.set(id, makePersistentEl(id));
+    return els.get(id);
+  };
+
+  const ctx = createFitDashSandbox({
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    history: { state: null, pushState() {}, replaceState() {}, back() {} },
+    location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+    URLSearchParams,
+    ...extraGlobals,
+  });
+  ctx.document.getElementById = getEl;
+  ctx.document.querySelector = () => makePersistentEl();
+  ctx.window.document = ctx.document;
+  loadScripts(ctx, scripts);
+  return { ctx, getEl };
+}
+
+describe('F1 Workout & Daily Helpers (js/workout.js, js/ui.js)', () => {
+  const F1_SCRIPTS = ['js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js', 'js/ui.js'];
+
+  it('steps straight and round modes across a superset block + empty block without trapping', () => {
+    const { ctx } = setupAppSandbox(F1_SCRIPTS);
+    const testPlan = [
+      {
+        id: 'A', name: 'Superset', type: 'Superset', info: 'First line. Second line.',
+        exercises: [
+          { code: 'A1', name: 'Ex A1', muscle: 'Quads', tips: 'T' },
+          { code: 'A2', name: 'Ex A2', muscle: 'Calves', tips: 'T' },
+        ],
+      },
+      { id: 'E', name: 'Empty', type: 'Circuit', info: '', exercises: [] },
+      {
+        id: 'B', name: 'Finisher', type: 'Strength', info: '',
+        exercises: [{ code: 'B1', name: 'Ex B1', muscle: 'Core', tips: 'T' }],
+      },
+    ];
+    ctx.getFullWorkoutPlan = () => testPlan;
+    vm.runInContext(`trainingLevel = 'beginner'; userProfile = { height: 175, age: 25, gender: 'male', activity: 'moderate' };`, ctx);
+
+    // Round mode
+    vm.runInContext(`wo.order = 'round'; wo.active = true; wo.startTime = Date.now() - 60000; wo.blockIdx = 0; wo.exIdx = 0; wo.setIdx = 0; wo.log = {};`, ctx);
+    const flatRound = JSON.parse(vm.runInContext(`JSON.stringify(computeWoFlat().map(x => x.b.id + '-' + x.eIdx + '-' + x.sIdx))`, ctx));
+    assert.deepEqual(flatRound, ['A-0-0', 'A-1-0', 'A-0-1', 'A-1-1', 'B-0-0', 'B-0-1']);
+
+    const roundVisited = [];
+    const roundPeeked = [];
+    for (let i = 0; i < flatRound.length; i++) {
+      roundVisited.push(vm.runInContext(`getFullWorkoutPlan()[wo.blockIdx].id + '-' + wo.exIdx + '-' + wo.setIdx`, ctx));
+      roundPeeked.push(JSON.parse(vm.runInContext(`JSON.stringify(peekNextStep())`, ctx)));
+      vm.runInContext(`advanceStep()`, ctx);
+    }
+    assert.deepEqual(roundVisited, flatRound);
+    assert.equal(roundPeeked[0].exName, 'Ex A2');
+    assert.equal(roundPeeked[3].type, 'block');
+    assert.equal(roundPeeked[3].blockId, 'B');
+    assert.equal(roundPeeked[5], null);
+
+    // Backward skips empty block E
+    vm.runInContext(`wo.blockIdx = 2; wo.exIdx = 0; wo.setIdx = 0; woPrev();`, ctx);
+    assert.equal(vm.runInContext(`wo.blockIdx + '-' + wo.exIdx + '-' + wo.setIdx`, ctx), '0-1-1');
+    vm.runInContext(`woPrev();`, ctx);
+    assert.equal(vm.runInContext(`wo.blockIdx + '-' + wo.exIdx + '-' + wo.setIdx`, ctx), '0-0-1');
+
+    // Straight mode
+    vm.runInContext(`wo.order = 'straight'; wo.blockIdx = 0; wo.exIdx = 0; wo.setIdx = 0;`, ctx);
+    const flatStraight = JSON.parse(vm.runInContext(`JSON.stringify(computeWoFlat().map(x => x.b.id + '-' + x.eIdx + '-' + x.sIdx))`, ctx));
+    assert.deepEqual(flatStraight, ['A-0-0', 'A-0-1', 'A-1-0', 'A-1-1', 'B-0-0', 'B-0-1']);
+
+    const straightVisited = [];
+    const straightPeeked = [];
+    for (let i = 0; i < flatStraight.length; i++) {
+      straightVisited.push(vm.runInContext(`getFullWorkoutPlan()[wo.blockIdx].id + '-' + wo.exIdx + '-' + wo.setIdx`, ctx));
+      straightPeeked.push(JSON.parse(vm.runInContext(`JSON.stringify(peekNextStep())`, ctx)));
+      vm.runInContext(`advanceStep()`, ctx);
+    }
+    assert.deepEqual(straightVisited, flatStraight);
+    assert.equal(straightPeeked[1].label, 'Set 1 — Easy Warmup');
+    assert.equal(straightPeeked[1].exName, 'Ex A2');
+    assert.equal(straightPeeked[3].blockId, 'B');
+    assert.equal(straightPeeked[5], null);
+
+    vm.runInContext(`wo.blockIdx = 2; wo.exIdx = 0; wo.setIdx = 0; woPrev();`, ctx);
+    assert.equal(vm.runInContext(`wo.blockIdx + '-' + wo.exIdx + '-' + wo.setIdx`, ctx), '0-1-1');
+  });
+
+  it('clamps adjustRest(-15) under 5s, returns 0 cal for 0 sets, and excludes timed entries from volume', () => {
+    const { ctx } = setupAppSandbox(F1_SCRIPTS);
+    const now = Date.now();
+    vm.runInContext(`wo.restEndTime = ${now + 3000}; adjustRest(-15);`, ctx);
+    assert.ok(vm.runInContext(`wo.restEndTime`, ctx) <= now + 3000);
+    assert.ok(vm.runInContext(`wo.restSecsLeft`, ctx) <= 3);
+
+    vm.runInContext(`
+      userProfile = { height: 175, age: 25, gender: 'male', activity: 'moderate' };
+      weights = [{ date: getLocalDateStr(), val: 75 }];
+      wo.log = {
+        'A-A1-0': { weight: 20, reps: 10, exName: 'Squat', timed: false },
+        'B-B1-0': { weight: 10, reps: 60, exName: 'Plank', timed: true },
+      };
+      wo.startTime = Date.now() - 1800000;
+    `, ctx);
+
+    const zero = JSON.parse(vm.runInContext(`JSON.stringify(calcWorkoutCalories(30, 0))`, ctx));
+    assert.equal(zero.total, 0);
+    assert.equal(zero.net, 0);
+
+    const cal = JSON.parse(vm.runInContext(`JSON.stringify(calcWorkoutCalories(30, 2))`, ctx));
+    assert.ok(cal.breakdown.includes('Volume load:</strong> 200 kg'), `Expected 200 kg volume load, got: ${cal.breakdown}`);
+
+    vm.runInContext(`finishWorkout();`, ctx);
+    assert.equal(vm.runInContext(`wo.finishedData.totalVolume`, ctx), 200);
+  });
+
+  it('rolls over and clamps addWater() and includes Sunday in renderCardioPlan()', () => {
+    const { ctx, getEl } = setupAppSandbox(F1_SCRIPTS);
+    vm.runInContext(`waterLog = { date: '2020-01-01', ml: 1500 }; addWater(250);`, ctx);
+    assert.equal(vm.runInContext(`waterLog.date`, ctx), ctx.getLocalDateStr());
+    assert.equal(vm.runInContext(`waterLog.ml`, ctx), 250);
+
+    vm.runInContext(`addWater(-500);`, ctx);
+    assert.equal(vm.runInContext(`waterLog.ml`, ctx), 0);
+
+    vm.runInContext(`userProfile = { schedule: [0, 2, 4], cardioFocus: 'strength' }; renderCardioPlan();`, ctx);
+    assert.ok(getEl('cardio-plan-preview').innerHTML.includes('Sun:'));
+  });
+});
+
+describe('F2 Nutrition & Quick Log (js/nutrition.js, js/quicklog.js)', () => {
+  const F2_SCRIPTS = [
+    'js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js',
+    'js/workout.js', 'js/ui.js', 'js/nutrition.js', 'js/quicklog.js',
+  ];
+
+  it('parseGramsFromText ignores non-gram words starting with g and parses valid gram amounts', () => {
+    const { ctx } = setupAppSandbox(F2_SCRIPTS);
+    assert.equal(ctx.parseGramsFromText('1 glass milk'), null);
+    assert.equal(ctx.parseGramsFromText('2 grilled chicken'), null);
+    assert.equal(ctx.parseGramsFromText('200g chicken'), 200);
+    assert.equal(ctx.parseGramsFromText('150 grams rice'), 150);
+  });
+
+  it('normalizes AI recipe ranges, renders safe >100% calorie bars, and colors sodium_mg as an upper limit', () => {
+    const { ctx, getEl } = setupAppSandbox(F2_SCRIPTS);
+    const recipe = JSON.parse(JSON.stringify(ctx.normalizeAIRecipe({
+      name: 'Bowl',
+      kcal: '400-500 kcal',
+      protein: '30g',
+      carbs: '40g',
+      fat: '10g',
+      ingredients: [{ item: 'Chicken', grams: '150-200g' }],
+      steps: ['Cook'],
+    })));
+    assert.equal(recipe.ingredients[0][1], 150);
+    assert.equal(recipe.kcal, 400);
+
+    vm.runInContext(`
+      userGoals.calTarget = 1000;
+      calorieLog = {};
+      calorieLog[getLocalDateStr()] = [{ name: 'Meal', calories: 1500 }];
+      renderCalorieTracker();
+    `, ctx);
+    const html = getEl('cal-tracker-content').innerHTML;
+    assert.equal(html.includes('NaN'), false);
+    assert.ok(html.includes('150%'));
+    assert.ok(html.includes('width:100%;background:var(--red)'));
+
+    const sodiumHigh = ctx.renderMicronutrientValues({ sodium_mg: 2500 });
+    assert.ok(sodiumHigh.includes('color:var(--red)'));
+    const sodiumLow = ctx.renderMicronutrientValues({ sodium_mg: 1800 });
+    assert.ok(sodiumLow.includes('color:var(--green)'));
+  });
+
+  it('getQuickFoods keeps latest case-insensitive portion and quickLogSet updates checklist without clobbering newer PR on undo', () => {
+    const toasts = [];
+    const { ctx, getEl } = setupAppSandbox(F2_SCRIPTS);
+    ctx.showUndoToast = (msg, undo) => toasts.push({ msg, undo });
+
+    vm.runInContext(`
+      favoriteFoods = [];
+      const dNew = new Date(); dNew.setDate(dNew.getDate() - 1);
+      const dOld = new Date(); dOld.setDate(dOld.getDate() - 4);
+      calorieLog = {};
+      calorieLog[dateToStableStr(dNew)] = [{ name: 'oats', calories: 260, protein: 9, carbs: 42, fat: 5, grams: 65 }];
+      calorieLog[dateToStableStr(dOld)] = [{ name: 'Oats', calories: 150, protein: 5, carbs: 27, fat: 3, grams: 40 }];
+    `, ctx);
+    const qf = JSON.parse(JSON.stringify(ctx.getQuickFoods()));
+    assert.equal(qf.length, 1);
+    assert.equal(qf[0].grams, 65);
+    assert.equal(qf[0].kcal, 260);
+
+    vm.runInContext(`
+      qlActiveExercise = 'Bench Press';
+      sessions = [];
+      prs = {};
+      checklist = { _date: getLocalDateStr(), workout: false };
+    `, ctx);
+    getEl('ql-set-weight').value = '60';
+    getEl('ql-set-reps').value = '10';
+    ctx.quickLogSet();
+    assert.equal(vm.runInContext(`checklist.workout`, ctx), true);
+    assert.equal(vm.runInContext(`prs['Bench Press'].weight`, ctx), 60);
+
+    // Simulate a newer unrelated PR recorded before Undo
+    vm.runInContext(`prs['Bench Press'] = { weight: 80, date: getLocalDateStr() };`, ctx);
+    toasts[0].undo();
+    assert.equal(vm.runInContext(`prs['Bench Press'].weight`, ctx), 80);
+    assert.equal(vm.runInContext(`checklist.workout`, ctx), false);
+  });
+});
+
+describe('F3 Routines, Express & Reminders (js/routines.js, js/express.js, js/reminders.js)', () => {
+  const F3_SCRIPTS = [
+    'js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js',
+    'js/workout.js', 'js/ui.js', 'js/express.js', 'js/reminders.js',
+  ];
+
+  it('adaptiveEquipment ignores cardio-only and routineFromTemplate handles empty, overflow, renames, and metadata-only overrides', () => {
+    const { ctx } = setupAppSandbox(F3_SCRIPTS);
+    vm.runInContext(`userProfile = { equipment: ['cardio'] };`, ctx);
+    assert.equal(ctx.adaptiveEquipment(), null);
+
+    assert.equal(ctx.routineFromTemplate({ name: 'Empty', plan: [] }, 'home'), null);
+    assert.equal(ctx.routineFromTemplate({ name: 'NoEx', plan: [{ name: 'A', exercises: [] }] }, 'home'), null);
+
+    const packed = JSON.parse(JSON.stringify(ctx.routineFromTemplate({
+      name: 'Overflow',
+      plan: [{
+        name: 'Block A Custom',
+        exercises: [
+          { name: 'Dumbbell Goblet Squat', reps: '12–15' },
+          'Custom Calf Move',
+          'Overflow Move',
+        ],
+      }],
+    }, 'home')));
+
+    // Same name + reps override: do not write empty muscle/tips
+    assert.equal(packed.swaps.A1.name, 'Dumbbell Goblet Squat');
+    assert.equal(packed.swaps.A1.reps, '12–15');
+    assert.equal('muscle' in packed.swaps.A1, false);
+    assert.equal('tips' in packed.swaps.A1, false);
+
+    // String-only rename: explicitly clear muscle/tips so base-slot text does not leak
+    assert.equal(packed.swaps.A2.name, 'Custom Calf Move');
+    assert.equal(packed.swaps.A2.muscle, '');
+    assert.equal(packed.swaps.A2.tips, '');
+
+    // Overflow from Block A (capacity 2) wraps into Block B
+    assert.equal(packed.swaps.B1.name, 'Overflow Move');
+  });
+
+  it('normalizeAIWorkout preserves explicit defaultMode only when provided and routineFromGenerated keeps restCap unset when mode is null', () => {
+    const { ctx } = setupAppSandbox(F3_SCRIPTS);
+    const raw = { name: 'Chat Plan', blocks: [{ name: 'B1', exercises: [{ name: 'Push-Up' }] }] };
+
+    const chatWorkout = JSON.parse(JSON.stringify(ctx.normalizeAIWorkout(raw)));
+    assert.equal(chatWorkout.mode, null);
+
+    const expressWorkout = JSON.parse(JSON.stringify(ctx.normalizeAIWorkout(raw, '15')));
+    assert.equal(expressWorkout.mode, '15');
+
+    vm.runInContext(`trainingLevel = 'master';`, ctx);
+    const routine = JSON.parse(JSON.stringify(ctx.routineFromGenerated(chatWorkout, 'chat-1', 'Chat Plan')));
+    assert.equal(routine.level, 'master');
+    assert.equal(routine.restCap, undefined);
+  });
+
+  it('reminderSlotsFor skips inverted water windows and runReminderCheck avoids idle storage writes', () => {
+    const { ctx } = setupAppSandbox(F3_SCRIPTS);
+    vm.runInContext(`
+      reminderPrefs = normalizeReminders({
+        enabled: true,
+        workout: { on: false },
+        water: { on: true, start: '22:00', end: '08:00', every: 60 },
+        meals: { on: false },
+        weighin: { on: false },
+        sleep: { on: false },
+      });
+    `, ctx);
+    assert.equal(ctx.reminderSlotsFor(new Date()).filter(s => s.kind === 'water').length, 0);
+
+    const today = ctx.getLocalDateStr();
+    ctx.localStorage.setItem('fitdash_reminder_log', JSON.stringify({ date: today, fired: {}, snooze: {} }));
+    let reminderWrites = 0;
+    const origSave = ctx.save;
+    ctx.save = (k, v) => {
+      if (k === 'fitdash_reminder_log') reminderWrites++;
+      return origSave(k, v);
+    };
+    ctx.runReminderCheck();
+    assert.equal(reminderWrites, 0);
+  });
+});
