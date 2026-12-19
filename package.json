@@ -1,8 +1,8 @@
 {
-  "name": "fitdash",
+  "name": "reprix",
   "version": "1.0.0",
   "private": true,
-  "description": "FitDash: local-first fitness, nutrition and AI coaching PWA, packaged for Android with Capacitor.",
+  "description": "Reprix: local-first fitness, nutrition and AI coaching PWA, packaged for Android with Capacitor.",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "serve": "python3 -m http.server 8765",

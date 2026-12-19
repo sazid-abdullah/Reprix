@@ -1,6 +1,6 @@
 {
-  "appId": "com.sazid.fitdash",
-  "appName": "FitDash",
+  "appId": "com.sazid.reprix",
+  "appName": "Reprix",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content, viewport-fit=cover">
-<title>Fitness Dashboard</title>
-<meta name="description" content="FitDash — Personal fitness dashboard with workout tracking, nutrition plans, progress logging, and calorie calculations.">
+<title>Reprix — Workout &amp; Nutrition</title>
+<meta name="description" content="Reprix — Personal fitness dashboard with workout tracking, nutrition plans, progress logging, and calorie calculations.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
@@ -16,7 +16,7 @@
 </head>
 <body>
   <a href="#page-dashboard" class="sr-only-focusable">Skip to main content</a>
-<noscript><div style="background:#e63946;color:#fff;text-align:center;padding:20px;font-family:sans-serif;font-weight:700">FitDash requires JavaScript to run. Please enable it in your browser settings.</div></noscript>
+<noscript><div style="background:#e63946;color:#fff;text-align:center;padding:20px;font-family:sans-serif;font-weight:700">Reprix requires JavaScript to run. Please enable it in your browser settings.</div></noscript>
 
 <!-- ══ LEFT NAVIGATION DRAWER ═════════════════════════════════ -->
 <div id="left-nav-backdrop" onclick="closeLeftDrawer()"></div>
@@ -65,7 +65,7 @@
 <!-- ══ NAV ════════════════════════════════════════════════════ -->
 <nav id="nav" role="navigation" aria-label="Main navigation">
   <button id="sidebar-toggle-btn" aria-label="Open Navigation Menu" onclick="openLeftDrawer()">☰</button>
-  <div class="nav-brand"><img class="nav-logo" src="icons/favicon.svg" alt="" width="24" height="24">FIT<span>DASH</span><span id="mobile-page-title" class="mobile-page-title">Dashboard</span></div>
+  <div class="nav-brand"><img class="nav-logo" src="icons/favicon.svg" alt="" width="24" height="24">REP<span>RIX</span><span id="mobile-page-title" class="mobile-page-title">Dashboard</span></div>
   <div class="nav-tabs" role="tablist">
     <button class="nav-tab active" role="tab" aria-selected="true" onclick="showPage('dashboard')">Dashboard</button>
     <button class="nav-tab" role="tab" aria-selected="false" onclick="showPage('training')">Training</button>
@@ -325,7 +325,7 @@
 <div id="page-nutrition" class="page" role="main" aria-label="Nutrition">
   <div style="margin-bottom:4px">
     <div style="font-size:24px;font-weight:800;letter-spacing:-0.5px;margin-bottom:4px">Nutrition</div>
-    <div style="font-size:13px;color:var(--muted)">FitDash High-Volume Satiety Principle: more food, fibre and protein per calorie</div>
+    <div style="font-size:13px;color:var(--muted)">Reprix High-Volume Satiety Principle: more food, fibre and protein per calorie</div>
   </div>
 
   <div class="card hv-filter-card" id="hv-filters" role="group" aria-label="Diet personalization filters"></div>
@@ -764,7 +764,7 @@
       </details>
       <div id="cloud-danger-zone" class="danger-zone" style="display:none">
         <div style="font-weight:700;color:var(--red)">Danger zone</div>
-        <div class="cloud-note" style="margin:4px 0 10px">Permanently deletes your cloud data (everything under users/&#123;uid&#125;/fitdash/state), your sign-in account, and all FitDash data on this device.</div>
+        <div class="cloud-note" style="margin:4px 0 10px">Permanently deletes your cloud data (everything under users/&#123;uid&#125;/fitdash/state), your sign-in account, and all Reprix data on this device.</div>
         <button class="btn-ghost danger-btn" id="cloud-delete-btn" onclick="cloudDeleteAccount()">🗑️ Delete Account &amp; All Cloud/Local Data</button>
       </div>
     </div>
@@ -793,7 +793,7 @@
   <div class="settings-section" id="s-schedule">
     <div class="settings-section-title">📅 Weekly Schedule</div>
     <div class="settings-card">
-      <div style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5">Plan each day as a rest day or a training day with a routine. FitDash switches to that day's routine the first time you open it that day. Leave the time blank to use the default workout reminder time.</div>
+      <div style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5">Plan each day as a rest day or a training day with a routine. Reprix switches to that day's routine the first time you open it that day. Leave the time blank to use the default workout reminder time.</div>
       <div id="s-week-plan" class="week-plan"></div>
       <button class="btn-red" onclick="saveScheduleSettings()" style="margin-top:12px;max-width:200px">💾 Save Schedule</button>
       <div id="schedule-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
@@ -844,10 +844,10 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
         <button class="btn-red" onclick="saveReminderSettings()" style="max-width:200px">💾 Save Reminders</button>
         <button class="btn-ghost" onclick="testReminder()">🔔 Test</button>
-        <button class="btn-ghost" onclick="downloadReminderCalendar()" title="Recurring calendar events with alerts, for when FitDash is closed">📆 Add to calendar (.ics)</button>
+        <button class="btn-ghost" onclick="downloadReminderCalendar()" title="Recurring calendar events with alerts, for when Reprix is closed">📆 Add to calendar (.ics)</button>
       </div>
       <div id="reminder-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
-      <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Browser reminders only fire while FitDash is open (a background tab or the installed app is fine). For reminders when it's closed, use "Add to calendar" — your calendar app will alert you. Everything stays on this device.</div>
+      <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Browser reminders only fire while Reprix is open (a background tab or the installed app is fine). For reminders when it's closed, use "Add to calendar" — your calendar app will alert you. Everything stays on this device.</div>
     </div>
   </div>
 
@@ -1309,7 +1309,7 @@
 <!-- User Guide Modal -->
 <div id="guide-modal" class="modal-backdrop" style="display:none;z-index:999999;">
   <div class="modal" style="max-width:700px;text-align:left;padding:32px 24px;max-height:85vh;overflow-y:auto;">
-    <h2 style="margin-top:0;font-size:24px;color:var(--green);border-bottom:1px solid var(--border);padding-bottom:12px">FitDash User Guide</h2>
+    <h2 style="margin-top:0;font-size:24px;color:var(--green);border-bottom:1px solid var(--border);padding-bottom:12px">Reprix User Guide</h2>
     
     <h3 style="color:var(--text);margin-top:20px">🏋️ Training & Workouts</h3>
     <p style="color:var(--muted);font-size:14px;line-height:1.6">
@@ -1341,7 +1341,7 @@
 <!-- Onboarding Modal -->
 <div id="onboarding-modal" class="modal-backdrop" style="display:none;z-index:999999;">
   <div class="modal" style="max-width:500px;text-align:center;padding:40px 24px">
-    <h2 style="margin-top:0;font-size:28px;color:var(--green)">Welcome to FitDash</h2>
+    <h2 style="margin-top:0;font-size:28px;color:var(--green)">Welcome to Reprix</h2>
     <p style="color:var(--muted);margin-bottom:32px">Let's set up your profile to personalize your workouts and nutrition.</p>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;text-align:left;margin-bottom:24px">
       <div><label class="settings-label">Height (cm)</label><input type="number" id="ob-height" class="settings-input" placeholder="e.g. 175" min="100" max="250"></div>
@@ -1351,7 +1351,7 @@
     </div>
     <button class="btn-primary" style="width:100%;font-size:16px;padding:12px" onclick="finishOnboarding()">Start Dashboard</button>
     <button class="btn-ghost" style="width:100%;margin-top:10px" onclick="openAuthModal('signin')">☁️ Already have an account? Sign in</button>
-    <div style="font-size:11px;color:var(--muted);margin-top:12px">FitDash is a fitness tracking tool, not a medical device. <a href="#" onclick="openPrivacyModal();return false" style="color:var(--blue)">Privacy &amp; disclaimer</a></div>
+    <div style="font-size:11px;color:var(--muted);margin-top:12px">Reprix is a fitness tracking tool, not a medical device. <a href="#" onclick="openPrivacyModal();return false" style="color:var(--blue)">Privacy &amp; disclaimer</a></div>
   </div>
 </div>
 
@@ -1360,13 +1360,13 @@
   <div class="modal auth-modal-box">
     <button class="modal-close-x" onclick="closeAuthModal()" aria-label="Close">✕</button>
     <div class="auth-brand"><img src="icons/favicon.svg" alt="" width="40" height="40"></div>
-    <div class="modal-title" id="auth-title" style="text-align:center">Sign in to FitDash</div>
+    <div class="modal-title" id="auth-title" style="text-align:center">Sign in to Reprix</div>
     <div class="auth-tabs" data-auth-view="signin signup">
       <button class="auth-tab" data-tab="signin" onclick="setAuthView('signin')">Sign In</button>
       <button class="auth-tab" data-tab="signup" onclick="setAuthView('signup')">Create Account</button>
     </div>
     <div data-auth-view="unconfigured">
-      <p class="cloud-note" style="text-align:center">Cloud accounts aren't set up for this copy of FitDash yet, so your data is stored only on this device (Local Guest Mode). The app owner can add a Firebase config in Settings → Account &amp; Cloud Sync.</p>
+      <p class="cloud-note" style="text-align:center">Cloud accounts aren't set up for this copy of Reprix yet, so your data is stored only on this device (Local Guest Mode). The app owner can add a Firebase config in Settings → Account &amp; Cloud Sync.</p>
     </div>
     <div data-auth-view="signin signup reset">
       <button class="auth-google-btn" data-auth-view="signin signup" onclick="authSignInGoogle()"><span class="g-logo" aria-hidden="true">G</span> Continue with Google</button>
@@ -1400,8 +1400,8 @@
   <div class="modal privacy-modal-box">
     <button class="modal-close-x" onclick="closePrivacyModal()" aria-label="Close">✕</button>
     <div class="modal-title" id="privacy-title">🔒 Privacy Policy &amp; Health Disclaimer</div>
-    <div class="privacy-callout"><strong>⚕️ Not a medical device.</strong> FitDash is a fitness and nutrition tracking tool. It does not diagnose, treat, cure or prevent any disease, and its calorie, body-fat, training and AI Coach suggestions are estimates for general wellness only. Talk to a doctor or qualified professional before starting a new diet or exercise program, especially if you are pregnant, injured, or have a medical condition. Stop exercising if you feel pain, dizziness or shortness of breath.</div>
-    <h4>What FitDash stores</h4>
+    <div class="privacy-callout"><strong>⚕️ Not a medical device.</strong> Reprix is a fitness and nutrition tracking tool. It does not diagnose, treat, cure or prevent any disease, and its calorie, body-fat, training and AI Coach suggestions are estimates for general wellness only. Talk to a doctor or qualified professional before starting a new diet or exercise program, especially if you are pregnant, injured, or have a medical condition. Stop exercising if you feel pain, dizziness or shortness of breath.</div>
+    <h4>What Reprix stores</h4>
     <p>Workouts, PRs, food and calorie logs, weight, body measurements, water, sleep, cardio, goals and settings. By default all of it is stored only in your browser/device storage (localStorage). We have no server that collects it.</p>
     <h4>Optional cloud sync</h4>
     <p>If you sign in (Google or email), a copy of that data is saved in Google Firebase (Authentication and Cloud Firestore) under your account so you can restore it on other devices. Only you can read it. Your AI provider API keys are never uploaded.</p>

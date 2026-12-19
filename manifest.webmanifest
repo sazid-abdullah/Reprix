@@ -1,6 +1,6 @@
 {
-  "name": "FitDash Fitness Dashboard",
-  "short_name": "FitDash",
+  "name": "Reprix — Workout & Nutrition",
+  "short_name": "Reprix",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#08080e",
