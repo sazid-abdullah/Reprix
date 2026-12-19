@@ -675,6 +675,7 @@ async function syncHealthConnect({ force = false } = {}) {
     bodyFatAdded: 0,
     bodyFatUpdated: 0,
   };
+  let attempted = 0;
   const partialErrors = [];
 
   try {
@@ -702,6 +703,7 @@ async function syncHealthConnect({ force = false } = {}) {
     let stepSamples = null;
     let calSamples = null;
     if (authSet.has('steps')) {
+      attempted++;
       try {
         const res = await plugin.queryAggregated({
           dataType: 'steps',
@@ -716,6 +718,7 @@ async function syncHealthConnect({ force = false } = {}) {
       }
     }
     if (authSet.has('calories')) {
+      attempted++;
       try {
         const res = await plugin.queryAggregated({
           dataType: 'calories',
@@ -740,6 +743,7 @@ async function syncHealthConnect({ force = false } = {}) {
 
     // 2. Workouts (paginated up to HEALTH_MAX_WORKOUT_PAGES pages)
     if (authSet.has('workouts')) {
+      attempted++;
       try {
         const allWorkouts = [];
         let anchor = undefined;
@@ -777,6 +781,7 @@ async function syncHealthConnect({ force = false } = {}) {
 
     // 3. Sleep
     if (authSet.has('sleep')) {
+      attempted++;
       try {
         const res = await plugin.readSamples({ dataType: 'sleep', startDate, endDate, limit: 500 });
         const samples = res && Array.isArray(res.samples) ? res.samples : [];
@@ -794,6 +799,7 @@ async function syncHealthConnect({ force = false } = {}) {
 
     // 4. Weight (before bodyFat so newly imported weights feed body composition)
     if (authSet.has('weight')) {
+      attempted++;
       try {
         const res = await plugin.readSamples({ dataType: 'weight', startDate, endDate, limit: 500 });
         const samples = res && Array.isArray(res.samples) ? res.samples : [];
@@ -811,6 +817,7 @@ async function syncHealthConnect({ force = false } = {}) {
 
     // 5. Body fat
     if (authSet.has('bodyFat')) {
+      attempted++;
       try {
         const res = await plugin.readSamples({ dataType: 'bodyFat', startDate, endDate, limit: 500 });
         const samples = res && Array.isArray(res.samples) ? res.samples : [];
@@ -828,7 +835,10 @@ async function syncHealthConnect({ force = false } = {}) {
       }
     }
 
-    healthMeta.lastSyncAt = new Date().toISOString();
+    const syncSucceeded = attempted === 0 || partialErrors.length < attempted;
+    if (syncSucceeded) {
+      healthMeta.lastSyncAt = new Date().toISOString();
+    }
     healthMeta.lastCounts = counts;
     save('fitdash_health_meta', healthMeta);
 
@@ -841,7 +851,7 @@ async function syncHealthConnect({ force = false } = {}) {
       'renderHealthConnectUI',
     ]);
 
-    return { ok: true, counts, partialErrors };
+    return { ok: syncSucceeded, counts, partialErrors };
   } finally {
     _healthSyncing = false;
   }
@@ -858,6 +868,260 @@ function getTodayHealthMetrics() {
         ? Math.round(Number(entry.activeCalories))
         : 0,
   };
+}
+
+// ── UI Rendering & Handlers ──────────────────────────────────
+const HEALTH_METRIC_LABELS = {
+  steps: 'Steps',
+  calories: 'Active Calories',
+  workouts: 'Workouts',
+  sleep: 'Sleep',
+  weight: 'Weight',
+  bodyFat: 'Body Fat',
+};
+
+function _formatHealthSyncTime(iso) {
+  const d = _healthParseDate(iso);
+  if (!d) return null;
+  if (_healthLocalDateStr(d) === _healthLocalDateStr(new Date())) {
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function _setHealthFeedback(msg, color) {
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('health-connect-feedback');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = color || 'var(--muted)';
+}
+
+function _formatHealthSyncSummary(res) {
+  if (!res) return { text: 'Sync failed.', color: 'var(--red)' };
+  if (res.skipped) {
+    if (res.reason === 'in-flight') {
+      return { text: 'Sync already in progress...', color: 'var(--muted)' };
+    }
+    if (res.reason === 'unauthorized') {
+      return {
+        text: 'Health Connect permissions were revoked. Reconnect or open Health Connect Settings.',
+        color: 'var(--yellow)',
+      };
+    }
+    if (res.reason === 'native-unavailable') {
+      return { text: 'Health Connect is available in the Reprix Android app.', color: 'var(--muted)' };
+    }
+    if (res.reason === 'cooldown') {
+      return { text: 'Already synced recently.', color: 'var(--muted)' };
+    }
+  }
+
+  const c = res.counts || {};
+  const parts = [];
+  if (c.dailyDaysUpdated > 0) parts.push(`${c.dailyDaysUpdated} activity day${c.dailyDaysUpdated === 1 ? '' : 's'}`);
+  if (c.workoutsAdded > 0) parts.push(`${c.workoutsAdded} cardio workout${c.workoutsAdded === 1 ? '' : 's'}`);
+  const sleepTotal = (c.sleepAdded || 0) + (c.sleepUpdated || 0);
+  if (sleepTotal > 0) parts.push(`${sleepTotal} sleep log${sleepTotal === 1 ? '' : 's'}`);
+  const weightTotal = (c.weightsAdded || 0) + (c.weightsUpdated || 0);
+  if (weightTotal > 0) parts.push(`${weightTotal} weight entr${weightTotal === 1 ? 'y' : 'ies'}`);
+  const bfTotal = (c.bodyFatAdded || 0) + (c.bodyFatUpdated || 0);
+  if (bfTotal > 0) parts.push(`${bfTotal} body fat entr${bfTotal === 1 ? 'y' : 'ies'}`);
+
+  const errs = Array.isArray(res.partialErrors) ? res.partialErrors : [];
+  if (!res.ok) {
+    const firstErr = errs.length > 0 && errs[0] && errs[0].error ? errs[0].error : '';
+    return {
+      text: 'Sync failed: ' + (firstErr || 'Unable to read Health Connect data.'),
+      color: 'var(--red)',
+    };
+  }
+  if (errs.length > 0) {
+    const failedNames = errs.map(e => HEALTH_METRIC_LABELS[e.metric] || e.metric).join(', ');
+    const prefix = parts.length > 0 ? `Synced: ${parts.join(', ')}. ` : '';
+    return {
+      text: `${prefix}Some metrics failed (${failedNames}).`,
+      color: 'var(--yellow)',
+    };
+  }
+  if (parts.length > 0) {
+    return { text: `Synced: ${parts.join(', ')}.`, color: 'var(--green)' };
+  }
+  return { text: 'Up to date — no new Health Connect entries.', color: 'var(--green)' };
+}
+
+function renderHealthDashboardCard() {
+  if (typeof document === 'undefined') return;
+  const wrap = document.getElementById('dash-health-wrap');
+  const card = document.getElementById('dash-health-card');
+  if (!wrap || !card) return;
+
+  const { steps, activeCalories } = getTodayHealthMetrics();
+  if (!healthMeta.connected && steps <= 0 && activeCalories <= 0) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+
+  const stepGoal =
+    typeof userGoals !== 'undefined' && userGoals && Number(userGoals.stepTarget) > 0
+      ? Number(userGoals.stepTarget)
+      : 8000;
+  const pct = Math.min(100, Math.max(0, Math.round((steps / stepGoal) * 100)));
+  const syncedTime = _formatHealthSyncTime(healthMeta.lastSyncAt);
+  const syncLabel = syncedTime ? 'Synced ' + syncedTime : 'Ready to sync';
+  const hasPlugin = Boolean(getHealthPlugin());
+
+  card.innerHTML =
+    `<div class="health-dash-top">` +
+      `<span>${escapeHtml(syncLabel)}</span>` +
+      (hasPlugin
+        ? `<button type="button" class="btn-ghost health-dash-sync-btn" onclick="handleHealthSyncClick()">🔄 Sync</button>`
+        : '') +
+    `</div>` +
+    `<div class="health-dash-grid">` +
+      `<div class="health-dash-stat">` +
+        `<div class="health-dash-val">${escapeHtml(String(steps.toLocaleString()))}</div>` +
+        `<div class="health-dash-label">Steps · ${escapeHtml(String(pct))}% of ${escapeHtml(String(stepGoal.toLocaleString()))}</div>` +
+      `</div>` +
+      `<div class="health-dash-stat">` +
+        `<div class="health-dash-val">${escapeHtml(String(activeCalories.toLocaleString()))} <span class="health-dash-unit">kcal</span></div>` +
+        `<div class="health-dash-label">Active Calories</div>` +
+      `</div>` +
+    `</div>` +
+    `<div class="health-dash-bar" role="progressbar" aria-valuenow="${escapeHtml(String(pct))}" aria-valuemin="0" aria-valuemax="100">` +
+      `<div class="health-dash-fill${pct >= 100 ? ' goal-hit' : ''}" style="width:${escapeHtml(String(pct))}%"></div>` +
+    `</div>`;
+}
+
+function renderHealthConnectUI() {
+  renderHealthDashboardCard();
+  if (typeof document === 'undefined') return;
+
+  const statusEl = document.getElementById('health-connect-status');
+  const metricsEl = document.getElementById('health-connect-metrics');
+  const connectBtn = document.getElementById('health-connect-btn');
+  const syncBtn = document.getElementById('health-sync-btn');
+  const settingsBtn = document.getElementById('health-settings-btn');
+  const disconnectBtn = document.getElementById('health-disconnect-btn');
+  const setShow = (el, on) => {
+    if (el) el.style.display = on ? '' : 'none';
+  };
+
+  if (!getHealthPlugin()) {
+    if (statusEl) {
+      statusEl.textContent =
+        'Health Connect is available in the Reprix Android app (syncs Zepp, Samsung Health, Fitbit, and Wear OS automatically).';
+    }
+    setShow(connectBtn, false);
+    setShow(syncBtn, false);
+    setShow(settingsBtn, false);
+    setShow(disconnectBtn, false);
+    if (metricsEl) {
+      metricsEl.innerHTML = '';
+      metricsEl.style.display = 'none';
+    }
+    return;
+  }
+
+  if (!healthMeta.connected) {
+    if (statusEl) {
+      statusEl.textContent =
+        'Not connected — link your fitness band via Android Health Connect (read-only).';
+    }
+    setShow(connectBtn, true);
+    setShow(settingsBtn, true);
+    setShow(syncBtn, false);
+    setShow(disconnectBtn, false);
+    if (metricsEl) {
+      metricsEl.innerHTML = '';
+      metricsEl.style.display = 'none';
+    }
+    return;
+  }
+
+  const formatted = _formatHealthSyncTime(healthMeta.lastSyncAt);
+  const syncLine = formatted ? 'Last synced: ' + formatted : 'Never synced yet';
+  if (statusEl) {
+    statusEl.innerHTML =
+      '<div class="cloud-status-line"><strong>Connected to Health Connect</strong></div>' +
+      '<div class="cloud-note">' + escapeHtml(syncLine) + '</div>';
+  }
+  if (metricsEl) {
+    const authList = Array.isArray(healthMeta.authorized) ? healthMeta.authorized : [];
+    if (authList.length > 0) {
+      metricsEl.innerHTML = authList
+        .map(t => `<span class="health-badge">${escapeHtml(String(HEALTH_METRIC_LABELS[t] || t))}</span>`)
+        .join('');
+      metricsEl.style.display = '';
+    } else {
+      metricsEl.innerHTML = '';
+      metricsEl.style.display = 'none';
+    }
+  }
+  setShow(connectBtn, false);
+  setShow(syncBtn, true);
+  setShow(settingsBtn, true);
+  setShow(disconnectBtn, true);
+}
+
+async function handleHealthConnectClick() {
+  const btn = typeof document !== 'undefined' ? document.getElementById('health-connect-btn') : null;
+  if (btn) btn.disabled = true;
+  _setHealthFeedback('Connecting to Health Connect...', 'var(--muted)');
+  try {
+    const res = await connectHealthConnect();
+    if (res && res.ok) {
+      if (res.summary) {
+        const fb = _formatHealthSyncSummary(res.summary);
+        _setHealthFeedback('Connected! ' + fb.text, fb.color);
+      } else {
+        _setHealthFeedback('Connected to Health Connect!', 'var(--green)');
+      }
+    } else {
+      _setHealthFeedback((res && res.error) || 'Failed to connect Health Connect.', 'var(--red)');
+    }
+  } catch (err) {
+    _setHealthFeedback((err && err.message) || 'Failed to connect Health Connect.', 'var(--red)');
+  } finally {
+    if (btn) btn.disabled = false;
+    renderHealthConnectUI();
+  }
+}
+
+async function handleHealthSyncClick() {
+  const syncBtn = typeof document !== 'undefined' ? document.getElementById('health-sync-btn') : null;
+  const dashBtns =
+    typeof document !== 'undefined' && typeof document.querySelectorAll === 'function'
+      ? Array.from(document.querySelectorAll('.health-dash-sync-btn'))
+      : [];
+  if (syncBtn) syncBtn.disabled = true;
+  dashBtns.forEach(b => { b.disabled = true; });
+  _setHealthFeedback('Syncing from Health Connect...', 'var(--muted)');
+  try {
+    const res = await syncHealthConnect({ force: true });
+    const fb = _formatHealthSyncSummary(res);
+    _setHealthFeedback(fb.text, fb.color);
+  } catch (err) {
+    _setHealthFeedback((err && err.message) || 'Sync failed.', 'var(--red)');
+  } finally {
+    if (syncBtn) syncBtn.disabled = false;
+    dashBtns.forEach(b => { b.disabled = false; });
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.health-dash-sync-btn').forEach(b => { b.disabled = false; });
+    }
+  }
+}
+
+function handleHealthDisconnectClick() {
+  if (
+    typeof confirm === 'function' &&
+    !confirm('Disconnect Health Connect? Your already-synced workouts, sleep, and weight stay safely in Reprix.')
+  ) {
+    return;
+  }
+  disconnectHealthConnect();
+  _setHealthFeedback('Health Connect disconnected.', 'var(--muted)');
 }
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && getHealthPlugin()) {

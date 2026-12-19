@@ -109,6 +109,11 @@
     </div>
   </div>
 
+  <div id="dash-health-wrap" style="margin-bottom:16px" hidden>
+    <div class="dash-section-title">⌚ Today's Activity</div>
+    <div class="card health-dash-card" id="dash-health-card"></div>
+  </div>
+
   <div style="margin-bottom:16px">
     <div class="dash-section-title">⚡ Quick Log</div>
     <div class="card quick-log" id="quick-log"></div>
@@ -769,6 +774,23 @@
         <div class="cloud-note" style="margin:4px 0 10px">Permanently deletes your cloud data (everything under users/&#123;uid&#125;/fitdash/state), your sign-in account, and all Reprix data on this device.</div>
         <button class="btn-ghost danger-btn" id="cloud-delete-btn" onclick="cloudDeleteAccount()">🗑️ Delete Account &amp; All Cloud/Local Data</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Fitness Band & Health Connect -->
+  <div class="settings-section" id="s-health">
+    <div class="settings-section-title">⌚ Fitness Band &amp; Health Connect</div>
+    <div class="settings-card">
+      <div id="health-connect-status" class="cloud-note"></div>
+      <div id="health-connect-metrics" class="health-badges" style="display:none"></div>
+      <div class="settings-actions">
+        <button class="btn-red" id="health-connect-btn" onclick="handleHealthConnectClick()" style="display:none;max-width:240px">⌚ Connect Health Connect</button>
+        <button class="btn-ghost" id="health-sync-btn" onclick="handleHealthSyncClick()" style="display:none">🔄 Sync now</button>
+        <button class="btn-ghost" id="health-settings-btn" onclick="openHealthSettings()" style="display:none">⚙️ Health Connect Settings</button>
+        <button class="btn-ghost" id="health-disconnect-btn" onclick="handleHealthDisconnectClick()" style="display:none;color:var(--muted)">Disconnect</button>
+        <button class="btn-ghost" onclick="openHealthPrivacyPolicy()">🔒 Privacy Policy</button>
+      </div>
+      <div id="health-connect-feedback" aria-live="polite"></div>
     </div>
   </div>
 
@@ -1439,6 +1461,8 @@
     <p>Workouts, PRs, food and calorie logs, weight, body measurements, water, sleep, cardio, goals and settings. By default all of it is stored only in your browser/device storage (localStorage). We have no server that collects it.</p>
     <h4>Optional cloud sync</h4>
     <p>If you sign in (Google or email), a copy of that data is saved in Google Firebase (Authentication and Cloud Firestore) under your account so you can restore it on other devices. Only you can read it. Your AI provider API keys are never uploaded.</p>
+    <h4>Fitness Band / Health Connect (Android)</h4>
+    <p>When you connect Android Health Connect in the Reprix Android app, Reprix requests read-only access to Steps, Active Calories, Workouts, Sleep, Weight, and Body Fat. Imported health metrics are stored locally on your device (or in your private Firebase account only if you are signed in). Reprix never sells or shares Health Connect data, and you can disconnect or revoke permissions anytime in Reprix Settings or Android Health Connect settings.</p>
     <h4>AI Coach</h4>
     <p>When you use the AI Coach, your message (and, if you allow it in Settings, a summary of your profile and progress) is sent directly from your device to the AI provider you chose (Groq, Google Gemini, OpenRouter, or your own Ollama) using your own API key. Their privacy policies apply to those requests.</p>
     <h4>Deleting your data</h4>

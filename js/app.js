@@ -52,3 +52,13 @@ renderBodyComp();
 renderAIPlan();
 renderCircHistory();
 if (typeof checkPendingWorkoutRecovery === 'function') checkPendingWorkoutRecovery();
+if (typeof renderHealthConnectUI === 'function') renderHealthConnectUI();
+if (
+  typeof getHealthPlugin === 'function' &&
+  getHealthPlugin() &&
+  typeof healthMeta !== 'undefined' &&
+  healthMeta.connected &&
+  typeof syncHealthConnect === 'function'
+) {
+  syncHealthConnect({ force: false });
+}

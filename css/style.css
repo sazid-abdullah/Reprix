@@ -992,6 +992,57 @@ input, select, textarea { min-width:0; max-width:100%; }
   font-size:12px; color:var(--muted); margin-top:10px; min-height:16px;
 }
 
+/* ── HEALTH CONNECT UI ───────────────────────────────────── */
+#dash-health-wrap[hidden] { display:none; }
+.health-dash-card {
+  padding:14px 16px; display:flex; flex-direction:column; gap:10px;
+}
+.health-dash-top {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  font-size:12px; color:var(--muted);
+}
+.health-dash-sync-btn {
+  font-size:11px; padding:4px 10px; min-height:28px;
+}
+.health-dash-grid {
+  display:grid; grid-template-columns:1fr 1fr; gap:10px;
+}
+.health-dash-stat {
+  background:var(--card2); border:1px solid var(--border);
+  border-radius:var(--radius-sm); padding:10px 12px; min-width:0;
+}
+.health-dash-val {
+  font-size:20px; font-weight:800; color:var(--text);
+  line-height:1.2; letter-spacing:-0.3px;
+}
+.health-dash-unit {
+  font-size:12px; font-weight:600; color:var(--muted2);
+}
+.health-dash-label {
+  font-size:11px; color:var(--muted); margin-top:3px;
+}
+.health-dash-bar {
+  height:6px; background:var(--card2); border:1px solid var(--border);
+  border-radius:999px; overflow:hidden;
+}
+.health-dash-fill {
+  height:100%; width:0; background:var(--accent);
+  border-radius:999px; transition:width .3s ease;
+}
+.health-dash-fill.goal-hit { background:var(--green); }
+.health-badges {
+  display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;
+}
+.health-badge {
+  display:inline-flex; align-items:center; font-size:11px; font-weight:700;
+  padding:3px 9px; border-radius:999px;
+  background:var(--accent-dim); color:var(--accent);
+  border:1px solid var(--accent-border-low);
+}
+#health-connect-feedback {
+  font-size:12px; color:var(--muted); margin-top:10px; min-height:16px; line-height:1.45;
+}
+
 /* ── CHAT BUBBLE & PANEL ─────────────────────────────────── */
 #ai-chat-bubble {
   position:fixed; bottom:24px; right:20px; z-index:150;
