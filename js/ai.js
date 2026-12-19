@@ -234,7 +234,7 @@ async function renderChatHistory(statusMsg = '', statusKind = 'info') {
   if(_chatHistoryPasteOpen) {
     html += `
       <div class="chat-history-paste">
-        <textarea id="chat-history-paste-input" placeholder='Paste exported FitDash AI chat JSON here...'></textarea>
+        <textarea id="chat-history-paste-input" placeholder='Paste exported Reprix AI chat JSON here...'></textarea>
         <div class="chat-history-actions">
           <button type="button" class="chat-history-btn" onclick="importChatHistoryPaste()">Import Pasted JSON</button>
           <button type="button" class="chat-history-btn" onclick="_chatHistoryPasteOpen=false;renderChatHistory()">Cancel</button>
@@ -347,7 +347,7 @@ async function exportChatHistoryJson() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `fitdash-ai-chats-${getLocalDateStr()}.json`;
+    a.download = `reprix-ai-chats-${getLocalDateStr()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -601,10 +601,10 @@ function buildSystemPrompt() {
   const recentSleep = [...sleepHistory].sort((a,b) => a.date.localeCompare(b.date)).slice(-3)
     .map(s => `${s.date}: ${s.hours}h (${s.quality})`).join(', ') || 'No sleep data';
 
-  return `You are FitDash Coach, a concise fitness and nutrition advisor embedded in a tracking app.
+  return `You are Reprix Coach, a concise fitness and nutrition advisor embedded in a tracking app.
 
 SELECTED TRAINING CATEGORY:
-- ${trainingCategory === 'gym' ? 'Gym: use the supplied full-body gym plan. Prefer machines, use the Legs & Calves superset, Back-Chest-Back giant set, and Finishing Circuit. Beginners should start with 2 sessions weekly; experienced users can use 2–3 sessions with at least one rest day between sessions. Aim for 150–300 weekly minutes of moderate steady-state cardio, and progress by training harder than last time without treating example weights as prescriptions.' : 'Home: use the existing FitDash home workout plan and its available-equipment exercise substitutions.'}
+- ${trainingCategory === 'gym' ? 'Gym: use the supplied full-body gym plan. Prefer machines, use the Legs & Calves superset, Back-Chest-Back giant set, and Finishing Circuit. Beginners should start with 2 sessions weekly; experienced users can use 2–3 sessions with at least one rest day between sessions. Aim for 150–300 weekly minutes of moderate steady-state cardio, and progress by training harder than last time without treating example weights as prescriptions.' : 'Home: use the existing Reprix home workout plan and its available-equipment exercise substitutions.'}
 - Equipment available: ${(p.equipment || []).join(', ') || 'not specified'}
 - Movement limitations: ${p.limitations || 'none specified'}
 
@@ -639,10 +639,10 @@ INSTRUCTIONS:
 - Avoid rich festive dishes unless the calorie target allows them.
 - When counting food calories, break down macros by weight and include totals.
 - Include ingredients and concise numbered cooking steps for every generated meal or recipe.
-- Output special FitDash markers as instructed (FITDASH_PLAN, FITDASH_CAL, FITDASH_FOOD).
+- Output special Reprix markers as instructed (FITDASH_PLAN, FITDASH_CAL, FITDASH_FOOD).
 - When the user asks to personalize app data, propose changes using approval markers only. Never claim a change was applied until the user presses Apply.
 - For goal edits, output |||FITDASH_GOALS|||JSON|||END_GOALS||| with only requested fields: calTarget, proteinTarget, carbTarget, fatTarget, waterTarget, goalType.
-- Nutrition follows FitDash's High-Volume Satiety Principle: lean protein, lots of low-calorie vegetables, measured starch, minimal oil.
+- Nutrition follows Reprix's High-Volume Satiety Principle: lean protein, lots of low-calorie vegetables, measured starch, minimal oil.
 - For a single recipe, output |||FITDASH_PLAN|||{"kind":"recipe",name,kcal,protein,carbs,fat,costEstimate,ingredients:[{item,grams}],steps,volumeSwap}|||END_PLAN|||. For a one-off workout, output |||FITDASH_PLAN|||{"kind":"workout",name,blocks:[{name,type,exercises:[{name,muscle,reps,tips}]}]}|||END_PLAN||| with at most 3 blocks of 2, 3 and 6 exercises.
 - For a custom exercise, output |||FITDASH_EXERCISE|||JSON|||END_EXERCISE||| with name, muscle, tips, and block.
 - For a grocery list, output |||FITDASH_GROCERY|||JSON array|||END_GROCERY|||. For a workout template, output |||FITDASH_TEMPLATE|||JSON|||END_TEMPLATE|||.
@@ -820,7 +820,7 @@ function dedupeSources(sources) {
 
 // ── Offline & timeout handling ───────────────────────────────
 const AI_REQUEST_TIMEOUT_MS = 60000;
-const AI_OFFLINE_MESSAGE = '📴 You\'re offline. The AI Coach needs an internet connection, but everything else in FitDash keeps working and saves on this device. Your **📚 Saved AI Plans** (Nutrition and Training tabs) are available offline.';
+const AI_OFFLINE_MESSAGE = '📴 You\'re offline. The AI Coach needs an internet connection, but everything else in Reprix keeps working and saves on this device. Your **📚 Saved AI Plans** (Nutrition and Training tabs) are available offline.';
 
 function aiOfflineBlocked(cfg = aiConfig) {
   const c = cfg || aiConfig;
@@ -953,8 +953,8 @@ async function callAIRequestDetailed(rawMessages, opts = {}) {
     'Authorization': `Bearer ${apiKey}`,
   };
   if(!isGroq) {
-    headers['HTTP-Referer'] = 'https://fitdash.app';
-    headers['X-Title'] = 'FitDash Coach';
+    headers['HTTP-Referer'] = 'https://sazid-abdullah.github.io/Reprix/';
+    headers['X-Title'] = 'Reprix Coach';
   }
 
   const body = {

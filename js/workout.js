@@ -2129,7 +2129,7 @@ function deleteCardioEntry(id) {
 }
 
 // ══ SHAREABLE WORKOUT CARD (1080×1350 PNG) ═════════════════════
-let shareCardBlob = null, shareCardUrl = null, shareCardName = 'fitdash-workout.png';
+let shareCardBlob = null, shareCardUrl = null, shareCardName = 'reprix-workout.png';
 
 function buildShareCardData(session, priorSessions) {
   const bests = getExerciseBests([session]);
@@ -2182,10 +2182,10 @@ function drawShareCard(canvas, d) {
   // Brand
   ctx.textBaseline = 'alphabetic';
   shareCardRoundRect(ctx, P, 78, 64, 64, 16); ctx.fillStyle = '#e63946'; ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.font = font(900, 40); ctx.textAlign = 'center'; ctx.fillText('F', P + 32, 125);
+  ctx.fillStyle = '#fff'; ctx.font = font(900, 40); ctx.textAlign = 'center'; ctx.fillText('R', P + 32, 125);
   ctx.textAlign = 'left'; ctx.font = font(800, 40);
-  ctx.fillStyle = '#e63946'; ctx.fillText('FIT', P + 88, 124);
-  ctx.fillStyle = '#ffffff'; ctx.fillText('DASH', P + 88 + ctx.measureText('FIT').width, 124);
+  ctx.fillStyle = '#e63946'; ctx.fillText('REP', P + 88, 124);
+  ctx.fillStyle = '#ffffff'; ctx.fillText('RIX', P + 88 + ctx.measureText('REP').width, 124);
 
   // Title + date
   const dateLabel = d.date ? parseLocalDate(d.date).toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric', year:'numeric' }) : '';
@@ -2243,15 +2243,15 @@ function drawShareCard(canvas, d) {
 
   // Watermark
   ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(P, H - 150, W - 2 * P, 2);
-  ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 28); ctx.fillText('Tracked with FitDash', P, H - 92);
-  ctx.textAlign = 'right'; ctx.fillStyle = '#e63946'; ctx.font = font(800, 28); ctx.fillText('#FitDash', W - P, H - 92); ctx.textAlign = 'left';
+  ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 28); ctx.fillText('Tracked with Reprix', P, H - 92);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#e63946'; ctx.font = font(800, 28); ctx.fillText('#Reprix', W - P, H - 92); ctx.textAlign = 'left';
 }
 
 function openShareCard(session, priorSessions) {
   const canvas = document.getElementById('share-card-canvas');
   const data = buildShareCardData(session, priorSessions);
   drawShareCard(canvas, data);
-  shareCardName = `fitdash-workout-${data.date || getLocalDateStr()}.png`;
+  shareCardName = `reprix-workout-${data.date || getLocalDateStr()}.png`;
   const status = document.getElementById('share-card-status');
   status.textContent = '';
   document.getElementById('share-card-native-btn').style.display = navigator.share ? '' : 'none';
@@ -2296,7 +2296,7 @@ async function shareShareCard() {
   const status = document.getElementById('share-card-status');
   if(!shareCardBlob) { downloadShareCard(); return; }
   const file = new File([shareCardBlob], shareCardName, { type: 'image/png' });
-  const payload = { files: [file], title: 'My FitDash workout', text: 'Just finished a workout 💪 #FitDash' };
+  const payload = { files: [file], title: 'My Reprix workout', text: 'Just finished a workout 💪 #Reprix' };
   if(!navigator.share || (navigator.canShare && !navigator.canShare(payload))) {
     downloadShareCard();
     status.textContent = 'Sharing images isn\u2019t supported here — downloaded the PNG instead.';

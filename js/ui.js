@@ -1047,7 +1047,7 @@ async function generateGroceryList() {
   setPlanningStatus('Generating grocery list...');
   try {
     const response = await callAI([{role:'system',content:'Create a concise grocery list. Group items by protein, produce, grains, dairy, and pantry. Return plain text only.'},{role:'user',content:`Build a grocery list from my selected ${activePlan} meal plan and ${userGoals.cuisinePref || 'both'} cuisine preference. Include practical quantities for one week.`}]);
-    downloadText('fitdash-grocery-list.txt', response);
+    downloadText('reprix-grocery-list.txt', response);
     setPlanningStatus('Grocery list downloaded.');
   } catch(err) { setPlanningStatus(`Grocery list failed: ${err.message.slice(0,100)}`, 'var(--red)'); }
 }
@@ -1072,10 +1072,10 @@ function showDeloadRecommendation() {
 }
 
 function exportProgressReport() {
-  const text = `FitDash Progress Report\nGenerated: ${new Date().toLocaleString()}\n\nSessions: ${sessions.length}\nCardio this week: ${cardioMins} minutes\nLatest weight: ${weights.length ? weights[weights.length-1].val + ' kg' : 'No data'}\nPersonal records: ${Object.keys(prs).length}\n\nThis report is for personal tracking and is not medical advice.`;
+  const text = `Reprix Progress Report\nGenerated: ${new Date().toLocaleString()}\n\nSessions: ${sessions.length}\nCardio this week: ${cardioMins} minutes\nLatest weight: ${weights.length ? weights[weights.length-1].val + ' kg' : 'No data'}\nPersonal records: ${Object.keys(prs).length}\n\nThis report is for personal tracking and is not medical advice.`;
   const win = window.open('', '_blank');
   if(win) { win.document.write(`<pre style="font:16px system-ui;white-space:pre-wrap;padding:30px">${escapeHtml(text)}</pre>`); win.document.close(); win.print(); }
-  else downloadText('fitdash-progress-report.txt', text);
+  else downloadText('reprix-progress-report.txt', text);
 }
 
 async function exportEncryptedBackup() {
@@ -1091,7 +1091,7 @@ async function exportEncryptedBackup() {
   const key = await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:100000,hash:'SHA-256'}, baseKey, {name:'AES-GCM',length:256}, false, ['encrypt']);
   const ciphertext = await crypto.subtle.encrypt({name:'AES-GCM',iv}, key, encoder.encode(JSON.stringify(data)));
   const payload = {version:1, salt:Array.from(salt), iv:Array.from(iv), data:Array.from(new Uint8Array(ciphertext))};
-  downloadText('fitdash-encrypted-backup.json', JSON.stringify(payload), 'application/json');
+  downloadText('reprix-encrypted-backup.json', JSON.stringify(payload), 'application/json');
   setPlanningStatus('Encrypted backup downloaded. Keep the password safe.');
 }
 
@@ -1320,7 +1320,7 @@ function exportAllData() {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type:'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = `fitdash-backup-${getLocalDateStr()}.json`;
+  a.href = url; a.download = `reprix-backup-${getLocalDateStr()}.json`;
   document.body.appendChild(a); a.click();
   document.body.removeChild(a); URL.revokeObjectURL(url);
 }
@@ -1339,12 +1339,12 @@ function importAllData(event) {
       const data = JSON.parse(e.target.result);
       if(!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid format');
       if(data.encrypted === true || (data.iv && data.ciphertext)) {
-        alert('This appears to be an encrypted backup file and cannot be imported directly. Please import an unencrypted FitDash JSON backup.');
+        alert('This appears to be an encrypted backup file and cannot be imported directly. Please import an unencrypted Reprix JSON backup.');
         return;
       }
       const importable = Object.entries(data).filter(([k]) => k.startsWith('fitdash_') && !BACKUP_EXCLUDED_KEYS.includes(k));
       if(importable.length === 0) {
-        alert('No importable FitDash data keys were found in this backup file.');
+        alert('No importable Reprix data keys were found in this backup file.');
         return;
       }
       if(!confirm(`Import ${importable.length} data keys? This will overwrite your current data.`)) return;
@@ -1369,7 +1369,7 @@ function importAllData(event) {
 }
 
 function load30DayMockData() {
-  if(!confirm('Generate 30 days of mock FitDash demo data? This will overwrite only workout, weight, body comp, circumference, and PR history.')) return;
+  if(!confirm('Generate 30 days of mock Reprix demo data? This will overwrite only workout, weight, body comp, circumference, and PR history.')) return;
   const data = generate30DayMockData();
   Object.entries(data).forEach(([key, value]) => save(key, value));
   alert('Mock data loaded successfully. Reloading the dashboard...');
@@ -1424,7 +1424,7 @@ function generate30DayMockData() {
 
 function clearAllData() {
   const signedIn = typeof cloud !== 'undefined' && cloud.user;
-  if(!confirm('⚠️ Delete ALL FitDash data on this device? This includes sessions, weight logs, PRs, settings, and AI config. This cannot be undone!' + (signedIn ? '\n\nYou are signed in, so your cloud copy is kept and will sync back. To erase it too, use "Delete Account & All Cloud/Local Data".' : ''))) return;
+  if(!confirm('⚠️ Delete ALL Reprix data on this device? This includes sessions, weight logs, PRs, settings, and AI config. This cannot be undone!' + (signedIn ? '\n\nYou are signed in, so your cloud copy is kept and will sync back. To erase it too, use "Delete Account & All Cloud/Local Data".' : ''))) return;
   const keys = [];
   for(let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);

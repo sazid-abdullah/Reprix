@@ -245,7 +245,7 @@ function renderAuthModal() {
   const view = cloud.user ? 'account' : (cloud.configured ? (authModalView === 'account' ? 'signin' : authModalView) : 'unconfigured');
   modal.dataset.view = view;
   const title = document.getElementById('auth-title');
-  const titles = { signin: 'Sign in to FitDash', signup: 'Create your account', reset: 'Reset your password', account: 'Your account', unconfigured: 'Cloud sync not set up' };
+  const titles = { signin: 'Sign in to Reprix', signup: 'Create your account', reset: 'Reset your password', account: 'Your account', unconfigured: 'Cloud sync not set up' };
   if(title) title.textContent = titles[view];
   modal.querySelectorAll('[data-auth-view]').forEach(el => {
     el.style.display = el.dataset.authView.split(' ').includes(view) ? '' : 'none';
@@ -280,7 +280,7 @@ function friendlyAuthError(err) {
     'auth/email-already-in-use': 'An account with this email already exists. Sign in instead.',
     'auth/weak-password': 'Use a password with at least 6 characters.',
     'auth/too-many-requests': 'Too many attempts. Wait a few minutes and try again.',
-    'auth/network-request-failed': 'No internet connection. You can keep using FitDash in Local Mode.',
+    'auth/network-request-failed': 'No internet connection. You can keep using Reprix in Local Mode.',
     'auth/popup-closed-by-user': 'Google sign-in was closed before finishing.',
     'auth/cancelled-popup-request': 'Google sign-in was cancelled.',
     'auth/unauthorized-domain': 'This site isn\'t authorized for sign-in yet. Add it under Firebase → Authentication → Settings → Authorized domains.',
@@ -384,13 +384,13 @@ function continueAsGuest() {
 
 async function cloudSignOut() {
   if(!cloud.user) return;
-  if(!confirm('Sign out of FitDash? Your data stays safe in your account.')) return;
+  if(!confirm('Sign out of Reprix? Your data stays safe in your account.')) return;
   const wipe = confirm('Also remove your synced data from this device?\n\nOK = remove it from this device (recommended on shared phones).\nCancel = keep a local copy here.');
   clearTimeout(cloud.pushTimer); cloud.pushTimer = null;
   const synced = await syncWithCloud();
   let keepCopy = !wipe;
   if(wipe && !synced && hasUnsyncedChanges()) {
-    alert('Some changes on this device have not reached your account yet (you may be offline), so FitDash will keep them on this device. Sign in again when you are online to upload them.');
+    alert('Some changes on this device have not reached your account yet (you may be offline), so Reprix will keep them on this device. Sign in again when you are online to upload them.');
     keepCopy = true;
   }
   try { await cloud.sdk.auth.signOut(cloud.auth); } catch(err) { alert(friendlyAuthError(err)); return; }
@@ -729,7 +729,7 @@ async function deleteCloudData(uid) {
 async function cloudDeleteAccount() {
   const user = cloud.user;
   if(!user) { alert('Sign in first to delete your account.'); return; }
-  if(!confirm(`Permanently delete your FitDash account (${cloudUserLabel(user)})?\n\nThis deletes your cloud data, your sign-in account, and all FitDash data on this device. This cannot be undone.`)) return;
+  if(!confirm(`Permanently delete your Reprix account (${cloudUserLabel(user)})?\n\nThis deletes your cloud data, your sign-in account, and all Reprix data on this device. This cannot be undone.`)) return;
   const typed = prompt('Type DELETE to confirm account deletion.');
   if((typed || '').trim().toUpperCase() !== 'DELETE') { alert('Account deletion cancelled.'); return; }
   const btn = document.getElementById('cloud-delete-btn');
@@ -759,7 +759,7 @@ async function cloudDeleteAccount() {
     }
     const keep = ['fitdash_firebase_config', 'fitdash_theme'];
     Object.keys(localStorage).filter(k => k.startsWith('fitdash_') && !keep.includes(k)).forEach(k => localStorage.removeItem(k));
-    alert('Your FitDash account and all of its data have been deleted.');
+    alert('Your Reprix account and all of its data have been deleted.');
     location.reload();
   } catch(err) {
     // Keep pushes paused so a half-finished deletion can't re-upload data before the user retries.
@@ -790,7 +790,7 @@ function saveFirebaseConfigFromSettings() {
 }
 
 function clearFirebaseConfigFromSettings() {
-  if(!confirm('Remove the saved Firebase config? FitDash will go back to Local Guest Mode on this device. Your local data is kept.')) return;
+  if(!confirm('Remove the saved Firebase config? Reprix will go back to Local Guest Mode on this device. Your local data is kept.')) return;
   localStorage.removeItem('fitdash_firebase_config');
   location.reload();
 }
