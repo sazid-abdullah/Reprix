@@ -717,5 +717,70 @@ async function resetCustomTheme() {
   return true;
 }
 
+function renderThemeStudioUI() {
+  const esc = typeof escapeHtml === 'function'
+    ? escapeHtml
+    : (s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
+
+  const presetGrid = document.getElementById('theme-preset-grid');
+  if (presetGrid) {
+    presetGrid.innerHTML = Object.values(THEME_PRESETS).map(preset => {
+      const isActive = customTheme.preset === preset.id;
+      const safeId = esc(preset.id);
+      const safeLabel = esc(preset.label);
+      const safeAccent = esc(normalizeHex(preset.accent));
+      return `<button type="button" class="theme-preset-chip${isActive ? ' active' : ''}" data-preset="${safeId}" aria-pressed="${isActive ? 'true' : 'false'}" onclick="selectThemePreset(this.dataset.preset)"><span class="theme-preset-dot" style="background:${safeAccent}"></span>${safeLabel}</button>`;
+    }).join('');
+  }
+
+  const swatchesWrap = document.getElementById('theme-photo-swatches-wrap');
+  const swatchesRow = document.getElementById('theme-photo-swatches');
+  const hasSwatches = Array.isArray(customTheme.swatches) && customTheme.swatches.length > 0;
+  if (swatchesWrap) swatchesWrap.hidden = !hasSwatches;
+  if (swatchesRow) {
+    swatchesRow.innerHTML = hasSwatches
+      ? customTheme.swatches.map(hex => {
+          const clean = normalizeHex(hex);
+          const isActive = customTheme.accent.toLowerCase() === clean;
+          const safeHex = esc(clean);
+          return `<button type="button" class="theme-swatch-btn${isActive ? ' active' : ''}" data-swatch="${safeHex}" title="${safeHex}" aria-label="Use color ${safeHex}" aria-pressed="${isActive ? 'true' : 'false'}" style="background:${safeHex}" onclick="selectThemeAccent(this.dataset.swatch)"></button>`;
+        }).join('')
+      : '';
+  }
+
+  const wpControls = document.getElementById('theme-wallpaper-controls');
+  if (wpControls) wpControls.hidden = !customTheme.hasWallpaper;
+
+  const pct = Math.round(clampScrimOpacity(customTheme.scrimOpacity) * 100);
+  const slider = document.getElementById('theme-scrim-slider');
+  if (slider) slider.value = String(pct);
+  const valEl = document.getElementById('theme-scrim-val');
+  if (valEl) valEl.textContent = `${pct}%`;
+}
+
+async function handleThemePhotoUpload(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const statusEl = document.getElementById('theme-studio-status');
+  const setStatus = (msg, color) => {
+    if (!statusEl) return;
+    statusEl.textContent = msg;
+    if (statusEl.style) statusEl.style.color = color || 'var(--muted)';
+  };
+  setStatus('Extracting colors...', 'var(--muted)');
+  try {
+    await applyPhotoThemeFromFile(file);
+    setStatus('Photo theme applied! Tap any swatch to fine-tune.', 'var(--green)');
+  } catch (err) {
+    const message = err && err.message ? err.message : 'Could not apply photo theme.';
+    setStatus(message, 'var(--red)');
+  } finally {
+    if (input) input.value = '';
+  }
+}
+
 applyCustomTheme();
 hydrateWallpaperFromDB();
+if (typeof document !== 'undefined' && document.readyState === 'loading' && typeof document.addEventListener === 'function') {
+  document.addEventListener('DOMContentLoaded', () => renderThemeStudioUI());
+}

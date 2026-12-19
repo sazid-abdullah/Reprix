@@ -15,6 +15,8 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<div id="app-wallpaper" aria-hidden="true"></div>
+<div id="app-wallpaper-scrim" aria-hidden="true"></div>
   <a href="#page-dashboard" class="sr-only-focusable">Skip to main content</a>
 <noscript><div style="background:#e63946;color:#fff;text-align:center;padding:20px;font-family:sans-serif;font-weight:700">Reprix requires JavaScript to run. Please enable it in your browser settings.</div></noscript>
 
@@ -1008,6 +1010,31 @@
         <div style="font-size:12px;color:var(--muted)">Switch between dark and light mode</div>
       </div>
       <button class="pill-btn" onclick="toggleTheme()" id="theme-toggle-btn">🌙 Dark</button>
+    </div>
+    <div class="settings-card">
+      <div style="font-size:14px;font-weight:700">Theme &amp; Photo Wallpaper</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:2px">Choose a curated Reprix accent or extract a custom palette from any photo (stored privately on-device).</div>
+      <div id="theme-preset-grid" class="theme-preset-grid" role="group" aria-label="Theme presets"></div>
+      <div class="settings-actions">
+        <button type="button" class="btn-primary" onclick="document.getElementById('theme-photo-input').click()">📷 Use Photo as Theme</button>
+        <input type="file" id="theme-photo-input" accept="image/*" style="display:none" onchange="handleThemePhotoUpload(this)">
+        <button type="button" class="btn-ghost" onclick="resetCustomTheme()">Reset Default Theme</button>
+      </div>
+      <div id="theme-photo-swatches-wrap" style="margin-top:12px" hidden>
+        <div class="settings-label" style="margin-bottom:4px">Extracted Photo Colors</div>
+        <div id="theme-photo-swatches" class="theme-swatch-row"></div>
+      </div>
+      <div id="theme-wallpaper-controls" class="theme-wallpaper-preview" hidden>
+        <div class="settings-label" style="margin-bottom:0">Dim / Readability</div>
+        <div class="theme-scrim-row">
+          <input type="range" id="theme-scrim-slider" min="35" max="92" step="1" value="74" aria-label="Wallpaper dim opacity" oninput="setWallpaperScrim(this.value / 100)">
+          <span id="theme-scrim-val" class="theme-scrim-val">74%</span>
+        </div>
+        <div>
+          <button type="button" class="btn-ghost" onclick="removeWallpaperOnly()">Remove Wallpaper</button>
+        </div>
+      </div>
+      <div id="theme-studio-status" aria-live="polite"></div>
     </div>
   </div>
 

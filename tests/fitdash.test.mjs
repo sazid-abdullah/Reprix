@@ -143,11 +143,13 @@ describe('Static & Syntax Guardrails', () => {
     }
   });
 
-  it('contains zero backdrop-filter rules in css/style.css and js/workout.js', () => {
+  it('contains zero backdrop-filter rules in css/style.css, js/workout.js, and js/theme-engine.js', () => {
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const workout = readFileSync(join(ROOT, 'js/workout.js'), 'utf8');
+    const themeEngine = readFileSync(join(ROOT, 'js/theme-engine.js'), 'utf8');
     assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must not use backdrop-filter');
     assert.equal(/backdrop-filter/i.test(workout), false, 'js/workout.js must not use backdrop-filter');
+    assert.equal(/backdrop-filter/i.test(themeEngine), false, 'js/theme-engine.js must not use backdrop-filter');
   });
 
   it('excludes sensitive keys from backup export/import in js/ui.js', () => {
@@ -742,5 +744,106 @@ describe('F3 Routines, Express & Reminders (js/routines.js, js/express.js, js/re
     };
     ctx.runReminderCheck();
     assert.equal(reminderWrites, 0);
+  });
+});
+
+describe('Theme Engine (js/theme-engine.js)', () => {
+  function setupThemeEngine() {
+    const ctx = loadScripts(createFitDashSandbox(), ['js/state.js', 'js/theme-engine.js']);
+    return ctx;
+  }
+
+  it('extractPaletteFromPixels filters transparent/neutral pixels, separates hues by >= 26deg, and falls back on monochrome', () => {
+    const ctx = setupThemeEngine();
+
+    // Monochrome + transparent + near-black + near-white -> clean fallback palette
+    const mono = new Uint8ClampedArray([
+      128, 128, 128, 255, // gray
+      10,  10,  10,  255, // near-black
+      250, 250, 250, 255, // near-white
+      255, 0,   0,   64,  // transparent
+    ]);
+    assert.deepEqual(
+      Array.from(ctx.extractPaletteFromPixels(mono, 4, 1)),
+      ['#6366f1', '#64748b', '#06b6d4']
+    );
+
+    // Multi-color image including a duplicate near-red and a transparent pixel
+    const vivid = new Uint8ClampedArray([
+      230, 57,  70,  255, // crimson
+      235, 60,  72,  255, // close crimson (should merge / skip)
+      6,   182, 212, 255, // cyan
+      16,  185, 129, 255, // emerald
+      245, 158, 11,  255, // amber
+      99,  102, 241, 255, // indigo
+      180, 180, 180, 255, // gray (filtered)
+      255, 0,   255, 0,   // transparent (filtered)
+    ]);
+    const swatches = Array.from(ctx.extractPaletteFromPixels(vivid, 8, 1));
+    assert.equal(swatches.length, 5);
+    const hues = swatches.map(hex => {
+      const rgb = ctx.hexToRgb(hex);
+      return ctx.rgbToHsl(rgb.r, rgb.g, rgb.b).h;
+    });
+    for (let i = 0; i < hues.length; i++) {
+      for (let j = i + 1; j < hues.length; j++) {
+        const diff = Math.abs(hues[i] - hues[j]);
+        assert.ok(Math.min(diff, 360 - diff) >= 26, `Expected >=26deg separation, got ${Math.min(diff, 360 - diff)}`);
+      }
+    }
+  });
+
+  it('buildThemeTokens guarantees >= 4.5 contrast against card and optimal --accent-fg across extreme colors', () => {
+    const ctx = setupThemeEngine();
+    for (const hex of ['#000000', '#ffffff', '#ffff00', '#6366f1']) {
+      for (const mode of ['dark', 'light']) {
+        const built = ctx.buildThemeTokens(hex, mode, { hasWallpaper: false });
+        const cardContrast = ctx.contrastRatio(built.accent, built.tokens['--card']);
+        assert.ok(cardContrast >= 4.5, `${hex} in ${mode} mode had card contrast ${cardContrast}`);
+
+        const whiteContrast = ctx.contrastRatio(built.accent, '#ffffff');
+        const darkContrast = ctx.contrastRatio(built.accent, '#0b0d13');
+        const expectedFg = whiteContrast >= darkContrast ? '#ffffff' : '#0b0d13';
+        assert.equal(built.accentFg, expectedFg);
+        assert.equal(built.tokens['--accent-fg'], expectedFg);
+      }
+    }
+  });
+
+  it('buildThemeTokens emits translucent rgba surfaces and scrim when hasWallpaper is true and solid/transparent otherwise', () => {
+    const ctx = setupThemeEngine();
+
+    const withWp = ctx.buildThemeTokens('#6366f1', 'dark', { hasWallpaper: true, scrimOpacity: 0.72 });
+    for (const token of ['--card', '--card2', '--surface', '--nav-bg', '--wallpaper-scrim']) {
+      assert.match(withWp.tokens[token], /^rgba\(/, `Expected rgba for ${token} with wallpaper`);
+    }
+
+    const withoutWp = ctx.buildThemeTokens('#6366f1', 'light', { hasWallpaper: false, scrimOpacity: 0.72 });
+    for (const token of ['--card', '--card2', '--surface']) {
+      assert.match(withoutWp.tokens[token], /^#[0-9a-f]{6}$/i, `Expected solid hex for ${token} without wallpaper`);
+    }
+    assert.equal(withoutWp.tokens['--wallpaper-scrim'], 'transparent');
+  });
+
+  it('selectThemePreset, selectThemeAccent, and setWallpaperScrim validate/clamp and persist to fitdash_custom_theme', () => {
+    const ctx = setupThemeEngine();
+
+    assert.equal(ctx.selectThemePreset('invalid-preset'), false);
+    assert.equal(ctx.selectThemePreset('cyan'), true);
+    let stored = JSON.parse(ctx.localStorage.getItem('fitdash_custom_theme'));
+    assert.equal(stored.preset, 'cyan');
+    assert.equal(stored.accent, '#06b6d4');
+
+    assert.equal(ctx.selectThemeAccent('not-a-hex'), false);
+    assert.equal(ctx.selectThemeAccent('#14B8A6'), true);
+    stored = JSON.parse(ctx.localStorage.getItem('fitdash_custom_theme'));
+    assert.equal(stored.accent, '#14b8a6');
+    assert.equal(stored.preset, 'photo');
+
+    assert.equal(ctx.setWallpaperScrim(0.1), 0.35);
+    assert.equal(ctx.setWallpaperScrim(0.99), 0.92);
+    assert.equal(ctx.setWallpaperScrim(0.68), 0.68);
+    stored = JSON.parse(ctx.localStorage.getItem('fitdash_custom_theme'));
+    assert.equal(stored.scrimOpacity, 0.68);
   });
 });
