@@ -124,8 +124,10 @@ function reminderSlotsFor(date) {
   }
   if(p.water.on) {
     const start = timeToMins(p.water.start), end = timeToMins(p.water.end);
-    for(let m = start; m <= end; m += p.water.every) {
-      slots.push({ id: 'water-' + minsToTime(m), kind: 'water', time: minsToTime(m), title: 'Drink water', body: '' });
+    if(start <= end) {
+      for(let m = start; m <= end; m += p.water.every) {
+        slots.push({ id: 'water-' + minsToTime(m), kind: 'water', time: minsToTime(m), title: 'Drink water', body: '' });
+      }
     }
   }
   if(p.meals.on) {
@@ -186,39 +188,47 @@ function runReminderCheck() {
   if(!reminderPrefs.enabled) return;
   const now = new Date();
   const nowMins = now.getHours() * 60 + now.getMinutes();
-  const log = loadReminderLog();
+  const today = getLocalDateStr();
+  const rawLog = safeLoad('fitdash_reminder_log', null);
+  const rolledOver = !(rawLog && rawLog.date === today && rawLog.fired && rawLog.snooze);
+  const log = rolledOver ? { date: today, fired: {}, snooze: {} } : rawLog;
+  let changed = rolledOver;
   const due = [];
   reminderSlotsFor(now).forEach(slot => {
     const snoozedUntil = log.snooze[slot.id];
     if(snoozedUntil) {
       if(Date.now() < snoozedUntil) return;
       delete log.snooze[slot.id];
+      changed = true;
     } else {
       if(log.fired[slot.id]) return;
       const mins = timeToMins(slot.time);
       if(mins > nowMins || nowMins - mins > REMINDER_GRACE_MINS) return;
     }
-    log.fired[slot.id] = true;
+    if(!log.fired[slot.id]) {
+      log.fired[slot.id] = true;
+      changed = true;
+    }
     if(!isReminderSatisfied(slot)) due.push(slot);
   });
   // Several water slots can be due after the app was closed for a while — only nag once.
   const lastWater = due.filter(s => s.kind === 'water').pop();
   const toFire = due.filter(s => s.kind !== 'water' || s === lastWater);
-  save('fitdash_reminder_log', log);
-  toFire.forEach(fireReminder);
+  if(changed) save('fitdash_reminder_log', log);
+  toFire.forEach((slot, idx) => fireReminder(slot, idx === 0));
   if(toFire.length || due.length) renderWeekStrip();
 }
 
 // ── Delivery ────────────────────────────────────────────────
 let reminderQueue = [];
 
-function fireReminder(slot) {
+function fireReminder(slot, playAudio = true) {
   const body = reminderBody(slot);
   if(document.hidden || !document.hasFocus()) showSystemNotification(slot.title, body, { id: slot.id, kind: slot.kind });
   reminderQueue = reminderQueue.filter(s => s.id !== slot.id);
   reminderQueue.push({ ...slot, body });
   renderReminderBanner();
-  if(typeof playSound === 'function') playSound();
+  if(playAudio && (typeof soundEnabled === 'undefined' || soundEnabled) && typeof playSound === 'function') playSound();
 }
 
 function notificationsSupported() { return typeof Notification !== 'undefined'; }
@@ -358,10 +368,10 @@ function renderReminderSettings() {
 function renderNotificationPermissionStatus() {
   const el = document.getElementById('s-rem-permission');
   if(!el) return;
-  if(!notificationsSupported()) { el.textContent = 'This browser has no notification support — reminders show as a banner while FitDash is open.'; return; }
+  if(!notificationsSupported()) { el.textContent = 'This browser has no notification support — reminders show as a banner while Reprix is open.'; return; }
   const state = Notification.permission;
-  el.textContent = state === 'granted' ? 'Browser notifications allowed. Reminders fire while FitDash is open (any tab or the installed app).'
-    : state === 'denied' ? 'Browser notifications are blocked for this site — reminders show as a banner while FitDash is open. Allow notifications in site settings to get pop-ups.'
+  el.textContent = state === 'granted' ? 'Browser notifications allowed. Reminders fire while Reprix is open (any tab or the installed app).'
+    : state === 'denied' ? 'Browser notifications are blocked for this site — reminders show as a banner while Reprix is open. Allow notifications in site settings to get pop-ups.'
     : 'Turn reminders on to allow browser notifications.';
 }
 
@@ -376,11 +386,18 @@ function saveReminderSettings() {
   const meals = String(val('s-rem-meals-times') || '').split(/[,\s]+/).filter(Boolean);
   const badMeal = meals.find(t => !validTime(t, ''));
   if(badMeal) { setReminderStatus(`"${badMeal}" isn't a time — use 24h HH:MM, e.g. 13:30.`, 'var(--red)'); return; }
+  const waterOn = on('s-rem-water-on');
+  const waterStart = validTime(val('s-rem-water-start'), DEFAULT_REMINDERS.water.start);
+  const waterEnd = validTime(val('s-rem-water-end'), DEFAULT_REMINDERS.water.end);
+  if(waterOn && timeToMins(waterStart) > timeToMins(waterEnd)) {
+    setReminderStatus('Water reminder start time must be before end time.', 'var(--red)');
+    return;
+  }
   const prev = reminderPrefs;
   reminderPrefs = normalizeReminders({
     enabled: on('s-rem-enabled'),
     workout: { on: on('s-rem-workout-on'), time: val('s-rem-workout-time') },
-    water: { on: on('s-rem-water-on'), start: val('s-rem-water-start'), end: val('s-rem-water-end'), every: parseInt(val('s-rem-water-every'), 10) },
+    water: { on: waterOn, start: waterStart, end: waterEnd, every: parseInt(val('s-rem-water-every'), 10) },
     meals: { on: on('s-rem-meals-on'), times: meals.length ? meals : DEFAULT_REMINDERS.meals.times },
     weighin: { on: on('s-rem-weighin-on'), time: val('s-rem-weighin-time'),
                days: [...document.querySelectorAll('#s-rem-weighin-days .day-toggle-btn.active')].map(b => parseInt(b.dataset.day, 10)) },
@@ -429,27 +446,30 @@ function icsEvent(uid, start, time, rrule, summary, desc) {
 function buildReminderCalendar() {
   const p = reminderPrefs;
   const today = new Date();
-  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//FitDash//Reminders//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:FitDash Reminders'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Reprix//Reminders//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Reprix Reminders'];
   if(p.workout.on) {
     weekPlan.forEach((e, day) => {
       if(e.routine === 'rest') return;
       const r = scheduledRoutineFor(day);
       lines.push(...icsEvent(`workout-${day}`, nextDateForDay(day), workoutTimeFor(day), `FREQ=WEEKLY;BYDAY=${ICS_DAYS[day]}`,
-        `FitDash: Workout${r ? ' · ' + r.name : ''}`, 'Open FitDash and start your workout.'));
+        `Reprix: Workout${r ? ' · ' + r.name : ''}`, 'Open Reprix and start your workout.'));
     });
   }
   if(p.water.on) {
-    for(let m = timeToMins(p.water.start); m <= timeToMins(p.water.end); m += p.water.every) {
-      lines.push(...icsEvent(`water-${m}`, today, minsToTime(m), 'FREQ=DAILY', 'FitDash: Drink water', 'Log it with one tap from the FitDash dashboard.'));
+    const start = timeToMins(p.water.start), end = timeToMins(p.water.end);
+    if(start <= end) {
+      for(let m = start; m <= end; m += p.water.every) {
+        lines.push(...icsEvent(`water-${m}`, today, minsToTime(m), 'FREQ=DAILY', 'Reprix: Drink water', 'Log it with one tap from the Reprix dashboard.'));
+      }
     }
   }
-  if(p.meals.on) p.meals.times.forEach((t, i) => lines.push(...icsEvent(`meal-${i}`, today, t, 'FREQ=DAILY', 'FitDash: Meal time', 'Log your meal in FitDash.')));
+  if(p.meals.on) p.meals.times.forEach((t, i) => lines.push(...icsEvent(`meal-${i}`, today, t, 'FREQ=DAILY', 'Reprix: Meal time', 'Log your meal in Reprix.')));
   if(p.weighin.on && p.weighin.days.length) {
     const first = p.weighin.days.map(nextDateForDay).sort((a, b) => a - b)[0];
     lines.push(...icsEvent('weighin', first, p.weighin.time, `FREQ=WEEKLY;BYDAY=${p.weighin.days.map(d => ICS_DAYS[d]).join(',')}`,
-      'FitDash: Weigh-in', 'Weigh yourself after the bathroom, before eating.'));
+      'Reprix: Weigh-in', 'Weigh yourself after the bathroom, before eating.'));
   }
-  if(p.sleep.on) lines.push(...icsEvent('sleep', today, p.sleep.time, 'FREQ=DAILY', 'FitDash: Wind down for bed', 'Screens off soon — aim for 7–8h of sleep.'));
+  if(p.sleep.on) lines.push(...icsEvent('sleep', today, p.sleep.time, 'FREQ=DAILY', 'Reprix: Wind down for bed', 'Screens off soon — aim for 7–8h of sleep.'));
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
 }
@@ -458,7 +478,7 @@ function downloadReminderCalendar() {
   const blob = new Blob([buildReminderCalendar()], { type: 'text/calendar' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'fitdash-reminders.ics';
+  a.download = 'reprix-reminders.ics';
   document.body.appendChild(a);
   a.click();
   a.remove();

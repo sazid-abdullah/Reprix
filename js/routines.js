@@ -149,9 +149,9 @@ function normalizeRoutine(r) {
     name: String(r.name || 'Routine').slice(0, 40),
     category: r.category === 'gym' ? 'gym' : 'home',
     level: ['beginner','amateur','master'].includes(r.level) ? r.level : null,
-    swaps: (r.swaps && typeof r.swaps === 'object') ? r.swaps : {},
+    swaps: (r.swaps && typeof r.swaps === 'object' && !Array.isArray(r.swaps)) ? r.swaps : {},
     skip: Array.isArray(r.skip) ? r.skip.map(String) : [],
-    ...(r.blockMeta && typeof r.blockMeta === 'object' ? { blockMeta: r.blockMeta } : {}),
+    ...(r.blockMeta && typeof r.blockMeta === 'object' && !Array.isArray(r.blockMeta) ? { blockMeta: r.blockMeta } : {}),
     ...(Number(r.restCap) > 0 ? { restCap: Number(r.restCap) } : {}),
   };
 }
@@ -202,8 +202,8 @@ function swappedExercise(ex, alt) {
   return {
     ...ex,
     name: alt.name,
-    muscle: alt.muscle || ex.muscle,
-    tips: alt.tips || ex.tips,
+    muscle: alt.muscle !== undefined ? alt.muscle : ex.muscle,
+    tips: alt.tips !== undefined ? alt.tips : ex.tips,
     equip: alt.equip || ex.equip,
     ...(alt.reps ? { reps: String(alt.reps).slice(0, 30) } : {}),
     _swappedFrom: ex.name,
@@ -219,8 +219,10 @@ function profileEquipment() {
 
 function adaptiveEquipment() {
   const eq = profileEquipment();
-  if(!eq || !eq.length) return null;
-  const set = new Set(['bodyweight', ...eq]);
+  if(!eq) return null;
+  const strengthEq = eq.filter(x => x !== 'cardio');
+  if(!strengthEq.length) return null;
+  const set = new Set(['bodyweight', ...strengthEq]);
   if(set.has('cables')) set.add('machines');
   if(set.has('machines')) set.add('cables');
   return set;
@@ -269,7 +271,10 @@ function activateRoutine(id) {
   if(!r) return;
   activeRoutineId = r.id;
   saveRoutines();
-  if(r.level && VALID_LEVELS.includes(r.level)) trainingLevel = r.level;
+  if(r.level && VALID_LEVELS.includes(r.level)) {
+    trainingLevel = r.level;
+    save('fitdash_level', trainingLevel);
+  }
   applyTrainingCategory(r.category);
   renderRoutinePickers();
 }
@@ -306,6 +311,7 @@ function deleteActiveRoutine() {
   if(routines.length <= 1) { alert('Keep at least one routine.'); return; }
   const idx = routines.findIndex(r => r.id === activeRoutineId);
   const removed = routines[idx];
+  if(idx < 0 || !removed) return;
   if(!confirm(`Delete routine "${removed.name}"?`)) return;
   routines.splice(idx, 1);
   activateRoutine((routines.find(r => r.category === removed.category) || routines[0]).id);
@@ -341,7 +347,7 @@ function unskipExercise(code) {
 function routineSummary(r) {
   const plan = r.category === 'gym' ? GYM_WORKOUT_PLAN : WORKOUT_PLAN;
   const total = plan.reduce((n, b) => n + b.exercises.filter(ex => !r.skip.includes(ex.code)).length, 0);
-  const swaps = Object.keys(r.swaps).length;
+  const swaps = Object.values(r.swaps).filter(s => s && !s.keep).length;
   const level = LEVEL_CONFIG[r.level || trainingLevel];
   return `${r.category === 'gym' ? '🏋️ Gym' : '🏠 Home'} · ${total} exercises · ${level ? level.setsLabel : ''}${swaps ? ` · ${swaps} swap${swaps > 1 ? 's' : ''}` : ''}`;
 }
@@ -369,10 +375,10 @@ function renderRoutinePickers() {
   if(card) {
     const plan = r.category === 'gym' ? GYM_WORKOUT_PLAN : WORKOUT_PLAN;
     const skipped = plan.flatMap(b => b.exercises).filter(ex => r.skip.includes(ex.code));
-    const hasChanges = Object.keys(r.swaps).length || r.skip.length || r.blockMeta;
+    const hasChanges = Object.values(r.swaps).filter(s => s && !s.keep).length || r.skip.length || r.blockMeta || r.restCap;
     card.innerHTML = `
       <div class="routine-meta" style="margin-top:0">${escapeHtml(routineSummary(r))}</div>
-      ${skipped.length ? `<div class="routine-skipped">Skipped: ${skipped.map(ex => `<button class="pill-btn routine-skip-pill" onclick="unskipExercise('${ex.code}')" title="Add back" aria-label="Add ${escapeHtml(ex.name)} back">${escapeHtml(ex.name)} ↩</button>`).join('')}</div>` : ''}
+      ${skipped.length ? `<div class="routine-skipped">Skipped: ${skipped.map(ex => `<button class="pill-btn routine-skip-pill" data-code="${escapeHtml(ex.code)}" onclick="unskipExercise(this.dataset.code)" title="Add back" aria-label="Add ${escapeHtml(ex.name)} back">${escapeHtml(ex.name)} ↩</button>`).join('')}</div>` : ''}
       <div class="routine-actions">
         <button class="btn-ghost" onclick="renameActiveRoutine()">✏️ Rename</button>
         ${hasChanges ? '<button class="btn-ghost" onclick="resetActiveRoutine()">↺ Reset swaps</button>' : ''}
@@ -473,11 +479,17 @@ function applySwapChoice(kind, ref) {
 
   const original = findBaseExercise(code);
   if(alt && original && alt.name === original.name) alt = null;
-  let stored = alt ? Object.fromEntries(['name','muscle','tips','equip'].filter(k => alt[k]).map(k => [k, alt[k]])) : null;
+  let stored = alt ? Object.fromEntries(['name','muscle','tips','equip','reps'].filter(k => alt[k]).map(k => [k, alt[k]])) : null;
   // "Back to original" on a slot the gear filter adapted must pin the original, or it re-adapts.
   if(!stored && kind === 'original' && (currentSlotExercise(code)?._autoAdapted || (adaptiveEquipment() && original && original.equip && !equipOk(original.equip, adaptiveEquipment())))) stored = { keep: true, name: original.name };
 
   if(kind === 'skip') {
+    const basePlan = r.category === 'gym' ? GYM_WORKOUT_PLAN : WORKOUT_PLAN;
+    const remaining = basePlan.reduce((n, b) => n + b.exercises.filter(ex => ex.code !== code && !r.skip.includes(ex.code)).length, 0);
+    if(remaining <= 0) {
+      alert('Keep at least one exercise in this routine.');
+      return;
+    }
     if(!r.skip.includes(code)) r.skip.push(code);
     delete r.swaps[code];
     saveRoutines();
@@ -512,17 +524,68 @@ function clearSessionSwaps() {
 // onto the current program: differing names become swaps, uncovered slots are skipped.
 function routineFromTemplate(template, category) {
   const plan = category === 'gym' ? GYM_WORKOUT_PLAN : WORKOUT_PLAN;
-  const swaps = {}; const skip = [];
+  const srcBlocks = Array.isArray(template.plan) ? template.plan : (Array.isArray(template.blocks) ? template.blocks : []);
+  const rawBlocks = srcBlocks.filter(b => b && typeof b === 'object').map((b, i) => ({
+    name: b.name ? String(b.name).slice(0, 60) : `Block ${'ABC'[i] || i + 1}`,
+    type: b.type ? String(b.type).slice(0, 30) : '',
+    info: (b.info || b.notes) ? String(b.info || b.notes).slice(0, 120) : '',
+    exercises: (Array.isArray(b.exercises) ? b.exercises : []).map(raw => {
+      if(raw && typeof raw === 'object') {
+        const name = String(raw.name || '').trim().slice(0, 60);
+        if(!name) return null;
+        return {
+          name,
+          muscle: raw.muscle !== undefined ? String(raw.muscle).slice(0, 100) : '',
+          tips: (raw.tips !== undefined || raw.cue !== undefined) ? String(raw.tips ?? raw.cue ?? '').slice(0, 240) : '',
+          ...(raw.reps ? { reps: String(raw.reps).slice(0, 30) } : {}),
+          ...(raw.equip ? { equip: raw.equip } : {}),
+        };
+      }
+      const name = String(raw || '').trim().slice(0, 60);
+      return name ? { name, muscle: '', tips: '' } : null;
+    }).filter(Boolean),
+  })).filter(b => b.exercises.length);
+
+  let blocks;
+  if(typeof fitWorkoutToSlots === 'function') {
+    blocks = fitWorkoutToSlots(rawBlocks, category);
+  } else {
+    const cap = category === 'gym' ? [2, 3, 7] : [2, 3, 6];
+    const defaults = ['Superset', 'Giant Set', 'Circuit'];
+    const out = [0, 1, 2].map(i => ({ name: `Block ${'ABC'[i]}`, info: '', ...(rawBlocks[i] || {}), type: (rawBlocks[i] && rawBlocks[i].type) || defaults[i], exercises: [] }));
+    let carry = [];
+    rawBlocks.forEach((b, i) => {
+      const list = [...carry, ...(b.exercises || [])];
+      carry = [];
+      const target = Math.min(i, 2);
+      list.forEach(ex => { if(out[target].exercises.length < cap[target]) out[target].exercises.push(ex); else carry.push(ex); });
+    });
+    for(let t = 0; t < 3 && carry.length; t++) {
+      while(carry.length && out[t].exercises.length < cap[t]) out[t].exercises.push(carry.shift());
+    }
+    blocks = out.filter(b => b.exercises.length);
+  }
+
+  const swaps = {}; const skip = []; const blockMeta = {};
   plan.forEach((block, bIdx) => {
-    const names = (template.plan[bIdx] && Array.isArray(template.plan[bIdx].exercises)) ? template.plan[bIdx].exercises : [];
+    const gen = blocks[bIdx];
+    if(gen) blockMeta[block.id] = { name: gen.name || block.name, type: gen.type || block.type, info: gen.info || block.info };
     block.exercises.forEach((ex, eIdx) => {
-      const raw = names[eIdx];
-      const name = String((raw && typeof raw === 'object') ? (raw.name || '') : (raw || '')).trim().slice(0, 60);
-      if(!name) skip.push(ex.code);
-      else if(name !== ex.name) swaps[ex.code] = { name };
+      const g = gen && gen.exercises[eIdx];
+      if(!g || !g.name) { skip.push(ex.code); return; }
+      const hasMeta = !!(g.muscle || g.tips || g.reps || g.equip);
+      if(g.name !== ex.name || hasMeta) {
+        swaps[ex.code] = {
+          name: g.name,
+          muscle: g.muscle !== undefined ? g.muscle : '',
+          tips: g.tips !== undefined ? g.tips : '',
+          ...(g.reps ? { reps: g.reps } : {}),
+          ...(g.equip ? { equip: g.equip } : {}),
+        };
+      }
     });
   });
-  return normalizeRoutine({ id: newRoutineId(), name: String(template.name || 'AI Routine'), category, level: null, swaps, skip });
+  return normalizeRoutine({ id: newRoutineId(), name: String(template.name || 'AI Routine'), category, level: null, swaps, skip, blockMeta });
 }
 
 function saveTemplateAsRoutine(template) {

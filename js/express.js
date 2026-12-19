@@ -236,9 +236,10 @@ function routineFromGenerated(w, id, name) {
         tips: String(g.tips || '').slice(0, 240), ...(g.reps ? { reps: String(g.reps).slice(0, 30) } : {}), ...(g.equip && g.equip.length ? { equip: g.equip } : {}) };
     });
   });
-  const mode = SESSION_MODES[w.mode] ? w.mode : currentSessionMode();
-  const level = SESSION_MODES[mode].level || trainingLevel;
-  return normalizeRoutine({ id, name: String(name || w.name).slice(0, 40), category, level, swaps, skip, blockMeta, restCap: SESSION_MODES[mode].restCap || null });
+  const modeCfg = (w.mode && SESSION_MODES[w.mode]) ? SESSION_MODES[w.mode] : null;
+  const level = (modeCfg && modeCfg.level) ? modeCfg.level : trainingLevel;
+  const restCap = modeCfg ? (modeCfg.restCap || null) : null;
+  return normalizeRoutine({ id, name: String(name || w.name).slice(0, 40), category, level, swaps, skip, blockMeta, restCap });
 }
 
 function startGeneratedWorkout(w) {
@@ -333,18 +334,18 @@ function renderGearStudio() {
     </details>`;
 }
 
-function normalizeAIWorkout(raw) {
+function normalizeAIWorkout(raw, defaultMode = null) {
   if(!raw || typeof raw !== 'object') return null;
   const src = Array.isArray(raw.blocks) ? raw.blocks : Array.isArray(raw.plan) ? raw.plan : null;
   if(!src) return null;
-  const blocks = src.map(b => ({
+  const blocks = src.filter(b => b && typeof b === 'object').map(b => ({
     name: String(b.name || '').slice(0, 60), type: String(b.type || '').slice(0, 30), info: String(b.info || b.notes || '').slice(0, 120),
     exercises: (Array.isArray(b.exercises) ? b.exercises : []).map(e => typeof e === 'string' ? { name: e } : e)
       .filter(e => e && e.name).map(e => ({ name: String(e.name).slice(0, 60), muscle: String(e.muscle || '').slice(0, 100),
         tips: String(e.tips || e.cue || '').slice(0, 200), reps: String(e.reps ? e.reps : (e.sets ? `${e.sets} sets` : '')).slice(0, 30) })),
   })).filter(b => b.exercises.length);
   if(!blocks.length) return null;
-  const mode = SESSION_MODES[raw.mode] ? raw.mode : currentSessionMode();
+  const mode = SESSION_MODES[raw.mode] ? raw.mode : (SESSION_MODES[defaultMode] ? defaultMode : null);
   return { name: String(raw.name || 'AI Gear Workout').slice(0, 40), source: 'ai', mode, split: currentTargetSplit(), blocks: fitWorkoutToSlots(blocks, workoutCategory()) };
 }
 
@@ -357,15 +358,16 @@ async function aiBuildWorkoutForGear() {
   const mode = SESSION_MODES[currentSessionMode()], split = TARGET_SPLITS[currentTargetSplit()];
   const cap = slotCapacity(workoutCategory());
   const prList = aiConfig.shareHealthData === false ? 'not shared' : (Object.entries(prs || {}).slice(0, 12).map(([k, v]) => `${k}: ${v.weight}kg`).join(', ') || 'none yet');
+  const limitations = aiConfig.shareHealthData === false ? 'not shared' : (gearProfile().limitations || 'none');
   const btn = document.getElementById('gear-ai-btn');
   if(btn) btn.disabled = true;
   setStatus('✨ Building a workout for your gear...');
   try {
     const response = await callAI([
-      { role:'system', content:`You are FitDash's strength coach. Build one high-intensity, progressive workout that uses ONLY the listed equipment (bodyweight is always allowed). Use at most ${mode.blocks.length} blocks with at most ${mode.blocks.map((n, i) => Math.min(n, cap[i])).join(', ')} exercises respectively. Prefer supersets for short sessions. Reply with one short sentence, then exactly |||FITDASH_PLAN|||{JSON}|||END_PLAN||| where JSON = {"kind":"workout","name":string,"blocks":[{"name":string,"type":"Superset"|"Giant Set"|"Circuit","info":string,"exercises":[{"name":string,"muscle":string,"reps":string,"tips":string}]}]}.` },
-      { role:'user', content:`Equipment: ${owned.join(', ')}. Time limit: ${mode.label}. Target split: ${split.label}. Experience level: ${LEVEL_CONFIG[trainingLevel] ? trainingLevel : 'amateur'}. Recent PRs: ${prList}. Limitations: ${gearProfile().limitations || 'none'}.` },
+      { role:'system', content:`You are Reprix's strength coach. Build one high-intensity, progressive workout that uses ONLY the listed equipment (bodyweight is always allowed). Use at most ${mode.blocks.length} blocks with at most ${mode.blocks.map((n, i) => Math.min(n, cap[i])).join(', ')} exercises respectively. Prefer supersets for short sessions. Reply with one short sentence, then exactly |||FITDASH_PLAN|||{JSON}|||END_PLAN||| where JSON = {"kind":"workout","name":string,"blocks":[{"name":string,"type":"Superset"|"Giant Set"|"Circuit","info":string,"exercises":[{"name":string,"muscle":string,"reps":string,"tips":string}]}]}.` },
+      { role:'user', content:`Equipment: ${owned.join(', ')}. Time limit: ${mode.label}. Target split: ${split.label}. Experience level: ${LEVEL_CONFIG[trainingLevel] ? trainingLevel : 'amateur'}. Recent PRs: ${prList}. Limitations: ${limitations}.` },
     ]);
-    const w = normalizeAIWorkout(extractFitdashPlanJSON(response));
+    const w = normalizeAIWorkout(extractFitdashPlanJSON(response), currentSessionMode());
     if(!w) throw new Error('The AI reply did not include a workout. Try again.');
     currentGenerated = w;
     renderGearStudio();

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitdash-shell-v14';
+const CACHE_NAME = 'fitdash-shell-v15';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './icons/logo.svg', './icons/favicon.svg', './icons/favicon-32.png', './icons/icon-192.png',
@@ -50,7 +50,7 @@ self.addEventListener('fetch', event => {
   })());
 });
 
-// Reminder notifications: focus (or open) FitDash and hand the action to the page.
+// Reminder notifications: focus (or open) Reprix and hand the action to the page.
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const data = event.notification.data || {};
