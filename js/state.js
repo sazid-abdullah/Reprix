@@ -126,7 +126,12 @@ function getLocalDateStr() {
 // ══ THEME SYSTEM ══════════════════════════════════════════
 function syncThemeColorMeta(t) {
   const meta = document.querySelector('meta[name="theme-color"]');
-  if(meta) meta.setAttribute('content', t === 'light' ? '#f5f5f8' : '#0b0d13');
+  if(meta) {
+    const color = typeof getActiveThemeMetaColor === 'function'
+      ? getActiveThemeMetaColor(t)
+      : (t === 'light' ? '#f5f5f8' : '#0b0d13');
+    meta.setAttribute('content', color);
+  }
 }
 function initTheme() {
   const t = safeLoad('fitdash_theme', 'dark');
@@ -140,6 +145,7 @@ function toggleTheme() {
   syncThemeColorMeta(t);
   save('fitdash_theme', t);
   updateThemeBtn(t);
+  if(typeof applyCustomTheme === 'function') applyCustomTheme(t);
   if(typeof renderAllVisibleCharts === 'function') renderAllVisibleCharts();
 }
 function updateThemeBtn(t) {
