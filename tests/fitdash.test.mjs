@@ -5,6 +5,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import {
+  patchManifestXml,
+  patchVariablesGradle,
+  patchStringsXml,
+} from '../scripts/patch-android-health.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -143,13 +148,15 @@ describe('Static & Syntax Guardrails', () => {
     }
   });
 
-  it('contains zero backdrop-filter rules in css/style.css, js/workout.js, and js/theme-engine.js', () => {
+  it('contains zero backdrop-filter rules in css/style.css, js/workout.js, js/theme-engine.js, and js/health-sync.js', () => {
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const workout = readFileSync(join(ROOT, 'js/workout.js'), 'utf8');
     const themeEngine = readFileSync(join(ROOT, 'js/theme-engine.js'), 'utf8');
+    const healthSync = readFileSync(join(ROOT, 'js/health-sync.js'), 'utf8');
     assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must not use backdrop-filter');
     assert.equal(/backdrop-filter/i.test(workout), false, 'js/workout.js must not use backdrop-filter');
     assert.equal(/backdrop-filter/i.test(themeEngine), false, 'js/theme-engine.js must not use backdrop-filter');
+    assert.equal(/backdrop-filter/i.test(healthSync), false, 'js/health-sync.js must not use backdrop-filter');
   });
 
   it('excludes sensitive keys from backup export/import in js/ui.js', () => {
@@ -845,5 +852,332 @@ describe('Theme Engine (js/theme-engine.js)', () => {
     assert.equal(ctx.setWallpaperScrim(0.68), 0.68);
     stored = JSON.parse(ctx.localStorage.getItem('fitdash_custom_theme'));
     assert.equal(stored.scrimOpacity, 0.68);
+  });
+});
+
+describe('Health Connect Patcher (scripts/patch-android-health.mjs)', () => {
+  it('patchManifestXml injects all 6 read-only permissions, queries, rationale filter, and ViewPermissionUsageActivity idempotently', () => {
+    const baseManifest = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+      '    <application android:label="Reprix">',
+      '        <activity android:name=".MainActivity" android:exported="true">',
+      '            <intent-filter>',
+      '                <action android:name="android.intent.action.MAIN" />',
+      '            </intent-filter>',
+      '        </activity>',
+      '    </application>',
+      '</manifest>',
+    ].join('\n');
+
+    const once = patchManifestXml(baseManifest);
+    for (const perm of [
+      'android.permission.health.READ_STEPS',
+      'android.permission.health.READ_ACTIVE_CALORIES_BURNED',
+      'android.permission.health.READ_EXERCISE',
+      'android.permission.health.READ_SLEEP',
+      'android.permission.health.READ_WEIGHT',
+      'android.permission.health.READ_BODY_FAT',
+    ]) {
+      assert.ok(once.includes(`<uses-permission android:name="${perm}" />`), `Missing ${perm}`);
+    }
+    assert.ok(once.includes('<queries>'), 'Missing <queries>');
+    assert.ok(once.includes('com.google.android.apps.healthdata'), 'Missing Health Connect package query');
+    assert.ok(once.includes('androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE'), 'Missing rationale intent');
+    assert.ok(once.includes('android:name="ViewPermissionUsageActivity"'), 'Missing ViewPermissionUsageActivity');
+    assert.ok(once.includes('android.intent.action.VIEW_PERMISSION_USAGE'), 'Missing VIEW_PERMISSION_USAGE action');
+    assert.ok(once.includes('android.intent.category.HEALTH_PERMISSIONS'), 'Missing HEALTH_PERMISSIONS category');
+
+    const twice = patchManifestXml(once);
+    assert.equal(twice, once, 'patchManifestXml must be idempotent');
+  });
+
+  it('patchVariablesGradle bumps minSdkVersion from 24 to 26 and leaves 26/28 unchanged', () => {
+    assert.equal(
+      patchVariablesGradle('ext {\n    minSdkVersion = 24\n}'),
+      'ext {\n    minSdkVersion = 26\n}'
+    );
+    assert.equal(
+      patchVariablesGradle('ext {\n    minSdkVersion = 26\n}'),
+      'ext {\n    minSdkVersion = 26\n}'
+    );
+    assert.equal(
+      patchVariablesGradle('ext {\n    minSdkVersion = 28\n}'),
+      'ext {\n    minSdkVersion = 28\n}'
+    );
+  });
+
+  it('patchStringsXml injects health_connect_privacy_policy_url idempotently and throws without </resources>', () => {
+    const baseStrings = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<resources>',
+      '    <string name="app_name">Reprix</string>',
+      '</resources>',
+    ].join('\n');
+
+    const once = patchStringsXml(baseStrings);
+    assert.ok(
+      once.includes(
+        '<string name="health_connect_privacy_policy_url">https://sazid-abdullah.github.io/Reprix/privacy.html</string>'
+      ),
+      'Missing health_connect_privacy_policy_url string resource'
+    );
+    assert.equal(patchStringsXml(once), once, 'patchStringsXml must be idempotent');
+    assert.throws(() => patchStringsXml('<resources><string name="app_name">Reprix</string>'), /<\/resources>/);
+  });
+});
+
+describe('Health Connect Sync Engine (js/health-sync.js)', () => {
+  function setupHealthSync(extraGlobals = {}) {
+    const elements = new Map();
+    const ctx = createFitDashSandbox({
+      cardioLog: [],
+      sleepHistory: [],
+      bodyComp: [],
+      userProfile: { weight: 75 },
+      userGoals: {},
+      ...extraGlobals,
+    });
+    ctx.document.getElementById = (id) => {
+      if (!elements.has(id)) elements.set(id, makeElementStub(id));
+      return elements.get(id);
+    };
+    loadScripts(ctx, ['js/state.js', 'js/health-sync.js']);
+    return { ctx, elements };
+  }
+
+  function localIso(year, monthIndex, day, hour = 8, minute = 0) {
+    return new Date(year, monthIndex, day, hour, minute, 0, 0).toISOString();
+  }
+
+  it('falls back safely on web and hides #dash-health-wrap when disconnected with zero today metrics', async () => {
+    const { ctx, elements } = setupHealthSync();
+    assert.equal(ctx.getHealthPlugin(), null);
+
+    const avail = await ctx.checkHealthAvailability();
+    assert.equal(avail.available, false);
+    assert.equal(avail.platform, 'web');
+
+    ctx.renderHealthConnectUI();
+    assert.equal(elements.get('dash-health-wrap').hidden, true);
+    assert.match(elements.get('health-connect-status').textContent, /Reprix Android app/);
+    for (const id of ['health-connect-btn', 'health-sync-btn', 'health-settings-btn', 'health-disconnect-btn']) {
+      assert.equal(elements.get(id).style.display, 'none', `${id} should be hidden on web`);
+    }
+  });
+
+  it('merges daily metrics, maps workouts accurately, deduplicates by hcId, and counts only current-week minutes', () => {
+    const { ctx } = setupHealthSync();
+
+    const dayIso = localIso(2026, 11, 19, 9, 0);
+    const firstDaily = ctx.mergeHealthDailyMetrics(
+      {},
+      [{ startDate: dayIso, value: 6420.4 }],
+      [{ startDate: dayIso, value: 385.6 }]
+    );
+    assert.equal(firstDaily.daysUpdated, 1);
+    assert.deepEqual(
+      { steps: firstDaily.daily['2026-12-19'].steps, activeCalories: firstDaily.daily['2026-12-19'].activeCalories },
+      { steps: 6420, activeCalories: 386 }
+    );
+    const repeatDaily = ctx.mergeHealthDailyMetrics(
+      firstDaily.daily,
+      [{ startDate: dayIso, value: 6420 }],
+      [{ startDate: dayIso, value: 386 }]
+    );
+    assert.equal(repeatDaily.daysUpdated, 0);
+
+    // Filtered non-cardio workout types
+    assert.equal(ctx.mapHealthWorkoutToCardio({ workoutType: 'strengthTraining', startDate: dayIso, duration: 1800 }, 1), null);
+    assert.equal(ctx.mapHealthWorkoutToCardio({ workoutType: 'yoga', startDate: dayIso, duration: 1800 }, 2), null);
+
+    // Running with distance -> 'run', without distance -> 'quick'
+    const runWithDist = ctx.mapHealthWorkoutToCardio(
+      { platformId: 'hc-run-1', workoutType: 'running', startDate: dayIso, duration: 1500, totalDistance: 5000 },
+      10
+    );
+    assert.equal(runWithDist.type, 'run');
+    assert.equal(runWithDist.distanceKm, 5);
+    assert.equal(runWithDist.paceSecPerKm, 300);
+
+    const runNoDist = ctx.mapHealthWorkoutToCardio(
+      { platformId: 'hc-run-2', workoutType: 'running', startDate: dayIso, duration: 1200, totalDistance: 0 },
+      11
+    );
+    assert.equal(runNoDist.type, 'quick');
+    assert.equal(runNoDist.mins, 20);
+
+    const curWeek = ctx.healthWeekKeyForDate('2026-12-19');
+    const workouts = [
+      { platformId: 'hc-skip-1', workoutType: 'strengthTraining', startDate: dayIso, duration: 2400 },
+      { platformId: 'hc-skip-2', workoutType: 'yoga', startDate: dayIso, duration: 1800 },
+      { platformId: 'hc-run-1', workoutType: 'running', startDate: dayIso, duration: 1500, totalDistance: 5000 },
+      { platformId: 'hc-run-1', workoutType: 'running', startDate: dayIso, duration: 1500, totalDistance: 5000 },
+      { platformId: 'hc-old-1', workoutType: 'cycling', startDate: localIso(2026, 10, 20, 7, 0), duration: 2400, totalDistance: 12000 },
+    ];
+    const merged = ctx.mergeHealthWorkouts([], workouts, curWeek);
+    assert.equal(merged.addedCount, 2);
+    assert.equal(merged.addedThisWeekMins, 25);
+
+    const dedupedAgain = ctx.mergeHealthWorkouts(merged.cardioLog, workouts, curWeek);
+    assert.equal(dedupedAgain.addedCount, 0);
+    assert.equal(dedupedAgain.addedThisWeekMins, 0);
+  });
+
+  it('mergeHealthSleepSamples excludes awake/inBed, maps quality tokens, updates HC entries, and preserves manual entries', () => {
+    const { ctx } = setupHealthSync();
+
+    const makeStagedSample = (wakeDay, stageMins) => {
+      const end = localIso(2026, 11, wakeDay, 7, 0);
+      const start = localIso(2026, 11, wakeDay - 1, 23, 0);
+      return {
+        startDate: start,
+        endDate: end,
+        stages: stageMins.map(([stage, durationMinutes]) => ({
+          stage,
+          startDate: start,
+          endDate: end,
+          durationMinutes,
+        })),
+      };
+    };
+
+    const existing = [
+      { date: '2026-12-15', bedtime: '23:30', wake: '06:30', hours: 7, quality: 'good' }, // manual (no hcId)
+      { date: '2026-12-16', bedtime: '23:00', wake: '06:00', hours: 6, quality: 'ok', source: 'health-connect', hcId: 'hc-sleep-2026-12-16' },
+    ];
+
+    const samples = [
+      makeStagedSample(15, [['deep', 300]]), // should NOT overwrite manual entry
+      makeStagedSample(16, [['deep', 180], ['light', 210], ['rem', 90], ['awake', 40], ['inBed', 60]]), // 480m = 8h -> great (updates HC)
+      makeStagedSample(17, [['asleep', 420], ['awake', 30]]), // 7h -> good
+      makeStagedSample(18, [['light', 330], ['inBed', 45]]), // 5.5h -> ok
+      makeStagedSample(19, [['deep', 240], ['awake', 90]]), // 4h -> poor
+    ];
+
+    const res = ctx.mergeHealthSleepSamples(existing, samples);
+    assert.equal(res.addedCount, 3);
+    assert.equal(res.updatedCount, 1);
+
+    const byDate = new Map(JSON.parse(JSON.stringify(res.sleepHistory)).map(e => [e.date, e]));
+    assert.equal(byDate.get('2026-12-15').hcId, undefined);
+    assert.equal(byDate.get('2026-12-15').hours, 7);
+    assert.equal(byDate.get('2026-12-16').hours, 8);
+    assert.equal(byDate.get('2026-12-16').quality, 'great');
+    assert.equal(byDate.get('2026-12-17').quality, 'good');
+    assert.equal(byDate.get('2026-12-18').quality, 'ok');
+    assert.equal(byDate.get('2026-12-19').quality, 'poor');
+  });
+
+  it('mergeHealthWeights and mergeHealthBodyFat validate bounds, compute lean/fat mass, and preserve manual entries', () => {
+    const { ctx } = setupHealthSync();
+
+    const existingWeights = [
+      { date: '2026-12-18', val: 74.2 }, // manual (no hcId)
+    ];
+    const weightRes = ctx.mergeHealthWeights(existingWeights, [
+      { startDate: localIso(2026, 11, 17, 7, 0), value: 20 }, // too low
+      { startDate: localIso(2026, 11, 17, 7, 30), value: 350 }, // too high
+      { startDate: localIso(2026, 11, 18, 8, 0), value: 76.0 }, // blocked by manual
+      { startDate: localIso(2026, 11, 19, 8, 0), value: 75.0 }, // imported
+    ]);
+    assert.equal(weightRes.addedCount, 1);
+    const wByDate = new Map(JSON.parse(JSON.stringify(weightRes.weights)).map(e => [e.date, e]));
+    assert.equal(wByDate.get('2026-12-17'), undefined);
+    assert.equal(wByDate.get('2026-12-18').val, 74.2);
+    assert.equal(wByDate.get('2026-12-19').val, 75);
+    assert.equal(wByDate.get('2026-12-19').source, 'health-connect');
+
+    const existingBodyComp = [
+      { date: '2026-12-17', bf: 16.0, leanMass: 63.0, fatMass: 12.0, weight: 75, method: 'navy' },
+      { date: '2026-12-18', bf: 15.5, leanMass: 62.7, fatMass: 11.5, weight: 74.2, method: 'manual' },
+    ];
+    const bfRes = ctx.mergeHealthBodyFat(
+      existingBodyComp,
+      [
+        { startDate: localIso(2026, 11, 16, 8, 0), value: 1.5 }, // too low
+        { startDate: localIso(2026, 11, 16, 8, 30), value: 65 }, // too high
+        { startDate: localIso(2026, 11, 17, 8, 0), value: 19 }, // preserve navy
+        { startDate: localIso(2026, 11, 18, 8, 0), value: 18 }, // preserve manual
+        { startDate: localIso(2026, 11, 19, 8, 0), value: 15 }, // imported with weight 75
+      ],
+      weightRes.weights,
+      75
+    );
+    assert.equal(bfRes.addedCount, 1);
+    const bcByDate = new Map(JSON.parse(JSON.stringify(bfRes.bodyComp)).map(e => [e.date, e]));
+    assert.equal(bcByDate.get('2026-12-16'), undefined);
+    assert.equal(bcByDate.get('2026-12-17').method, 'navy');
+    assert.equal(bcByDate.get('2026-12-17').bf, 16);
+    assert.equal(bcByDate.get('2026-12-18').method, 'manual');
+    assert.equal(bcByDate.get('2026-12-18').bf, 15.5);
+    assert.equal(bcByDate.get('2026-12-19').method, 'health-connect');
+    assert.equal(bcByDate.get('2026-12-19').bf, 15);
+    assert.equal(bcByDate.get('2026-12-19').fatMass, 11.3);
+    assert.equal(bcByDate.get('2026-12-19').leanMass, 63.8);
+  });
+
+  it('syncHealthConnect avoids cooldown lockout on total failure, persists partial success, and enforces cooldown after success', async () => {
+    const today = new Date();
+    const todayIso = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 9, 0, 0).toISOString();
+    let failAll = true;
+
+    const mockHealthPlugin = {
+      async isAvailable() { return { available: true, platform: 'android' }; },
+      async checkAuthorization() {
+        return {
+          readAuthorized: ['steps', 'calories', 'workouts', 'sleep', 'weight', 'bodyFat'],
+          readDenied: [],
+        };
+      },
+      async queryAggregated({ dataType }) {
+        if (failAll) throw new Error(`${dataType} unavailable`);
+        return {
+          samples: [{ startDate: todayIso, value: dataType === 'steps' ? 7500 : 420 }],
+        };
+      },
+      async queryWorkouts() {
+        if (failAll) throw new Error('workouts unavailable');
+        return {
+          workouts: [{ platformId: 'hc-wo-sync-1', workoutType: 'cycling', startDate: todayIso, duration: 1800, totalDistance: 8000 }],
+        };
+      },
+      async readSamples({ dataType }) {
+        if (failAll || dataType === 'sleep') throw new Error(`${dataType} unavailable`);
+        if (dataType === 'weight') return { samples: [{ startDate: todayIso, value: 74.5 }] };
+        if (dataType === 'bodyFat') return { samples: [{ startDate: todayIso, value: 14.2 }] };
+        return { samples: [] };
+      },
+    };
+
+    const { ctx } = setupHealthSync();
+    ctx.window.Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: { Health: mockHealthPlugin },
+    };
+
+    // Sub-case A: All 6 authorized metrics throw -> ok: false, no lastSyncAt stamp
+    const allFailed = await ctx.syncHealthConnect({ force: false });
+    assert.equal(allFailed.ok, false);
+    assert.equal(allFailed.partialErrors.length, 6);
+    assert.equal(vm.runInContext('healthMeta.lastSyncAt', ctx), null);
+
+    // Sub-case B: Partial failure (sleep throws, other 5 succeed) -> runs immediately, persists trackers & stamps lastSyncAt
+    failAll = false;
+    const partialOk = await ctx.syncHealthConnect({ force: false });
+    assert.equal(partialOk.ok, true);
+    assert.equal(partialOk.partialErrors.length, 1);
+    assert.equal(partialOk.partialErrors[0].metric, 'sleep');
+    assert.equal(typeof vm.runInContext('healthMeta.lastSyncAt', ctx), 'string');
+    assert.ok(JSON.parse(ctx.localStorage.getItem('fitdash_health_daily')));
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_cardio_log')).length, 1);
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_weights')).length, 1);
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_bodycomp')).length, 1);
+
+    // Sub-case C: Subsequent non-forced call hits cooldown
+    const cooled = await ctx.syncHealthConnect({ force: false });
+    assert.equal(cooled.ok, true);
+    assert.equal(cooled.skipped, true);
+    assert.equal(cooled.reason, 'cooldown');
   });
 });

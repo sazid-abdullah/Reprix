@@ -11,7 +11,7 @@
   body { margin:0; background:#08080e; color:#e5e7eb; font:16px/1.65 Inter, "Segoe UI", Roboto, system-ui, sans-serif; }
   main { max-width:760px; margin:0 auto; padding:32px 20px 64px; }
   h1 { font-size:28px; margin:0 0 4px; }
-  h1 span { color:#e63946; }
+  h1 span { color:#6366f1; }
   h2 { font-size:19px; margin:32px 0 8px; color:#fff; }
   p, li { color:#c7c9d1; }
   a { color:#60a5fa; }
@@ -26,7 +26,7 @@
 <body>
 <main>
   <h1>REP<span>RIX</span> Privacy Policy</h1>
-  <p class="muted">Effective date: 27 October 2026 · Applies to the Reprix web app (<a href="https://sazid-abdullah.github.io/Reprix/">sazid-abdullah.github.io/Reprix</a>) and the Reprix Android app (<code>com.sazid.reprix</code>).</p>
+  <p class="muted">Effective date: 19 December 2026 · Applies to the Reprix web app (<a href="https://sazid-abdullah.github.io/Reprix/">sazid-abdullah.github.io/Reprix</a>) and the Reprix Android app (<code>com.sazid.reprix</code>).</p>
 
   <div class="callout"><strong>Health &amp; medical disclaimer.</strong> Reprix is a fitness and nutrition tracking tool. It is <strong>not a medical device</strong> and does not diagnose, treat, cure, or prevent any disease or condition. Calorie targets, body-fat estimates, training suggestions and AI Coach replies are estimates for general wellness only and may be wrong. Consult a doctor or qualified professional before starting a new diet or exercise program, especially if you are pregnant, injured, under 18, or have a medical condition. Stop exercising immediately if you feel pain, dizziness, or shortness of breath.</div>
 
@@ -68,30 +68,41 @@
   </ul>
   <p>Do not enter information in the AI Coach that you would not want shared with your chosen provider.</p>
 
-  <h2>5. Permissions</h2>
+  <h2>5. Android Health Connect (Fitness Bands &amp; Watches)</h2>
+  <p>In the Reprix Android app, you may optionally connect Android Health Connect to sync data from compatible fitness bands and watches (such as Zepp, Samsung Health, Fitbit, and Wear OS):</p>
   <ul>
+    <li><strong>Data accessed (read-only):</strong> <strong>Steps</strong>, <strong>Active Calories Burned</strong>, <strong>Exercise / Workouts</strong>, <strong>Sleep</strong>, <strong>Weight</strong>, and <strong>Body Fat</strong>. Reprix never writes to or modifies your Health Connect records.</li>
+    <li><strong>How it is used:</strong> solely to display daily activity progress on your Dashboard and automatically log band-recorded cardio, sleep, weight, and body composition into Reprix's trackers.</li>
+    <li><strong>Storage &amp; sharing:</strong> imported Health Connect data is stored locally on your device by default (or synced to your private Firebase account only if you choose to sign in). It is never sold, never used for advertising, and never transferred to third parties except when explicitly initiated by you (optional Firebase cloud sync, or an optional AI Coach summary when <em>Share health data with AI</em> is enabled in Settings).</li>
+    <li><strong>Limited Use compliance:</strong> Reprix's use of information received from Health Connect adheres to the <strong>Health Connect Permissions policy</strong>, including the <strong>Limited Use requirements</strong>.</li>
+    <li><strong>Disconnecting &amp; revoking access:</strong> you can disconnect anytime in <em>Reprix Settings → Fitness Band &amp; Health Connect</em> or revoke permissions directly in Android <em>Health Connect</em> settings.</li>
+  </ul>
+
+  <h2>6. Permissions</h2>
+  <ul>
+    <li><strong>Health Connect (optional, Android)</strong>: read-only access to Steps, Active Calories Burned, Exercise / Workouts, Sleep, Weight, and Body Fat when you choose to link a fitness band or watch.</li>
     <li><strong>Notifications</strong> (optional): for workout, water and meal reminders you set up.</li>
     <li><strong>Keep screen awake</strong>: during an active workout so the timer stays visible. Released when the workout ends.</li>
     <li><strong>Internet</strong>: only for optional cloud sync, sign-in and the AI Coach.</li>
   </ul>
 
-  <h2>6. Deleting your data and account</h2>
+  <h2>7. Deleting your data and account</h2>
   <ul>
     <li><strong>With an account:</strong> open <em>Settings → Account &amp; Cloud Sync → 🗑️ Delete Account &amp; All Cloud/Local Data</em>. This permanently deletes your Firestore document, your Firebase Authentication account, and all Reprix data on that device. You may be asked to sign in again to confirm.</li>
     <li><strong>Without an account:</strong> <em>Settings → Data Management → Clear All Data</em>, or clear the app's storage in your browser/Android settings.</li>
     <li>If you can't access the app, open an issue at <a href="https://github.com/sazid-abdullah/Reprix/issues" rel="noopener">github.com/sazid-abdullah/Reprix/issues</a> asking for account deletion (don't post personal data publicly; we will contact you to verify the request). We will delete the account and its cloud data once the request is verified.</li>
   </ul>
 
-  <h2>7. Children</h2>
+  <h2>8. Children</h2>
   <p>Reprix is not directed at children under 13, and we do not knowingly collect their data. If you believe a child has created an account, contact us and we will delete it.</p>
 
-  <h2>8. Data retention</h2>
+  <h2>9. Data retention</h2>
   <p>Local data stays until you delete it. Cloud data stays while your account exists and is deleted when you delete your account.</p>
 
-  <h2>9. Changes</h2>
+  <h2>10. Changes</h2>
   <p>We will update this page and its effective date if this policy changes. Significant changes will be shown in the app.</p>
 
-  <h2>10. Contact</h2>
+  <h2>11. Contact</h2>
   <p>Questions or requests: <a href="https://github.com/sazid-abdullah/Reprix/issues" rel="noopener">github.com/sazid-abdullah/Reprix/issues</a>.</p>
 
   <p class="muted"><a href="./">← Back to Reprix</a></p>

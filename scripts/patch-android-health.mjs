@@ -16,6 +16,8 @@ const SHOW_PERMISSIONS_RATIONALE_ACTION = 'androidx.health.ACTION_SHOW_PERMISSIO
 const VIEW_PERMISSION_USAGE_ACTION = 'android.intent.action.VIEW_PERMISSION_USAGE';
 const HEALTH_PERMISSIONS_CATEGORY = 'android.intent.category.HEALTH_PERMISSIONS';
 const MIN_SDK_VERSION = 26;
+export const HEALTH_CONNECT_PRIVACY_POLICY_URL =
+  'https://sazid-abdullah.github.io/Reprix/privacy.html';
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -159,6 +161,24 @@ export function patchVariablesGradle(gradle) {
   });
 }
 
+export function patchStringsXml(xml) {
+  const eol = xml.includes('\r\n') ? '\r\n' : '\n';
+  const closeRegex = /([ \t]*)<\/resources>/;
+  const closeMatch = xml.match(closeRegex);
+  if (!closeMatch) {
+    throw new Error('strings.xml is missing </resources> tag');
+  }
+  const existingRegex =
+    /<string\b[^>]*\bname=["']health_connect_privacy_policy_url["'][^>]*>/;
+  if (existingRegex.test(xml)) {
+    return xml;
+  }
+  const baseIndent = closeMatch[1];
+  const itemIndent = `${baseIndent}    `;
+  const entry = `${itemIndent}<string name="health_connect_privacy_policy_url">${HEALTH_CONNECT_PRIVACY_POLICY_URL}</string>`;
+  return xml.replace(closeRegex, (match) => `${entry}${eol}${match}`);
+}
+
 const isMain =
   typeof process.argv[1] === 'string' &&
   (process.platform === 'win32'
@@ -197,5 +217,21 @@ if (isMain) {
     }
   } else {
     console.log('[patch-android-health] Skipping variables.gradle: android/variables.gradle not found.');
+  }
+
+  const stringsPath = join(root, 'android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+  if (existsSync(stringsPath)) {
+    const originalStrings = readFileSync(stringsPath, 'utf8');
+    const patchedStrings = patchStringsXml(originalStrings);
+    if (patchedStrings !== originalStrings) {
+      writeFileSync(stringsPath, patchedStrings, 'utf8');
+      console.log('[patch-android-health] Patched android/app/src/main/res/values/strings.xml');
+    } else {
+      console.log('[patch-android-health] android/app/src/main/res/values/strings.xml already patched');
+    }
+  } else {
+    console.log(
+      '[patch-android-health] Skipping strings.xml: android/app/src/main/res/values/strings.xml not found.'
+    );
   }
 }
