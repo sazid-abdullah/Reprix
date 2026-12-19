@@ -312,15 +312,17 @@ function getChartTheme() {
   };
   return {
     isLight,
-    red:    pick('--red',    '#e63946'),
-    orange: pick('--orange', '#ff6b35'),
-    blue:   pick('--blue',   '#60a5fa'),
-    green:  pick('--green',  '#4ade80'),
-    yellow: pick('--yellow', '#fbbf24'),
-    border: pick('--border', '#2a2a3c', '#d0d0dd'),
-    muted:  pick('--muted',  '#7070a0', '#6b6b8a'),
-    text:   pick('--text',   '#e8e8f2', '#1a1a2e'),
-    bg:     pick('--bg',     '#08080e', '#f5f5f8'),
+    accent:  pick('--accent',  '#6366f1'),
+    accent2: pick('--accent2', '#06b6d4'),
+    red:     pick('--red',     '#e63946'),
+    orange:  pick('--orange',  '#ff6b35'),
+    blue:    pick('--blue',    '#60a5fa'),
+    green:   pick('--green',   '#4ade80'),
+    yellow:  pick('--yellow',  '#fbbf24'),
+    border:  pick('--border',  '#2a2a3c', '#d0d0dd'),
+    muted:   pick('--muted',   '#7070a0', '#6b6b8a'),
+    text:    pick('--text',    '#e8e8f2', '#1a1a2e'),
+    bg:      pick('--bg',      '#08080e', '#f5f5f8'),
   };
 }
 
@@ -400,7 +402,8 @@ function renderWeightChart() {
 
   // Gradient fill
   const grad = ctx.createLinearGradient(0,pad.t,0,H-pad.b);
-  grad.addColorStop(0,'rgba(230,57,70,0.3)'); grad.addColorStop(1,'rgba(230,57,70,0)');
+  grad.addColorStop(0, typeof hexToRgba === 'function' ? hexToRgba(theme.accent, 0.32) : 'rgba(99,102,241,0.32)');
+  grad.addColorStop(1, typeof hexToRgba === 'function' ? hexToRgba(theme.accent, 0) : 'rgba(99,102,241,0)');
   ctx.beginPath();
   ctx.moveTo(toX(0), H-pad.b);
   data.forEach((_,i) => ctx.lineTo(toX(i), toY(data[i])));
@@ -410,12 +413,12 @@ function renderWeightChart() {
   // Line
   ctx.beginPath();
   data.forEach((v,i) => i===0 ? ctx.moveTo(toX(i),toY(v)) : ctx.lineTo(toX(i),toY(v)));
-  ctx.strokeStyle=theme.red; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+  ctx.strokeStyle=theme.accent; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
 
   // Dots
   data.forEach((v,i) => {
     ctx.beginPath(); ctx.arc(toX(i),toY(v),4,0,Math.PI*2);
-    ctx.fillStyle=theme.red; ctx.fill();
+    ctx.fillStyle=theme.accent; ctx.fill();
     ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
   });
 }
@@ -2249,7 +2252,8 @@ function renderBFChart() {
 
   // Gradient fill
   const grad = ctx.createLinearGradient(0,pad.t,0,H-pad.b);
-  grad.addColorStop(0,'rgba(255,107,53,0.3)'); grad.addColorStop(1,'rgba(74,222,128,0)');
+  grad.addColorStop(0, typeof hexToRgba === 'function' ? hexToRgba(theme.accent2, 0.30) : 'rgba(6,182,212,0.30)');
+  grad.addColorStop(1, typeof hexToRgba === 'function' ? hexToRgba(theme.accent2, 0) : 'rgba(6,182,212,0)');
   ctx.beginPath(); ctx.moveTo(toX(0),H-pad.b);
   data.forEach((_,i) => ctx.lineTo(toX(i),toY(data[i])));
   ctx.lineTo(toX(data.length-1),H-pad.b); ctx.closePath(); ctx.fillStyle=grad; ctx.fill();
@@ -2257,12 +2261,12 @@ function renderBFChart() {
   // Line
   ctx.beginPath();
   data.forEach((v,i) => i===0 ? ctx.moveTo(toX(i),toY(v)) : ctx.lineTo(toX(i),toY(v)));
-  ctx.strokeStyle=theme.orange; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+  ctx.strokeStyle=theme.accent2; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
 
   // Dots
   data.forEach((v,i) => {
     ctx.beginPath(); ctx.arc(toX(i),toY(v),4,0,Math.PI*2);
-    ctx.fillStyle=theme.orange; ctx.fill();
+    ctx.fillStyle=theme.accent2; ctx.fill();
     ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
   });
 

@@ -67,7 +67,7 @@
 <!-- ══ NAV ════════════════════════════════════════════════════ -->
 <nav id="nav" role="navigation" aria-label="Main navigation">
   <button id="sidebar-toggle-btn" aria-label="Open Navigation Menu" onclick="openLeftDrawer()">☰</button>
-  <div class="nav-brand"><img class="nav-logo" src="icons/favicon.svg" alt="" width="24" height="24">REP<span>RIX</span><span id="mobile-page-title" class="mobile-page-title">Dashboard</span></div>
+  <div class="nav-brand"><svg class="nav-logo" viewBox="0 0 512 512" width="24" height="24" aria-hidden="true"><defs><linearGradient id="nav-rx-grad" x1="128" y1="108" x2="384" y2="404" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="var(--accent)"/><stop offset="100%" stop-color="var(--accent2)"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="var(--card2)"/><path fill="url(#nav-rx-grad)" fill-rule="evenodd" d="M140 112 H278 A84 84 0 0 1 278 280 L378 400 H300 L216 284 H204 V400 H140 Z M204 166 H274 A30 30 0 0 1 274 226 H204 Z"/><path fill="var(--accent2)" opacity="0.9" d="M278 280 L378 400 H352 L256 280 Z"/></svg>REP<span>RIX</span><span id="mobile-page-title" class="mobile-page-title">Dashboard</span></div>
   <div class="nav-tabs" role="tablist">
     <button class="nav-tab active" role="tab" aria-selected="true" onclick="showPage('dashboard')">Dashboard</button>
     <button class="nav-tab" role="tab" aria-selected="false" onclick="showPage('training')">Training</button>
@@ -77,7 +77,7 @@
   </div>
   <button class="sync-pill" id="sync-pill" data-status="local" onclick="openAuthModal()" title="Local Mode"><span class="sync-ico" aria-hidden="true">⚡</span><span class="sync-text">Local Mode</span></button>
   <button class="account-btn" id="account-btn" onclick="openAuthModal()" title="Sign in"><span aria-hidden="true">👤</span><span class="account-text">Sign In</span></button>
-  <button class="theme-btn" id="nav-guide-btn" onclick="document.getElementById('guide-modal').style.display='flex'" title="User Guide" style="margin-right:8px;font-size:16px;">❓</button><button class="theme-btn" id="nav-theme-btn" onclick="toggleTheme()" title="Toggle theme">&#127769;</button>
+  <button class="theme-btn" id="nav-guide-btn" onclick="document.getElementById('guide-modal').style.display='flex'" title="User Guide" style="margin-right:8px;"><span class="nav-guide-badge" aria-hidden="true">?</span></button><button class="theme-btn" id="nav-theme-btn" onclick="toggleTheme()" title="Toggle theme">&#127769;</button>
 </nav>
 
 <!-- ══ DASHBOARD ══════════════════════════════════════════════ -->
@@ -1037,6 +1037,14 @@
       <div style="font-size:14px;font-weight:700">Theme &amp; Photo Wallpaper</div>
       <div style="font-size:12px;color:var(--muted);margin-top:2px">Choose a curated Reprix accent or extract a custom palette from any photo (stored privately on-device).</div>
       <div id="theme-preset-grid" class="theme-preset-grid" role="group" aria-label="Theme presets"></div>
+      <div style="margin-top:12px">
+        <div class="settings-label" style="margin-bottom:6px">Color Intensity</div>
+        <div id="theme-intensity-group" class="theme-intensity-group" role="group" aria-label="Theme color intensity">
+          <button type="button" class="theme-intensity-btn" data-intensity="subtle" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Subtle</button>
+          <button type="button" class="theme-intensity-btn" data-intensity="balanced" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Balanced</button>
+          <button type="button" class="theme-intensity-btn" data-intensity="vivid" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Vivid</button>
+        </div>
+      </div>
       <div class="settings-actions">
         <button type="button" class="btn-primary" onclick="document.getElementById('theme-photo-input').click()">📷 Use Photo as Theme</button>
         <input type="file" id="theme-photo-input" accept="image/*" style="display:none" onchange="handleThemePhotoUpload(this)">
@@ -1049,8 +1057,8 @@
       <div id="theme-wallpaper-controls" class="theme-wallpaper-preview" hidden>
         <div class="settings-label" style="margin-bottom:0">Dim / Readability</div>
         <div class="theme-scrim-row">
-          <input type="range" id="theme-scrim-slider" min="35" max="92" step="1" value="74" aria-label="Wallpaper dim opacity" oninput="setWallpaperScrim(this.value / 100)">
-          <span id="theme-scrim-val" class="theme-scrim-val">74%</span>
+          <input type="range" id="theme-scrim-slider" min="25" max="90" step="1" value="56" aria-label="Wallpaper dim opacity" oninput="setWallpaperScrim(this.value / 100)">
+          <span id="theme-scrim-val" class="theme-scrim-val">56%</span>
         </div>
         <div>
           <button type="button" class="btn-ghost" onclick="removeWallpaperOnly()">Remove Wallpaper</button>
