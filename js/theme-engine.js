@@ -8,20 +8,25 @@ const MAX_WALLPAPER_BYTES = 15 * 1024 * 1024;
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const FALLBACK_SWATCHES = ['#6366f1', '#64748b', '#06b6d4'];
 
+const THEME_INTENSITIES = ['subtle', 'balanced', 'vivid'];
+
 const THEME_PRESETS = {
-  reprix:  { id: 'reprix',  label: 'Reprix Volt',     accent: '#6366f1' },
-  cyan:    { id: 'cyan',    label: 'Cyber Cyan',      accent: '#06b6d4' },
-  emerald: { id: 'emerald', label: 'Pulse Emerald',   accent: '#10b981' },
-  amber:   { id: 'amber',   label: 'Solar Amber',     accent: '#f59e0b' },
-  crimson: { id: 'crimson', label: 'Classic Crimson', accent: '#e63946' },
+  reprix:  { id: 'reprix',  label: 'Reprix Volt',     accent: '#6366f1', accent2: '#06b6d4' },
+  cyan:    { id: 'cyan',    label: 'Cyber Cyan',      accent: '#06b6d4', accent2: '#3b82f6' },
+  emerald: { id: 'emerald', label: 'Pulse Emerald',   accent: '#10b981', accent2: '#06b6d4' },
+  amber:   { id: 'amber',   label: 'Solar Amber',     accent: '#f59e0b', accent2: '#f97316' },
+  crimson: { id: 'crimson', label: 'Classic Crimson', accent: '#e63946', accent2: '#ff6b35' },
 };
 
 const DEFAULT_CUSTOM_THEME = {
   preset: 'reprix',
   accent: '#6366f1',
+  accent2: '#06b6d4',
+  surfaceHex: null,
+  intensity: 'balanced',
   swatches: [],
   hasWallpaper: false,
-  scrimOpacity: 0.74,
+  scrimOpacity: 0.56,
 };
 
 // ── STATE NORMALIZATION & PERSISTENCE ────────────────────────
@@ -33,7 +38,46 @@ function normalizeHex(hex, fallback = THEME_PRESETS.reprix.accent) {
 
 function clampScrimOpacity(val) {
   const n = Number(val);
-  return Number.isFinite(n) ? Math.min(0.92, Math.max(0.35, n)) : 0.74;
+  return Number.isFinite(n) ? Math.min(0.90, Math.max(0.25, n)) : 0.56;
+}
+
+function normalizeIntensity(val, preset) {
+  if (THEME_INTENSITIES.includes(val)) return val;
+  return preset === 'photo' ? 'vivid' : 'balanced';
+}
+
+function hueDistance(h1, h2) {
+  const diff = Math.abs(h1 - h2) % 360;
+  return Math.min(diff, 360 - diff);
+}
+
+function deriveAnalogousAccent2(accentHex) {
+  const clean = normalizeHex(accentHex, THEME_PRESETS.reprix.accent);
+  const { r, g, b } = hexToRgb(clean);
+  const { h, s, l } = rgbToHsl(r, g, b);
+  const targetH = (h + 38) % 360;
+  const targetS = Math.max(0.72, Math.min(0.92, s > 0.1 ? s : 0.78));
+  const targetL = Math.min(0.62, Math.max(0.46, l));
+  return hslToHex(targetH, targetS, targetL);
+}
+
+function pickSecondarySwatch(accentHex, swatches) {
+  const cleanAccent = normalizeHex(accentHex, THEME_PRESETS.reprix.accent);
+  const aRgb = hexToRgb(cleanAccent);
+  const accentH = rgbToHsl(aRgb.r, aRgb.g, aRgb.b).h;
+
+  if (Array.isArray(swatches)) {
+    for (let i = 0; i < swatches.length; i++) {
+      const candidate = typeof swatches[i] === 'string' ? swatches[i].trim() : '';
+      if (!HEX_COLOR_RE.test(candidate)) continue;
+      const lower = candidate.toLowerCase();
+      if (lower === cleanAccent) continue;
+      const cRgb = hexToRgb(lower);
+      const candH = rgbToHsl(cRgb.r, cRgb.g, cRgb.b).h;
+      if (hueDistance(accentH, candH) >= 40) return lower;
+    }
+  }
+  return deriveAnalogousAccent2(cleanAccent);
 }
 
 function normalizeCustomTheme(raw) {
@@ -55,9 +99,23 @@ function normalizeCustomTheme(raw) {
     }
   }
 
+  const rawAccent2 = typeof src.accent2 === 'string' ? src.accent2.trim() : '';
+  const accent2 = HEX_COLOR_RE.test(rawAccent2)
+    ? rawAccent2.toLowerCase()
+    : preset !== 'photo'
+      ? THEME_PRESETS[preset].accent2
+      : pickSecondarySwatch(accent, swatches);
+
+  const rawSurface = typeof src.surfaceHex === 'string' ? src.surfaceHex.trim() : '';
+  const surfaceHex = HEX_COLOR_RE.test(rawSurface) ? rawSurface.toLowerCase() : null;
+  const intensity = normalizeIntensity(src.intensity, preset);
+
   return {
     preset,
     accent,
+    accent2,
+    surfaceHex,
+    intensity,
     swatches,
     hasWallpaper: Boolean(src.hasWallpaper),
     scrimOpacity: clampScrimOpacity(src.scrimOpacity),
@@ -195,7 +253,10 @@ function extractPaletteFromPixels(rgba, width, height) {
   const step = Math.max(1, Math.floor(pixelCount / 4096));
   const buckets = new Array(24);
   for (let i = 0; i < 24; i++) {
-    buckets[i] = { rSum: 0, gSum: 0, bSum: 0, wSum: 0 };
+    buckets[i] = {
+      rSum: 0, gSum: 0, bSum: 0, wSum: 0,
+      hiRSum: 0, hiGSum: 0, hiBSum: 0, hiWSum: 0,
+    };
   }
 
   for (let i = 0; i < pixelCount; i += step) {
@@ -205,24 +266,32 @@ function extractPaletteFromPixels(rgba, width, height) {
     const g = rgba[off + 1];
     const b = rgba[off + 2];
     const { h, s, l } = rgbToHsl(r, g, b);
-    if (l < 0.12 || l > 0.90 || s < 0.16) continue;
+    if (l < 0.10 || l > 0.92 || s < 0.22) continue;
 
     const bIdx = Math.floor((h / 360) * 24) % 24;
-    const w = 0.4 + s * (1 - Math.abs(l - 0.52));
+    const w = Math.max(0.01, Math.pow(s, 2.2) * (0.25 + 0.75 * (1 - Math.abs(l - 0.54) * 1.45)));
     const bucket = buckets[bIdx];
     bucket.rSum += r * w;
     bucket.gSum += g * w;
     bucket.bSum += b * w;
     bucket.wSum += w;
+    if (s >= 0.45) {
+      bucket.hiRSum += r * w;
+      bucket.hiGSum += g * w;
+      bucket.hiBSum += b * w;
+      bucket.hiWSum += w;
+    }
   }
 
   const candidates = [];
   for (let i = 0; i < 24; i++) {
     const bucket = buckets[i];
     if (bucket.wSum <= 0) continue;
-    const avgR = bucket.rSum / bucket.wSum;
-    const avgG = bucket.gSum / bucket.wSum;
-    const avgB = bucket.bSum / bucket.wSum;
+    const useHi = bucket.hiWSum > 0;
+    const denom = useHi ? bucket.hiWSum : bucket.wSum;
+    const avgR = (useHi ? bucket.hiRSum : bucket.rSum) / denom;
+    const avgG = (useHi ? bucket.hiGSum : bucket.gSum) / denom;
+    const avgB = (useHi ? bucket.hiBSum : bucket.bSum) / denom;
     const hex = rgbToHex(avgR, avgG, avgB);
     const { h } = rgbToHsl(avgR, avgG, avgB);
     candidates.push({ hex, hue: h, weight: bucket.wSum });
@@ -236,10 +305,7 @@ function extractPaletteFromPixels(rgba, width, height) {
   for (let i = 0; i < candidates.length && picked.length < 5; i++) {
     const cand = candidates[i];
     if (picked.includes(cand.hex)) continue;
-    const tooClose = pickedHues.some(existingHue => {
-      const diff = Math.abs(cand.hue - existingHue);
-      return Math.min(diff, 360 - diff) < 26;
-    });
+    const tooClose = pickedHues.some(existingHue => hueDistance(cand.hue, existingHue) < 26);
     if (tooClose) continue;
     picked.push(cand.hex);
     pickedHues.push(cand.hue);
@@ -248,63 +314,164 @@ function extractPaletteFromPixels(rgba, width, height) {
   return picked.length > 0 ? picked : FALLBACK_SWATCHES.slice();
 }
 
+function analyzePaletteFromPixels(rgba, width, height) {
+  const swatches = extractPaletteFromPixels(rgba, width, height);
+  const accent = swatches[0] || FALLBACK_SWATCHES[0];
+  const accent2 = pickSecondarySwatch(accent, swatches);
+
+  let surfaceHex = accent;
+  if (rgba && rgba.length && width > 0 && height > 0) {
+    const availablePixels = Math.floor(rgba.length / 4);
+    const dimPixels = Math.max(0, (width | 0) * (height | 0));
+    const pixelCount = dimPixels > 0 ? Math.min(availablePixels, dimPixels) : availablePixels;
+    if (pixelCount > 0) {
+      const step = Math.max(1, Math.floor(pixelCount / 4096));
+      const moodBuckets = new Array(24);
+      for (let i = 0; i < 24; i++) {
+        moodBuckets[i] = { count: 0, rSum: 0, gSum: 0, bSum: 0 };
+      }
+
+      for (let i = 0; i < pixelCount; i += step) {
+        const off = i * 4;
+        if (rgba[off + 3] < 128) continue;
+        const r = rgba[off];
+        const g = rgba[off + 1];
+        const b = rgba[off + 2];
+        const { h, s, l } = rgbToHsl(r, g, b);
+        if (l < 0.08 || l > 0.55 || s < 0.14) continue;
+        const bIdx = Math.floor((h / 360) * 24) % 24;
+        const mb = moodBuckets[bIdx];
+        mb.count++;
+        mb.rSum += r;
+        mb.gSum += g;
+        mb.bSum += b;
+      }
+
+      let best = null;
+      for (let i = 0; i < 24; i++) {
+        const mb = moodBuckets[i];
+        if (mb.count > 0 && (!best || mb.count > best.count)) best = mb;
+      }
+      if (best) {
+        surfaceHex = rgbToHex(best.rSum / best.count, best.gSum / best.count, best.bSum / best.count);
+      }
+    }
+  }
+
+  return { swatches, accent, accent2, surfaceHex };
+}
+
 // ── WCAG-SAFE TOKEN GENERATION ───────────────────────────────
+function _ensureContrastAgainstCard(hex, cardSolid, isLight) {
+  const { r, g, b } = hexToRgb(hex);
+  const { h, s, l } = rgbToHsl(r, g, b);
+  let adjusted = hex;
+  if (contrastRatio(adjusted, cardSolid) < 4.5) {
+    let nextL = l;
+    if (!isLight) {
+      while (nextL < 0.98) {
+        nextL = Math.min(0.98, Number((nextL + 0.01).toFixed(3)));
+        adjusted = hslToHex(h, s, nextL);
+        if (contrastRatio(adjusted, cardSolid) >= 4.5) break;
+      }
+    } else {
+      while (nextL > 0.04) {
+        nextL = Math.max(0.04, Number((nextL - 0.01).toFixed(3)));
+        adjusted = hslToHex(h, s, nextL);
+        if (contrastRatio(adjusted, cardSolid) >= 4.5) break;
+      }
+    }
+  }
+  return adjusted;
+}
+
 function buildThemeTokens(accentHex, mode, opts = {}) {
   const cleanAccent = normalizeHex(accentHex, THEME_PRESETS.reprix.accent);
   const isLight = mode === 'light';
   const hasWallpaper = Boolean(opts && opts.hasWallpaper);
   const scrimOpacity = clampScrimOpacity(opts && opts.scrimOpacity);
-  const { h, s, l } = rgbToHsl(...(() => {
-    const c = hexToRgb(cleanAccent);
-    return [c.r, c.g, c.b];
-  })());
+  const cleanSurface = normalizeHex(opts && opts.surfaceHex, cleanAccent);
+  const cleanSecondary = normalizeHex(opts && opts.secondaryHex, deriveAnalogousAccent2(cleanAccent));
+  const intensity = THEME_INTENSITIES.includes(opts && opts.intensity) ? opts.intensity : 'balanced';
+
+  const aRgb = hexToRgb(cleanAccent);
+  const accentH = rgbToHsl(aRgb.r, aRgb.g, aRgb.b).h;
+  const sRgb = hexToRgb(cleanSurface);
+  const surfaceH = rgbToHsl(sRgb.r, sRgb.g, sRgb.b).h;
+  const a2Rgb = hexToRgb(cleanSecondary);
+  const accent2H = rgbToHsl(a2Rgb.r, a2Rgb.g, a2Rgb.b).h;
 
   let bgSolid, surfaceSolid, cardSolid, card2Solid, borderHex, border2Hex;
   let heroStart, heroEnd, textHex, mutedHex, muted2Hex;
 
   if (!isLight) {
-    bgSolid      = hslToHex(h, 0.16, 0.055);
-    surfaceSolid = hslToHex(h, 0.15, 0.085);
-    cardSolid    = hslToHex(h, 0.15, 0.115);
-    card2Solid   = hslToHex(h, 0.16, 0.15);
-    borderHex    = hslToHex(h, 0.18, 0.22);
-    border2Hex   = hslToHex(h, 0.18, 0.28);
-    heroStart    = hslToHex(h, 0.18, 0.105);
-    heroEnd      = hslToHex(h, 0.24, 0.145);
-    textHex      = hslToHex(h, 0.14, 0.94);
-    mutedHex     = hslToHex(h, 0.16, 0.58);
-    muted2Hex    = hslToHex(h, 0.15, 0.70);
+    if (intensity === 'subtle') {
+      bgSolid      = hslToHex(surfaceH, 0.16, 0.055);
+      surfaceSolid = hslToHex(surfaceH, 0.17, 0.085);
+      cardSolid    = hslToHex(surfaceH, 0.18, 0.115);
+      card2Solid   = hslToHex(surfaceH, 0.20, 0.145);
+      borderHex    = hslToHex(surfaceH, 0.20, 0.22);
+      border2Hex   = hslToHex(surfaceH, 0.22, 0.28);
+      heroStart    = hslToHex(surfaceH, 0.20, 0.105);
+      heroEnd      = hslToHex(accentH,  0.22, 0.14);
+    } else if (intensity === 'vivid') {
+      bgSolid      = hslToHex(surfaceH, 0.38, 0.05);
+      surfaceSolid = hslToHex(surfaceH, 0.42, 0.078);
+      cardSolid    = hslToHex(surfaceH, 0.44, 0.105);
+      card2Solid   = hslToHex(surfaceH, 0.46, 0.135);
+      borderHex    = hslToHex(surfaceH, 0.44, 0.24);
+      border2Hex   = hslToHex(surfaceH, 0.48, 0.30);
+      heroStart    = hslToHex(accentH,  0.46, 0.12);
+      heroEnd      = hslToHex(accent2H, 0.48, 0.14);
+    } else {
+      bgSolid      = hslToHex(surfaceH, 0.28, 0.055);
+      surfaceSolid = hslToHex(surfaceH, 0.30, 0.082);
+      cardSolid    = hslToHex(surfaceH, 0.32, 0.11);
+      card2Solid   = hslToHex(surfaceH, 0.34, 0.14);
+      borderHex    = hslToHex(surfaceH, 0.32, 0.23);
+      border2Hex   = hslToHex(surfaceH, 0.36, 0.29);
+      heroStart    = hslToHex(surfaceH, 0.34, 0.11);
+      heroEnd      = hslToHex(accent2H, 0.36, 0.155);
+    }
+    textHex   = hslToHex(surfaceH, 0.14, 0.94);
+    mutedHex  = hslToHex(surfaceH, 0.18, 0.60);
+    muted2Hex = hslToHex(surfaceH, 0.16, 0.72);
   } else {
-    bgSolid      = hslToHex(h, 0.20, 0.965);
-    surfaceSolid = hslToHex(h, 0.16, 0.99);
-    cardSolid    = hslToHex(h, 0.22, 0.94);
-    card2Solid   = hslToHex(h, 0.20, 0.905);
-    borderHex    = hslToHex(h, 0.18, 0.83);
-    border2Hex   = hslToHex(h, 0.18, 0.76);
-    heroStart    = hslToHex(h, 0.18, 0.99);
-    heroEnd      = hslToHex(h, 0.24, 0.93);
-    textHex      = hslToHex(h, 0.24, 0.14);
-    mutedHex     = hslToHex(h, 0.16, 0.40);
-    muted2Hex    = hslToHex(h, 0.18, 0.32);
+    if (intensity === 'subtle') {
+      bgSolid      = hslToHex(surfaceH, 0.18, 0.965);
+      surfaceSolid = hslToHex(surfaceH, 0.18, 0.985);
+      cardSolid    = hslToHex(surfaceH, 0.20, 0.94);
+      card2Solid   = hslToHex(surfaceH, 0.22, 0.905);
+      borderHex    = hslToHex(surfaceH, 0.20, 0.83);
+      border2Hex   = hslToHex(surfaceH, 0.24, 0.76);
+      heroStart    = hslToHex(surfaceH, 0.20, 0.985);
+      heroEnd      = hslToHex(accentH,  0.24, 0.93);
+    } else if (intensity === 'vivid') {
+      bgSolid      = hslToHex(surfaceH, 0.34, 0.958);
+      surfaceSolid = hslToHex(surfaceH, 0.34, 0.985);
+      cardSolid    = hslToHex(surfaceH, 0.40, 0.93);
+      card2Solid   = hslToHex(surfaceH, 0.42, 0.90);
+      borderHex    = hslToHex(surfaceH, 0.40, 0.81);
+      border2Hex   = hslToHex(surfaceH, 0.44, 0.74);
+      heroStart    = hslToHex(accentH,  0.40, 0.965);
+      heroEnd      = hslToHex(accent2H, 0.44, 0.905);
+    } else {
+      bgSolid      = hslToHex(surfaceH, 0.26, 0.962);
+      surfaceSolid = hslToHex(surfaceH, 0.26, 0.985);
+      cardSolid    = hslToHex(surfaceH, 0.30, 0.935);
+      card2Solid   = hslToHex(surfaceH, 0.32, 0.902);
+      borderHex    = hslToHex(surfaceH, 0.30, 0.82);
+      border2Hex   = hslToHex(surfaceH, 0.34, 0.75);
+      heroStart    = hslToHex(surfaceH, 0.30, 0.98);
+      heroEnd      = hslToHex(accent2H, 0.34, 0.915);
+    }
+    textHex   = hslToHex(surfaceH, 0.24, 0.14);
+    mutedHex  = hslToHex(surfaceH, 0.18, 0.40);
+    muted2Hex = hslToHex(surfaceH, 0.20, 0.32);
   }
 
-  let adjustedAccent = cleanAccent;
-  if (contrastRatio(adjustedAccent, cardSolid) < 4.5) {
-    let nextL = l;
-    if (!isLight) {
-      while (nextL < 0.96) {
-        nextL = Math.min(0.96, Number((nextL + 0.01).toFixed(3)));
-        adjustedAccent = hslToHex(h, s, nextL);
-        if (contrastRatio(adjustedAccent, cardSolid) >= 4.5) break;
-      }
-    } else {
-      while (nextL > 0.06) {
-        nextL = Math.max(0.06, Number((nextL - 0.01).toFixed(3)));
-        adjustedAccent = hslToHex(h, s, nextL);
-        if (contrastRatio(adjustedAccent, cardSolid) >= 4.5) break;
-      }
-    }
-  }
+  const adjustedAccent = _ensureContrastAgainstCard(cleanAccent, cardSolid, isLight);
+  const adjustedAccent2 = _ensureContrastAgainstCard(cleanSecondary, cardSolid, isLight);
 
   const adjRgb = hexToRgb(adjustedAccent);
   const { h: ah, s: as, l: al } = rgbToHsl(adjRgb.r, adjRgb.g, adjRgb.b);
@@ -312,6 +479,12 @@ function buildThemeTokens(accentHex, mode, opts = {}) {
     ? hslToHex(ah, as, Math.max(0.10, al - 0.07))
     : hslToHex(ah, as, Math.min(0.92, al + 0.07));
   const accentDim       = hexToRgba(adjustedAccent, isLight ? 0.12 : 0.24);
+  const accent2Dim      = hexToRgba(adjustedAccent2, isLight ? 0.14 : 0.24);
+  const accentGrad      = `linear-gradient(135deg, ${adjustedAccent}, ${adjustedAccent2})`;
+  const accentGlow      = hexToRgba(adjustedAccent, isLight ? 0.22 : 0.34);
+  const cardBorder      = intensity === 'subtle'
+    ? borderHex
+    : hexToRgba(adjustedAccent, isLight ? 0.24 : 0.34);
   const accentBorderLow = hexToRgba(adjustedAccent, isLight ? 0.18 : 0.27);
   const accentBorderMid = hexToRgba(adjustedAccent, isLight ? 0.25 : 0.35);
   const accentBorderHi  = hexToRgba(adjustedAccent, isLight ? 0.34 : 0.45);
@@ -321,12 +494,13 @@ function buildThemeTokens(accentHex, mode, opts = {}) {
 
   const tokens = {
     '--bg':                bgSolid,
-    '--surface':           hasWallpaper ? hexToRgba(surfaceSolid, isLight ? 0.90 : 0.88) : surfaceSolid,
-    '--card':              hasWallpaper ? hexToRgba(cardSolid, 0.86) : cardSolid,
-    '--card2':             hasWallpaper ? hexToRgba(card2Solid, 0.90) : card2Solid,
+    '--surface':           hasWallpaper ? hexToRgba(surfaceSolid, isLight ? 0.86 : 0.84) : surfaceSolid,
+    '--card':              hasWallpaper ? hexToRgba(cardSolid, isLight ? 0.82 : 0.78) : cardSolid,
+    '--card2':             hasWallpaper ? hexToRgba(card2Solid, isLight ? 0.85 : 0.82) : card2Solid,
     '--border':            borderHex,
     '--border2':           border2Hex,
-    '--nav-bg':            hasWallpaper ? hexToRgba(bgSolid, 0.88) : hexToRgba(bgSolid, isLight ? 0.97 : 0.96),
+    '--card-border':       cardBorder,
+    '--nav-bg':            hasWallpaper ? hexToRgba(bgSolid, 0.84) : hexToRgba(bgSolid, isLight ? 0.97 : 0.96),
     '--hero-start':        heroStart,
     '--hero-end':          heroEnd,
     '--text':              textHex,
@@ -334,6 +508,10 @@ function buildThemeTokens(accentHex, mode, opts = {}) {
     '--muted2':            muted2Hex,
     '--wallpaper-scrim':   hasWallpaper ? hexToRgba(bgSolid, scrimOpacity) : 'transparent',
     '--accent':            adjustedAccent,
+    '--accent2':           adjustedAccent2,
+    '--accent2-dim':       accent2Dim,
+    '--accent-grad':       accentGrad,
+    '--accent-glow':       accentGlow,
     '--accent-hover':      accentHover,
     '--accent-dim':        accentDim,
     '--accent-border-low': accentBorderLow,
@@ -342,7 +520,7 @@ function buildThemeTokens(accentHex, mode, opts = {}) {
     '--accent-fg':         accentFg,
   };
 
-  return { tokens, metaThemeColor: bgSolid, accent: adjustedAccent, accentFg };
+  return { tokens, metaThemeColor: bgSolid, accent: adjustedAccent, accent2: adjustedAccent2, accentFg };
 }
 
 // ── INDEXEDDB WALLPAPER STORE ────────────────────────────────
@@ -544,13 +722,18 @@ async function compressWallpaperImage(file, maxDim = 1440, quality = 0.82) {
     sampleCanvas.height = sampleSize;
     const sampleCtx = sampleCanvas.getContext('2d');
     let swatches = FALLBACK_SWATCHES.slice();
+    let accent2 = THEME_PRESETS.reprix.accent2;
+    let surfaceHex = swatches[0];
     if (sampleCtx) {
       sampleCtx.drawImage(source, 0, 0, sampleSize, sampleSize);
       const imageData = sampleCtx.getImageData(0, 0, sampleSize, sampleSize);
-      swatches = extractPaletteFromPixels(imageData.data, sampleSize, sampleSize);
+      const analyzed = analyzePaletteFromPixels(imageData.data, sampleSize, sampleSize);
+      swatches = analyzed.swatches;
+      accent2 = analyzed.accent2;
+      surfaceHex = analyzed.surfaceHex;
     }
 
-    return { blob, swatches };
+    return { blob, swatches, accent2, surfaceHex };
   } finally {
     if (bitmapToClose && typeof bitmapToClose.close === 'function') {
       try { bitmapToClose.close(); } catch (_) {}
@@ -577,6 +760,9 @@ function getActiveThemeMetaColor(modeOverride) {
   const built = buildThemeTokens(customTheme.accent, mode, {
     hasWallpaper: customTheme.hasWallpaper,
     scrimOpacity: customTheme.scrimOpacity,
+    secondaryHex: customTheme.accent2,
+    surfaceHex: customTheme.surfaceHex,
+    intensity: customTheme.intensity,
   });
   _activeThemeMetaColor = built.metaThemeColor;
   return built.metaThemeColor;
@@ -588,6 +774,9 @@ function applyCustomTheme(modeOverride) {
   const built = buildThemeTokens(customTheme.accent, mode, {
     hasWallpaper: customTheme.hasWallpaper,
     scrimOpacity: customTheme.scrimOpacity,
+    secondaryHex: customTheme.accent2,
+    surfaceHex: customTheme.surfaceHex,
+    intensity: customTheme.intensity,
   });
   _activeThemeMetaColor = built.metaThemeColor;
 
@@ -648,6 +837,8 @@ function selectThemePreset(presetId) {
   if (!Object.prototype.hasOwnProperty.call(THEME_PRESETS, presetId)) return false;
   customTheme.preset = presetId;
   customTheme.accent = THEME_PRESETS[presetId].accent;
+  customTheme.accent2 = THEME_PRESETS[presetId].accent2;
+  customTheme.surfaceHex = null;
   persistCustomTheme();
   applyCustomTheme();
   return true;
@@ -657,10 +848,19 @@ function selectThemeAccent(hex) {
   if (typeof hex !== 'string' || !HEX_COLOR_RE.test(hex.trim())) return false;
   const clean = hex.trim().toLowerCase();
   customTheme.accent = clean;
+  customTheme.accent2 = pickSecondarySwatch(clean, customTheme.swatches);
   if (customTheme.preset !== 'photo') {
     const matchesPreset = Object.values(THEME_PRESETS).some(p => p.accent.toLowerCase() === clean);
     if (!matchesPreset) customTheme.preset = 'photo';
   }
+  persistCustomTheme();
+  applyCustomTheme();
+  return true;
+}
+
+function setThemeIntensity(level) {
+  if (!THEME_INTENSITIES.includes(level)) return false;
+  customTheme.intensity = level;
   persistCustomTheme();
   applyCustomTheme();
   return true;
@@ -675,7 +875,7 @@ function setWallpaperScrim(opacity) {
 }
 
 async function applyPhotoThemeFromFile(file) {
-  const { blob, swatches } = await compressWallpaperImage(file);
+  const { blob, swatches, accent2, surfaceHex } = await compressWallpaperImage(file);
   const saved = await saveWallpaperBlob(blob);
   if (saved && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
     _revokeWallpaperObjectUrl();
@@ -689,11 +889,20 @@ async function applyPhotoThemeFromFile(file) {
   customTheme.preset = 'photo';
   customTheme.swatches = safeSwatches;
   customTheme.accent = normalizeHex(safeSwatches[0], THEME_PRESETS.reprix.accent);
+  customTheme.accent2 = normalizeHex(accent2, pickSecondarySwatch(customTheme.accent, safeSwatches));
+  customTheme.surfaceHex = typeof surfaceHex === 'string' && HEX_COLOR_RE.test(surfaceHex.trim())
+    ? surfaceHex.trim().toLowerCase()
+    : customTheme.accent;
+  customTheme.intensity = 'vivid';
+  if (customTheme.scrimOpacity === 0.74) customTheme.scrimOpacity = 0.56;
   customTheme.hasWallpaper = Boolean(saved);
   persistCustomTheme();
   applyCustomTheme();
   return {
     accent: customTheme.accent,
+    accent2: customTheme.accent2,
+    surfaceHex: customTheme.surfaceHex,
+    intensity: customTheme.intensity,
     swatches: customTheme.swatches.slice(),
     hasWallpaper: customTheme.hasWallpaper,
   };
@@ -750,6 +959,22 @@ function renderThemeStudioUI() {
 
   const wpControls = document.getElementById('theme-wallpaper-controls');
   if (wpControls) wpControls.hidden = !customTheme.hasWallpaper;
+
+  const intensityGroup = document.getElementById('theme-intensity-group');
+  if (intensityGroup && typeof intensityGroup.querySelectorAll === 'function') {
+    const activeIntensity = normalizeIntensity(customTheme.intensity, customTheme.preset);
+    const buttons = intensityGroup.querySelectorAll('[data-intensity]');
+    for (let i = 0; i < buttons.length; i++) {
+      const btn = buttons[i];
+      const isActive = Boolean(btn && btn.dataset && btn.dataset.intensity === activeIntensity);
+      if (btn && btn.classList && typeof btn.classList.toggle === 'function') {
+        btn.classList.toggle('active', isActive);
+      }
+      if (btn && typeof btn.setAttribute === 'function') {
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      }
+    }
+  }
 
   const pct = Math.round(clampScrimOpacity(customTheme.scrimOpacity) * 100);
   const slider = document.getElementById('theme-scrim-slider');

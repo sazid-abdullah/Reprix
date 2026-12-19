@@ -847,11 +847,114 @@ describe('Theme Engine (js/theme-engine.js)', () => {
     assert.equal(stored.accent, '#14b8a6');
     assert.equal(stored.preset, 'photo');
 
-    assert.equal(ctx.setWallpaperScrim(0.1), 0.35);
-    assert.equal(ctx.setWallpaperScrim(0.99), 0.92);
+    assert.equal(ctx.setWallpaperScrim(0.1), 0.25);
+    assert.equal(ctx.setWallpaperScrim(0.99), 0.90);
     assert.equal(ctx.setWallpaperScrim(0.68), 0.68);
     stored = JSON.parse(ctx.localStorage.getItem('fitdash_custom_theme'));
     assert.equal(stored.scrimOpacity, 0.68);
+  });
+
+  it('analyzePaletteFromPixels favors vivid cyan/gold accents over a 90% muddy dark slate background', () => {
+    const ctx = setupThemeEngine();
+    const rgba = new Uint8ClampedArray(100 * 4);
+    let idx = 0;
+    const push = (r, g, b, count) => {
+      for (let i = 0; i < count; i++) {
+        rgba[idx++] = r;
+        rgba[idx++] = g;
+        rgba[idx++] = b;
+        rgba[idx++] = 255;
+      }
+    };
+    push(40, 47, 58, 90);    // 90% low-saturation dark slate (s ≈ 0.18)
+    push(0, 212, 255, 6);    // 6% vivid cyan (#00d4ff)
+    push(245, 183, 0, 4);    // 4% vivid gold (#f5b700)
+
+    const result = ctx.analyzePaletteFromPixels(rgba, 10, 10);
+    assert.ok(result.swatches.length >= 2);
+    const a1Rgb = ctx.hexToRgb(result.accent);
+    const a1Hsl = ctx.rgbToHsl(a1Rgb.r, a1Rgb.g, a1Rgb.b);
+    const a2Rgb = ctx.hexToRgb(result.accent2);
+    const a2Hsl = ctx.rgbToHsl(a2Rgb.r, a2Rgb.g, a2Rgb.b);
+    assert.ok(a1Hsl.s > 0.7, `Expected vivid primary saturation, got ${a1Hsl.s}`);
+    assert.ok(a1Hsl.h >= 180 && a1Hsl.h <= 205, `Expected cyan primary hue, got ${a1Hsl.h}`);
+    assert.ok(a2Hsl.s > 0.7, `Expected vivid secondary saturation, got ${a2Hsl.s}`);
+    assert.ok(a2Hsl.h >= 35 && a2Hsl.h <= 58, `Expected gold secondary hue, got ${a2Hsl.h}`);
+    assert.match(result.surfaceHex, /^#[0-9a-f]{6}$/i);
+  });
+
+  it('buildThemeTokens emits multi-tone tokens, enforces contrast on accent2, and scales saturation by intensity', () => {
+    const ctx = setupThemeEngine();
+    for (const mode of ['dark', 'light']) {
+      for (const secondaryHex of ['#000000', '#ffffff', '#ffff00', '#06b6d4']) {
+        const built = ctx.buildThemeTokens('#6366f1', mode, {
+          hasWallpaper: false,
+          secondaryHex,
+          surfaceHex: '#1e293b',
+          intensity: 'vivid',
+        });
+        for (const token of ['--accent2', '--accent2-dim', '--accent-grad', '--accent-glow', '--card-border']) {
+          assert.ok(built.tokens[token], `Missing token ${token} in ${mode} mode`);
+        }
+        assert.match(built.tokens['--accent-grad'], /^linear-gradient\(135deg, /);
+        const a2Contrast = ctx.contrastRatio(built.accent2, built.tokens['--card']);
+        assert.ok(a2Contrast >= 4.5, `${secondaryHex} in ${mode} mode had accent2 contrast ${a2Contrast}`);
+      }
+
+      const subtle = ctx.buildThemeTokens('#6366f1', mode, { hasWallpaper: false, intensity: 'subtle' });
+      const balanced = ctx.buildThemeTokens('#6366f1', mode, { hasWallpaper: false, intensity: 'balanced' });
+      const vivid = ctx.buildThemeTokens('#6366f1', mode, { hasWallpaper: false, intensity: 'vivid' });
+      const satOf = hex => {
+        const c = ctx.hexToRgb(hex);
+        return ctx.rgbToHsl(c.r, c.g, c.b).s;
+      };
+      assert.ok(
+        satOf(subtle.tokens['--card']) < satOf(balanced.tokens['--card']) &&
+        satOf(balanced.tokens['--card']) < satOf(vivid.tokens['--card']),
+        `Expected card saturation subtle < balanced < vivid in ${mode} mode`
+      );
+      assert.equal(subtle.tokens['--card-border'], subtle.tokens['--border']);
+      assert.match(balanced.tokens['--card-border'], /^rgba\(/);
+      assert.match(vivid.tokens['--card-border'], /^rgba\(/);
+    }
+  });
+
+  it('setThemeIntensity validates values and normalizeCustomTheme upgrades legacy saved objects cleanly', () => {
+    // Legacy photo record missing accent2, surfaceHex, and intensity
+    const photoSandbox = createFitDashSandbox();
+    photoSandbox.localStorage.setItem('fitdash_custom_theme', JSON.stringify({
+      preset: 'photo',
+      accent: '#00d4ff',
+      swatches: ['#00d4ff', '#f5b700'],
+      hasWallpaper: false,
+      scrimOpacity: 0.74,
+    }));
+    loadScripts(photoSandbox, ['js/state.js', 'js/theme-engine.js']);
+    const upgradedPhoto = vm.runInContext('customTheme', photoSandbox);
+    assert.equal(upgradedPhoto.intensity, 'vivid');
+    assert.equal(upgradedPhoto.accent2, '#f5b700');
+    assert.equal(upgradedPhoto.surfaceHex, null);
+
+    // Legacy preset record missing accent2, surfaceHex, and intensity
+    const presetSandbox = createFitDashSandbox();
+    presetSandbox.localStorage.setItem('fitdash_custom_theme', JSON.stringify({
+      preset: 'amber',
+      accent: '#f59e0b',
+      swatches: [],
+      hasWallpaper: false,
+      scrimOpacity: 0.60,
+    }));
+    loadScripts(presetSandbox, ['js/state.js', 'js/theme-engine.js']);
+    const upgradedPreset = vm.runInContext('customTheme', presetSandbox);
+    assert.equal(upgradedPreset.intensity, 'balanced');
+    assert.equal(upgradedPreset.accent2, '#f97316');
+    assert.equal(upgradedPreset.surfaceHex, null);
+
+    assert.equal(presetSandbox.setThemeIntensity('extreme'), false);
+    assert.equal(presetSandbox.setThemeIntensity('vivid'), true);
+    assert.equal(JSON.parse(presetSandbox.localStorage.getItem('fitdash_custom_theme')).intensity, 'vivid');
+    assert.equal(presetSandbox.setThemeIntensity('subtle'), true);
+    assert.equal(JSON.parse(presetSandbox.localStorage.getItem('fitdash_custom_theme')).intensity, 'subtle');
   });
 });
 
