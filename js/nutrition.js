@@ -56,7 +56,7 @@ function renderIngredientBuilder() {
       <div class="ib-grid ib-grid-pick">
         <select id="ingredient-select" class="settings-select" style="width:100%">${COMMON_INGREDIENTS.map(i => `<option value="${escapeHtml(i.name)}">${escapeHtml(i.name)} — ${i.kcal} kcal/100g</option>`).join('')}</select>
         <input id="ingredient-grams" type="number" min="1" value="100" placeholder="g" style="width:100%;background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;color:var(--text);outline:none">
-        <button class="btn-red" onclick="addIngredientToDish()" style="justify-content:center">Add</button>
+        <button class="btn-red" onclick="addIngredientToDish('preset')" style="justify-content:center">Add</button>
       </div>
       <div class="ib-grid ib-grid-custom">
         <input id="custom-ingredient-name" class="settings-input" placeholder="Custom ingredient name" style="width:100%">
@@ -69,7 +69,7 @@ function renderIngredientBuilder() {
         <input id="dish-name" class="settings-input" placeholder="Dish name" value="${escapeHtml(ingredientBuilder.name)}">
         <button class="btn-ghost" onclick="saveCurrentRecipe()" style="justify-content:center">Save recipe</button>
         <button class="btn-ghost" onclick="lookupIngredientMacros(this)" style="justify-content:center">AI macros</button>
-        <button class="btn-red" onclick="addIngredientToDish()" style="justify-content:center">Add ingredient</button>
+        <button class="btn-red" onclick="addIngredientToDish('custom')" style="justify-content:center">Add ingredient</button>
         <button class="btn-ghost" onclick="createIngredientDish()" style="justify-content:center">Log dish</button>
       </div>
       ${ingredientBuilder.items.length ? `<div style="margin-bottom:12px">
@@ -107,22 +107,35 @@ function renderIngredientBuilder() {
   `;
 }
 
-function addIngredientToDish() {
+function addIngredientToDish(mode) {
   const customName = document.getElementById('custom-ingredient-name')?.value.trim();
   const customKcal = parseFloat(document.getElementById('custom-ingredient-kcal')?.value);
-  const customProtein = parseFloat(document.getElementById('custom-ingredient-protein')?.value) || 0;
-  const customCarbs = parseFloat(document.getElementById('custom-ingredient-carbs')?.value) || 0;
-  const customFat = parseFloat(document.getElementById('custom-ingredient-fat')?.value) || 0;
+  const customProtein = Math.max(0, parseFloat(document.getElementById('custom-ingredient-protein')?.value) || 0);
+  const customCarbs = Math.max(0, parseFloat(document.getElementById('custom-ingredient-carbs')?.value) || 0);
+  const customFat = Math.max(0, parseFloat(document.getElementById('custom-ingredient-fat')?.value) || 0);
   const gramsInput = document.getElementById('ingredient-grams');
   const grams = parseFloat(gramsInput?.value);
 
+  const useCustom = mode === 'custom' || (mode !== 'preset' && !!customName);
   let ingredient;
-  if(customName) {
-    if(!customKcal || customKcal <= 0) {
+  if(useCustom) {
+    if(!customName) {
+      alert('Enter a custom ingredient name.');
+      return;
+    }
+    if(!Number.isFinite(customKcal) || customKcal < 0) {
       alert('Enter valid kcal for the custom ingredient.');
       return;
     }
-    ingredient = { name: customName, kcal: customKcal, protein: customProtein, carbs: customCarbs, fat: customFat, per: 100, country: 'INT' };
+    ingredient = {
+      name: customName,
+      kcal: Math.max(0, customKcal),
+      protein: customProtein,
+      carbs: customCarbs,
+      fat: customFat,
+      per: 100,
+      country: 'INT'
+    };
   } else {
     const select = document.getElementById('ingredient-select');
     const name = select?.value;
@@ -131,24 +144,23 @@ function addIngredientToDish() {
     if(!ingredient) { alert('Selected ingredient not found.'); return; }
   }
 
-  if(!grams || grams <= 0) { alert('Enter a valid gram amount.'); return; }
+  if(!Number.isFinite(grams) || grams <= 0) { alert('Enter a valid gram amount.'); return; }
   const factor = grams / ingredient.per;
   ingredientBuilder.items.push({
     name: ingredient.name,
-    grams,
-    calories: ingredient.kcal * factor,
-    protein: ingredient.protein * factor,
-    carbs: ingredient.carbs * factor,
-    fat: ingredient.fat * factor,
+    grams: Math.max(0, grams),
+    calories: Math.max(0, ingredient.kcal * factor),
+    protein: Math.max(0, ingredient.protein * factor),
+    carbs: Math.max(0, ingredient.carbs * factor),
+    fat: Math.max(0, ingredient.fat * factor),
     country: ingredient.country || 'INT'
   });
   ingredientBuilder.name = document.getElementById('dish-name')?.value.trim() || ingredientBuilder.name || `${ingredient.name} dish`;
   if(gramsInput) gramsInput.value = '100';
-  document.getElementById('custom-ingredient-name').value = '';
-  document.getElementById('custom-ingredient-kcal').value = '';
-  document.getElementById('custom-ingredient-protein').value = '';
-  document.getElementById('custom-ingredient-carbs').value = '';
-  document.getElementById('custom-ingredient-fat').value = '';
+  ['custom-ingredient-name', 'custom-ingredient-kcal', 'custom-ingredient-protein', 'custom-ingredient-carbs', 'custom-ingredient-fat'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.value = '';
+  });
   renderIngredientBuilder();
 }
 
@@ -189,14 +201,19 @@ async function lookupIngredientMacros(button) {
 
     const jsonText = jsonMatch[1].trim();
     const macros = JSON.parse(jsonText);
-    if(!Number.isFinite(macros.calories) || !Number.isFinite(macros.protein) || !Number.isFinite(macros.carbs) || !Number.isFinite(macros.fat)) {
+    const cal = Number(macros.calories);
+    const pro = Number(macros.protein);
+    const carb = Number(macros.carbs);
+    const fat = Number(macros.fat);
+    if(!Number.isFinite(cal) || !Number.isFinite(pro) || !Number.isFinite(carb) || !Number.isFinite(fat)) {
       throw new Error('Incomplete nutrition data returned.');
     }
 
-    document.getElementById('custom-ingredient-kcal').value = Math.round(macros.calories);
-    document.getElementById('custom-ingredient-protein').value = Math.round(macros.protein);
-    document.getElementById('custom-ingredient-carbs').value = Math.round(macros.carbs);
-    document.getElementById('custom-ingredient-fat').value = Math.round(macros.fat);
+    const round1 = n => Math.round(Math.max(0, n) * 10) / 10;
+    document.getElementById('custom-ingredient-kcal').value = round1(cal);
+    document.getElementById('custom-ingredient-protein').value = round1(pro);
+    document.getElementById('custom-ingredient-carbs').value = round1(carb);
+    document.getElementById('custom-ingredient-fat').value = round1(fat);
     alert(`AI macro lookup complete for ${ingredientName}.`);
   } catch(e) {
     alert('AI macro lookup failed: ' + e.message);
@@ -246,7 +263,8 @@ function scaleSavedRecipe(index) {
   if(!recipe) return;
   const factor = Number(prompt('How many times this recipe?', '1'));
   if(!Number.isFinite(factor) || factor <= 0 || factor > 20) return;
-  ingredientBuilder = { name:`${recipe.name} ×${factor}`, items:recipe.items.map(item => ({ ...item, grams:item.grams * factor, calories:item.calories * factor, protein:item.protein * factor, carbs:item.carbs * factor, fat:item.fat * factor })) };
+  const round1 = n => Math.round(n * 10) / 10;
+  ingredientBuilder = { name:`${recipe.name} ×${factor}`, items:recipe.items.map(item => ({ ...item, grams:round1(item.grams * factor), calories:round1(item.calories * factor), protein:round1(item.protein * factor), carbs:round1(item.carbs * factor), fat:round1(item.fat * factor) })) };
   renderIngredientBuilder();
 }
 
@@ -265,14 +283,15 @@ function saveRecentFood(item) {
   const fat = Number(item.fat);
   const grams = Number(item.grams);
 
-  recentFoods = recentFoods.filter(f => f.name !== item.name);
+  const itemKey = String(item.name).trim().toLowerCase();
+  recentFoods = recentFoods.filter(f => String(f.name || '').trim().toLowerCase() !== itemKey);
   recentFoods.unshift({
     name: item.name,
-    kcal: Number.isFinite(kcal) ? Math.round(kcal) : 0,
-    protein: Number.isFinite(protein) ? Math.round(protein) : 0,
-    carbs: Number.isFinite(carbs) ? Math.round(carbs) : 0,
-    fat: Number.isFinite(fat) ? Math.round(fat) : 0,
-    grams: Number.isFinite(grams) ? Math.round(grams) : 0,
+    kcal: Number.isFinite(kcal) ? Math.max(0, Math.round(kcal)) : 0,
+    protein: Number.isFinite(protein) ? Math.max(0, Math.round(protein)) : 0,
+    carbs: Number.isFinite(carbs) ? Math.max(0, Math.round(carbs)) : 0,
+    fat: Number.isFinite(fat) ? Math.max(0, Math.round(fat)) : 0,
+    grams: Number.isFinite(grams) ? Math.max(0, Math.round(grams)) : 0,
     country: item.country || 'INT'
   });
   recentFoods = recentFoods.slice(0,6);
@@ -290,8 +309,7 @@ function addQuickFoodEntryFromButton(button) {
     country: button.dataset.country || 'INT',
     source: 'quick'
   };
-  addFoodEntry(item.name, item.grams, item.kcal, item.protein, item.carbs, item.fat, item.source, item.country);
-  saveRecentFood(item);
+  return addFoodEntry(item.name, item.grams, item.kcal, item.protein, item.carbs, item.fat, item.source, item.country);
 }
 
 function removeRecentFood(name) {
@@ -309,13 +327,13 @@ function clearRecentFoods() {
 
 function parseGramsFromText(text) {
   if(!text) return null;
-  const match = text.match(/(\d+(?:\.\d+)?)\s*(g|grams?)/i);
+  const match = text.match(/(\d+(?:\.\d+)?)\s*(?:g|grams?)\b/i);
   return match ? Math.round(parseFloat(match[1])) : null;
 }
 
-function addFoodEntry(name, grams, calories, protein, carbs, fat, source, country) {
+function addFoodEntry(name, grams, calories, protein, carbs, fat, source, country, extra) {
   const today = getLocalDateStr();
-  if(!calorieLog[today]) calorieLog[today] = [];
+  if(!Array.isArray(calorieLog[today])) calorieLog[today] = [];
 
   const gramsNum = Number(grams);
   const caloriesNum = Number(calories);
@@ -325,14 +343,15 @@ function addFoodEntry(name, grams, calories, protein, carbs, fat, source, countr
 
   const entry = {
     name,
-    grams: Number.isFinite(gramsNum) ? Math.round(gramsNum) : 0,
-    calories: Number.isFinite(caloriesNum) ? Math.round(caloriesNum) : 0,
-    protein: Number.isFinite(proteinNum) ? Math.round(proteinNum) : 0,
-    carbs: Number.isFinite(carbsNum) ? Math.round(carbsNum) : 0,
-    fat: Number.isFinite(fatNum) ? Math.round(fatNum) : 0,
+    grams: Number.isFinite(gramsNum) ? Math.max(0, Math.round(gramsNum)) : 0,
+    calories: Number.isFinite(caloriesNum) ? Math.max(0, Math.round(caloriesNum)) : 0,
+    protein: Number.isFinite(proteinNum) ? Math.max(0, Math.round(proteinNum)) : 0,
+    carbs: Number.isFinite(carbsNum) ? Math.max(0, Math.round(carbsNum)) : 0,
+    fat: Number.isFinite(fatNum) ? Math.max(0, Math.round(fatNum)) : 0,
     source: source||'manual',
     country: country || '',
-    time: new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})
+    time: new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'}),
+    ...(extra && typeof extra === 'object' ? extra : {})
   };
 
   calorieLog[today].push(entry);
@@ -351,16 +370,18 @@ function addFoodEntry(name, grams, calories, protein, carbs, fat, source, countr
   }
 
   renderCalorieTracker();
+  return { date: today, entry };
 }
 
 function deleteFoodEntry(idx) {
   const today = getLocalDateStr();
-  if(!calorieLog[today]) return;
+  if(!Array.isArray(calorieLog[today])) return;
   const deletedItem = calorieLog[today].splice(idx, 1)[0];
   if (!deletedItem) return;
   save('fitdash_calorie_log', calorieLog);
   renderCalorieTracker();
   showUndoToast('Food entry deleted', () => {
+    if(!Array.isArray(calorieLog[today])) calorieLog[today] = [];
     calorieLog[today].splice(idx, 0, deletedItem);
     save('fitdash_calorie_log', calorieLog);
     renderCalorieTracker();
@@ -388,20 +409,18 @@ async function logQuickFood() {
   try {
     const macros = await estimateFoodMacros(name, grams, country);
     const loggedGrams = grams || macros.grams || 0;
-    addFoodEntry(name, loggedGrams, macros.calories, macros.protein, macros.carbs, macros.fat, 'ai', country);
-    const today = getLocalDateStr();
-    const entry = calorieLog[today][calorieLog[today].length - 1];
-    if(!grams && loggedGrams) entry.gramsEstimated = true;
-    if(macros.note) entry.note = macros.note;
-    if(macros.sources.length) entry.sources = macros.sources;
-    save('fitdash_calorie_log', calorieLog);
-    renderCalorieTracker();
+    const extra = {};
+    if(!grams && loggedGrams) extra.gramsEstimated = true;
+    if(macros.note) extra.note = macros.note;
+    if(macros.sources.length) extra.sources = macros.sources;
+    const { date, entry } = addFoodEntry(name, loggedGrams, macros.calories, macros.protein, macros.carbs, macros.fat, 'ai', country, extra);
     nameInput.value = '';
     gramsEl.value = '';
     const via = macros.webSearch ? 'web search' : 'AI estimate';
     showUndoToast(`Logged ${Math.round(macros.calories)} kcal${!grams && loggedGrams ? ` (~${Math.round(loggedGrams)} g)` : ''} · ${via}`, () => {
-      const idx = calorieLog[today].indexOf(entry);
-      if(idx >= 0) calorieLog[today].splice(idx, 1);
+      if(!Array.isArray(calorieLog[date])) calorieLog[date] = [];
+      const idx = calorieLog[date].indexOf(entry);
+      if(idx >= 0) calorieLog[date].splice(idx, 1);
       save('fitdash_calorie_log', calorieLog);
       renderCalorieTracker();
     });
@@ -464,16 +483,16 @@ async function estimateFoodMacros(name, grams, country) {
   if(!Number.isFinite(calories) || !Number.isFinite(protein) || !Number.isFinite(carbs) || !Number.isFinite(fat)) {
     throw new Error('Incomplete nutrition data from AI.');
   }
-  if(calories <= 0) {
-    throw new Error('AI returned zero calories for a food item.');
+  if(calories < 0) {
+    throw new Error('AI returned negative calories for a food item.');
   }
 
   return {
-    calories,
-    protein,
-    carbs,
-    fat,
-    grams: Number.isFinite(estimatedGrams) && estimatedGrams > 0 ? estimatedGrams : 0,
+    calories: Math.max(0, calories),
+    protein: Math.max(0, protein),
+    carbs: Math.max(0, carbs),
+    fat: Math.max(0, fat),
+    grams: Number.isFinite(estimatedGrams) && estimatedGrams > 0 ? Math.max(0, estimatedGrams) : 0,
     note: typeof macros.note === 'string' ? macros.note.slice(0, 200) : '',
     sources: result.sources || [],
     webSearch: result.webSearch,
@@ -482,9 +501,9 @@ async function estimateFoodMacros(name, grams, country) {
 
 function askAIToCount() {
   const desc = document.getElementById('food-name-input').value.trim();
-  const gramsInput = parseInt(document.getElementById('food-grams-input').value);
+  const gramsInput = parseFloat(document.getElementById('food-grams-input').value);
   const gramsText = parseGramsFromText(desc);
-  const grams = gramsInput || gramsText;
+  const grams = (Number.isFinite(gramsInput) && gramsInput > 0) ? gramsInput : gramsText;
   if(!desc) { alert('Describe what you ate first.'); return; }
   const country = document.getElementById('label-country')?.value || 'INT';
   const cuisineHint = (userGoals.cuisinePref || 'both').toLowerCase();
@@ -502,6 +521,7 @@ function askAIToCount() {
 
   const panel = document.getElementById('ai-chat-panel');
   if(!panel.classList.contains('open')) toggleChat();
+  if(typeof setChatHistoryView === 'function') setChatHistoryView(false);
   setTimeout(() => {
     const input = document.getElementById('chat-input');
     const amount = grams > 0 ? ` (${grams} g)` : ' (weight not measured — estimate the portion from the description)';
@@ -517,6 +537,7 @@ function toggleLabelForm() {
 function openAIPlanChat() {
   const panel = document.getElementById('ai-chat-panel');
   if(!panel.classList.contains('open')) toggleChat();
+  if(typeof setChatHistoryView === 'function') setChatHistoryView(false);
   const cuisinePref = (userGoals.cuisinePref || 'both').toLowerCase();
   const preferenceHint = cuisinePref === 'bangladeshi' || cuisinePref === 'bd'
     ? 'Use Bangladeshi meal ideas, local ingredients, and budget-friendly brands.'
@@ -533,23 +554,25 @@ function openAIPlanChat() {
 }
 
 function logBrandedProduct() {
-  const name     = document.getElementById('label-name').value.trim();
-  const calsPer  = parseFloat(document.getElementById('label-cals').value);
-  const serving  = parseFloat(document.getElementById('label-serving').value);
-  const servings = parseFloat(document.getElementById('label-servings-used').value);
-  const protPer  = parseFloat(document.getElementById('label-protein').value) || 0;
-  const carbPer  = parseFloat(document.getElementById('label-carbs').value) || 0;
-  const fatPer   = parseFloat(document.getElementById('label-fat').value) || 0;
+  const name       = document.getElementById('label-name').value.trim();
+  const calsPer    = parseFloat(document.getElementById('label-cals').value);
+  const servingStr = document.getElementById('label-serving').value.trim();
+  const serving    = servingStr !== '' ? parseFloat(servingStr) : NaN;
+  const servings   = parseFloat(document.getElementById('label-servings-used').value);
+  const protPer    = Math.max(0, parseFloat(document.getElementById('label-protein').value) || 0);
+  const carbPer    = Math.max(0, parseFloat(document.getElementById('label-carbs').value) || 0);
+  const fatPer     = Math.max(0, parseFloat(document.getElementById('label-fat').value) || 0);
 
   if(!name) { alert('Enter product name.'); return; }
-  if(!calsPer || calsPer <= 0) { alert('Enter calories per serving from label.'); return; }
-  if(!servings || servings <= 0) { alert('Enter how many servings you consumed.'); return; }
+  if(!Number.isFinite(calsPer) || calsPer < 0) { alert('Enter calories per serving from label.'); return; }
+  if(servingStr !== '' && (!Number.isFinite(serving) || serving < 0)) { alert('Serving size cannot be negative.'); return; }
+  if(!Number.isFinite(servings) || servings <= 0) { alert('Enter how many servings you consumed.'); return; }
 
-  const totalCals = Math.round(calsPer * servings);
-  const totalProt = Math.round(protPer * servings);
-  const totalCarb = Math.round(carbPer * servings);
-  const totalFat  = Math.round(fatPer * servings);
-  const grams     = serving ? Math.round(serving * servings) : 0;
+  const totalCals = Math.max(0, Math.round(calsPer * servings));
+  const totalProt = Math.max(0, Math.round(protPer * servings));
+  const totalCarb = Math.max(0, Math.round(carbPer * servings));
+  const totalFat  = Math.max(0, Math.round(fatPer * servings));
+  const grams     = Number.isFinite(serving) && serving > 0 ? Math.max(0, Math.round(serving * servings)) : 0;
 
   const country = document.getElementById('label-country')?.value || 'INT';
   addFoodEntry(name, grams, totalCals, totalProt, totalCarb, totalFat, 'label', country);
@@ -571,16 +594,17 @@ function renderCalorieTracker() {
   const today = getLocalDateStr();
   const entries = calorieLog[today] || [];
   const target = getTodayCalorieTarget();
-  const totalCals = entries.reduce((s,e) => s + e.calories, 0);
-  const totalP = entries.reduce((s,e) => s + e.protein, 0);
-  const totalC = entries.reduce((s,e) => s + e.carbs, 0);
-  const totalF = entries.reduce((s,e) => s + e.fat, 0);
+  const totalCals = entries.reduce((s,e) => s + (Number(e.calories) || 0), 0);
+  const totalP = entries.reduce((s,e) => s + (Number(e.protein) || 0), 0);
+  const totalC = entries.reduce((s,e) => s + (Number(e.carbs) || 0), 0);
+  const totalF = entries.reduce((s,e) => s + (Number(e.fat) || 0), 0);
   const latestWeight = weights.length ? weights.reduce((latest, entry) => (!latest || entry.date > latest.date) ? entry : latest, null) : null;
   const proteinTarget = userGoals.proteinTarget || (latestWeight ? Math.round(latestWeight.val * 1.6) : null);
   const carbTarget = userGoals.carbTarget;
   const fatTarget = userGoals.fatTarget;
-  const pct = target ? Math.min(100, Math.round(totalCals / target * 100)) : 0;
-  const barColor = pct > 100 ? 'var(--red)' : pct > 80 ? 'var(--yellow)' : 'var(--green)';
+  const rawPct = target ? Math.round(totalCals / target * 100) : 0;
+  const barPct = Math.min(100, rawPct);
+  const barColor = rawPct > 100 ? 'var(--red)' : rawPct > 80 ? 'var(--yellow)' : 'var(--green)';
 
   let html = '';
 
@@ -588,9 +612,9 @@ function renderCalorieTracker() {
   html += `<div style="margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
       <span><strong style="color:var(--text)">${totalCals}</strong> <span style="color:var(--muted)">/ ${target} cal</span></span>
-      <span style="color:var(--muted)">${pct}%</span>
+      <span style="color:var(--muted)">${rawPct}%</span>
     </div>
-    <div class="cardio-bar"><div class="cardio-fill" style="width:${pct}%;background:${barColor}"></div></div>
+    <div class="cardio-bar"><div class="cardio-fill" style="width:${barPct}%;background:${barColor}"></div></div>
     <div class="cal-macro-pills" style="margin-top:8px;justify-content:center">
       <span class="cal-macro-pill p">P ${totalP}g</span>
       <span class="cal-macro-pill c">C ${totalC}g</span>
@@ -634,7 +658,7 @@ function renderCalorieTracker() {
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px">${recentFoods.map(item => `
         <div class="recent-food-pill" style="display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:8px 10px;">
-          <button class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${item.country}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
+          <button class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
           <button class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" data-name="${escapeHtml(item.name)}" onclick="removeRecentFood(this.dataset.name);event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood(this.dataset.name); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
         </div>`).join('')}</div>
     </div>`;
@@ -650,7 +674,7 @@ function renderCalorieTracker() {
         <span style="font-size:13px;font-weight:700">${quickLabel}</span>
         <span style="font-size:11px;color:var(--muted)">Tap to log instantly</span>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${item.country}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div>
     </div>`;
   }
 
@@ -664,7 +688,7 @@ function renderCalorieTracker() {
           </div>
           <div style="display:flex;gap:6px;margin-top:2px">
             ${e.grams ? `<span class="cal-log-amount"${e.gramsEstimated ? ' title="Estimated by AI"' : ''}>${e.gramsEstimated ? '~' : ''}${e.grams}g</span>` : ''}
-            <span style="font-size:10px;color:var(--muted)">${e.time||''}</span>
+            <span style="font-size:10px;color:var(--muted)">${escapeHtml(e.time || '')}</span>
           </div>
         </div>
         <div class="cal-macro-pills">
@@ -677,7 +701,7 @@ function renderCalorieTracker() {
         <button onclick="deleteFoodEntry(${i})" class="del-btn del-btn-sm">×</button>
       </div>`).join('');
   } else {
-    html += '<div style="text-align:center;padding:16px;color:var(--muted);font-size:13px">No food logged today. Use the inputs above or ask the AI Coach!<div style="margin-top:10px;display:flex;gap:8px;justify-content:center"><button class="btn-red" onclick="showPage(\'nutrition\')">Add Quick Food</button><button class="btn-ghost" onclick="toggleChat()">Ask AI Coach</button></div></div>';
+    html += '<div style="text-align:center;padding:16px;color:var(--muted);font-size:13px">No food logged today. Use the inputs above or ask the AI Coach!<div style="margin-top:10px;display:flex;gap:8px;justify-content:center"><button class="btn-red" onclick="if(typeof qlScrollTo===\'function\'){qlScrollTo(\'food-name-input\')}else{document.getElementById(\'food-name-input\')?.focus()}">Add Quick Food</button><button class="btn-ghost" onclick="toggleChat()">Ask AI Coach</button></div></div>';
   }
 
   el.innerHTML = html;
@@ -712,7 +736,9 @@ function renderMicronutrientValues(values) {
   return items.map(([label, value, unit, key]) => {
     const target = targets[key];
     const pct = target ? Math.round(Number(value || 0) / target * 100) : 0;
-    const color = pct >= 80 ? 'var(--green)' : 'var(--orange)';
+    const color = key === 'sodium_mg'
+      ? (pct > 100 ? 'var(--red)' : pct > 80 ? 'var(--yellow)' : 'var(--green)')
+      : (pct >= 80 ? 'var(--green)' : 'var(--orange)');
     return `
     <div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;text-align:center">
       <div style="font-size:11px;color:var(--muted)">${label}</div>
@@ -757,8 +783,20 @@ async function estimateDailyMicronutrients() {
     if(!jsonMatch) throw new Error('AI response did not contain JSON.');
     const parsed = JSON.parse(jsonMatch[1].trim());
     const keys = ['fiber_g','sodium_mg','potassium_mg','calcium_mg','iron_mg','magnesium_mg','zinc_mg','phosphorus_mg','folate_mcg','vitamin_a_mcg','vitamin_c_mg','vitamin_d_mcg','vitamin_e_mg','vitamin_k_mcg','vitamin_b12_mcg'];
-    if(keys.some(key => !Number.isFinite(Number(parsed[key])))) throw new Error('Incomplete micronutrient data returned.');
-    micronutrientLog[today] = Object.fromEntries(keys.map(key => [key, Number(parsed[key])]));
+    let validCount = 0;
+    const normalized = {};
+    keys.forEach(key => {
+      const raw = parsed[key];
+      const num = (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') ? NaN : Number(raw);
+      if(Number.isFinite(num) && num >= 0) {
+        normalized[key] = num;
+        validCount++;
+      } else {
+        normalized[key] = 0;
+      }
+    });
+    if(validCount < 8) throw new Error('Incomplete micronutrient data returned.');
+    micronutrientLog[today] = normalized;
     save('fitdash_micronutrient_log', micronutrientLog);
     values.innerHTML = renderMicronutrientValues(micronutrientLog[today]);
     status.textContent = 'Estimated from today\'s logged foods. Values are approximate.';
@@ -775,10 +813,29 @@ async function analyzeLabelPhoto(input) {
   const file = input.files?.[0];
   const status = document.getElementById('label-photo-status');
   if(!file) return;
+  if((typeof aiOfflineBlocked === 'function' && aiOfflineBlocked({ provider: 'gemini' })) || navigator.onLine === false) {
+    status.textContent = 'You are offline. Label photo scanning needs an internet connection.';
+    status.style.color = 'var(--orange)';
+    input.value = '';
+    return;
+  }
+  if(!file.type || !file.type.startsWith('image/')) {
+    status.textContent = 'Please select a valid image file.';
+    status.style.color = 'var(--red)';
+    input.value = '';
+    return;
+  }
+  if(file.size > 8 * 1024 * 1024) {
+    status.textContent = 'Image is too large (max 8 MB). Please choose a smaller photo.';
+    status.style.color = 'var(--red)';
+    input.value = '';
+    return;
+  }
   const geminiKey = getProviderApiKey('gemini');
   if(!geminiKey) {
     status.textContent = 'Photo reading uses Gemini. Add a Gemini API key in Settings (your current provider can stay selected).';
     status.style.color = 'var(--orange)';
+    input.value = '';
     return;
   }
   const geminiModel = aiConfig.provider === 'gemini' && aiConfig.model ? aiConfig.model : 'gemini-2.5-flash';
@@ -795,7 +852,7 @@ async function analyzeLabelPhoto(input) {
     const mimeType = dataUrl.slice(5, comma).split(';')[0];
     const base64 = dataUrl.slice(comma + 1);
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
-    const response = await fetch(url, {
+    const fetchOpts = {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
@@ -805,7 +862,19 @@ async function analyzeLabelPhoto(input) {
         ]}],
         generationConfig:{temperature:0, maxOutputTokens:512}
       })
-    });
+    };
+    let response;
+    if(typeof fetchAIWithTimeout === 'function') {
+      response = await fetchAIWithTimeout(url, fetchOpts, { provider: 'gemini' });
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      try {
+        response = await fetch(url, { ...fetchOpts, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     if(!response.ok) throw new Error(`${response.status}: ${(await response.text()).slice(0,120)}`);
     const result = await response.json();
     const text = result.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('') || '';
@@ -974,7 +1043,7 @@ function hvRemainingToday() {
 function normalizeAIRecipe(raw) {
   if(!raw || typeof raw !== 'object') return null;
   const r = raw.recipe && typeof raw.recipe === 'object' ? raw.recipe : raw;
-  const num = v => { const n = Number(String(v ?? '').replace(/[^0-9.]/g, '')); return Number.isFinite(n) ? n : 0; };
+  const num = v => { const m = String(v ?? '').match(/\d+(?:\.\d+)?/); return m ? Number(m[0]) : 0; };
   const ingredients = (Array.isArray(r.ingredients) ? r.ingredients : []).map(i => {
     if(typeof i === 'string') return [i, 0];
     return [String(i.item || i.name || 'Ingredient'), num(i.grams ?? i.g ?? i.weight)];

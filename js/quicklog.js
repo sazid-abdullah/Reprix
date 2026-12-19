@@ -38,16 +38,22 @@ function unpinFavoriteFood(name) {
 function getQuickFoods() {
   const cutoff = qlCutoffDate();
   const counts = {};
-  Object.entries(calorieLog).forEach(([date, entries]) => {
-    if(date < cutoff || !Array.isArray(entries)) return;
-    entries.forEach(e => {
-      if(!e || !e.name) return;
-      if(!counts[e.name]) counts[e.name] = { n: 0, item: { name: e.name, kcal: e.calories, protein: e.protein, carbs: e.carbs, fat: e.fat, grams: e.grams, country: e.country || 'INT' } };
-      counts[e.name].n++;
+  const favKeys = new Set(favoriteFoods.map(f => String(f.name || '').trim().toLowerCase()));
+  Object.entries(calorieLog)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .forEach(([date, entries]) => {
+      if(date < cutoff || !Array.isArray(entries)) return;
+      entries.forEach(e => {
+        if(!e || !e.name) return;
+        const trimmed = String(e.name).trim();
+        const key = trimmed.toLowerCase();
+        if(!counts[key]) counts[key] = { n: 0, item: null };
+        counts[key].n++;
+        counts[key].item = { name: trimmed, kcal: e.calories, protein: e.protein, carbs: e.carbs, fat: e.fat, grams: e.grams, country: e.country || 'INT' };
+      });
     });
-  });
   const frequent = Object.values(counts)
-    .filter(c => c.n >= 2 && !isFavoriteFood(c.item.name))
+    .filter(c => c.n >= 2 && !favKeys.has(c.item.name.toLowerCase()))
     .sort((a, b) => b.n - a.n)
     .map(c => c.item);
   return [...favoriteFoods.map(f => ({ ...f, pinned: true })), ...frequent].slice(0, QL_MAX_FOODS);
@@ -227,11 +233,13 @@ function quickLogSleepLikeLast() {
 }
 
 function quickLogFood(button) {
-  addQuickFoodEntryFromButton(button);
-  const today = getLocalDateStr();
+  const result = addQuickFoodEntryFromButton(button);
+  if(!result) return;
+  const { date, entry } = result;
   showUndoToast(`Logged ${button.dataset.name}`, () => {
-    const entries = calorieLog[today] || [];
-    const idx = entries.map(e => e.name).lastIndexOf(button.dataset.name);
+    const entries = calorieLog[date];
+    if(!Array.isArray(entries)) return;
+    const idx = entries.indexOf(entry);
     if(idx === -1) return;
     entries.splice(idx, 1);
     save('fitdash_calorie_log', calorieLog);
@@ -282,11 +290,14 @@ function closeQuickSet() {
 function quickLogSet() {
   const name = qlActiveExercise;
   if(!name) return;
-  const weight = parseFloat(document.getElementById('ql-set-weight').value) || 0;
-  const reps = parseInt(document.getElementById('ql-set-reps').value, 10) || 0;
-  if(weight < 0 || reps <= 0) { alert('Enter the reps you completed.'); return; }
+  const weightRaw = document.getElementById('ql-set-weight').value.trim();
+  const weight = weightRaw === '' ? 0 : parseFloat(weightRaw);
+  const reps = parseInt(document.getElementById('ql-set-reps').value, 10);
+  if(!Number.isFinite(weight) || weight < 0) { alert('Weight cannot be negative.'); return; }
+  if(!Number.isFinite(reps) || reps <= 0) { alert('Enter the reps you completed (at least 1).'); return; }
 
   const priorBest = getExerciseBests()[name];
+  const wasChecked = checklist.workout;
   const { session, created } = getTodayQuickSession();
   const key = `Q-${Date.now()}`;
   session.exercises[key] = { weight, reps, exName: name, setLabel: 'Quick set' };
@@ -294,11 +305,15 @@ function quickLogSet() {
   session.volumeKg = Math.round(Object.values(session.exercises).reduce((sum, e) => sum + (e.weight || 0) * (e.reps || 0), 0));
 
   const prKey = PR_KEY_MAP[name] || name;
-  const prevPR = prs[prKey];
-  if(weight && (!prevPR || weight > prevPR.weight)) {
+  const prevPR = prs[prKey] ? { ...prs[prKey] } : null;
+  let prUpdated = false;
+  if(weight > 0 && (!prevPR || weight > prevPR.weight)) {
     prs[prKey] = { weight, date: getLocalDateStr() };
     save('fitdash_prs', prs);
+    prUpdated = true;
   }
+  checklist.workout = true;
+  save('fitdash_check', checklist);
   save('fitdash_sessions', sessions);
   renderDashboard();
   renderTrainingHistory();
@@ -309,11 +324,17 @@ function quickLogSet() {
   const prNote = priorBest && priorBest.e1rm > 0 && e1rm > priorBest.e1rm ? ` · 🏆 e1RM PR ${e1rm} kg` : '';
   showUndoToast(`${name}: ${formatSet(weight, reps)}${prNote}`, () => {
     delete session.exercises[key];
-    if(created && !Object.keys(session.exercises).length) sessions = sessions.filter(s => s !== session);
+    if(created && !Object.keys(session.exercises).length) {
+      sessions = sessions.filter(s => s !== session);
+      checklist.workout = wasChecked;
+      save('fitdash_check', checklist);
+    }
     session.setsCompleted = Object.keys(session.exercises).length;
     session.volumeKg = Math.round(Object.values(session.exercises).reduce((sum, e) => sum + (e.weight || 0) * (e.reps || 0), 0));
-    if(prevPR) prs[prKey] = prevPR; else if(prs[prKey] && prs[prKey].weight === weight) delete prs[prKey];
-    save('fitdash_prs', prs);
+    if(prUpdated && prs[prKey]?.weight === weight) {
+      if(prevPR) prs[prKey] = prevPR; else delete prs[prKey];
+      save('fitdash_prs', prs);
+    }
     save('fitdash_sessions', sessions);
     renderDashboard();
     renderTrainingHistory();
