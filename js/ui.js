@@ -1016,7 +1016,7 @@ function renderCardioPlan() {
   if(!el) return;
   const focus = userProfile.cardioFocus || 'strength';
   const total = focus === 'cardio' ? 300 : 150;
-  const trainingDays = (userProfile.schedule || [1,3,5]).filter(day => day !== 0).slice(0,3);
+  const trainingDays = (userProfile.schedule || [1,3,5]).slice(0,3);
   const names = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const minutes = trainingDays.length ? Math.floor(total / trainingDays.length) : total;
   const remainder = trainingDays.length ? total - minutes * trainingDays.length : 0;
@@ -1453,7 +1453,11 @@ function renderWater() {
 }
 
 function addWater(ml) {
-  waterLog.ml += ml;
+  const today = getLocalDateStr();
+  if (waterLog.date !== today) {
+    waterLog = { date: today, ml: 0 };
+  }
+  waterLog.ml = Math.max(0, (Number(waterLog.ml) || 0) + ml);
   save('fitdash_water', waterLog);
   renderWater();
 }

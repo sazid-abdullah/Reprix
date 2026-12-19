@@ -480,14 +480,24 @@ let trainingLevel = (() => {
 })();
 function getSetConfig() { return LEVEL_CONFIG[trainingLevel].sets; }
 
+function isRoundBlock(block) {
+  return !!(wo.order === 'round' && block && block.exercises && block.exercises.length > 1 && /superset|giant|circuit/i.test(block.type || ''));
+}
+
 // WO_FLAT / WO_TOTAL_STEPS are computed live so level switches mid-session still work
 function computeWoFlat() {
   const cfg = getSetConfig();
-  return getFullWorkoutPlan().flatMap(b => 
-    b.exercises.flatMap((ex, eIdx) => 
+  return getFullWorkoutPlan().flatMap(b => {
+    if (!b.exercises || !b.exercises.length) return [];
+    if (isRoundBlock(b)) {
+      return cfg.flatMap((c, sIdx) =>
+        b.exercises.map((ex, eIdx) => ({ b, eIdx, sIdx, c }))
+      );
+    }
+    return b.exercises.flatMap((ex, eIdx) =>
       cfg.map((c, sIdx) => ({ b, eIdx, sIdx, c }))
-    )
-  );
+    );
+  });
 }
 
 let wo = {
@@ -495,10 +505,121 @@ let wo = {
   totalInterval:null, restInterval:null,
   restSecsLeft:0, totalSecs:0, restEndTime:0,
   blockIdx:0, exIdx:0, setIdx:0,
+  order:'straight',
   log:{},          // "A-A1-0" → {weight, reps}
   setup:{},        // height, age, gender, activity
   finishedData:null,
 };
+
+const ACTIVE_WO_KEY = 'fitdash_active_wo';
+const ACTIVE_WO_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+function saveActiveWorkoutSnapshot() {
+  if (!wo.active) return;
+  try {
+    const snap = {
+      startTime: wo.startTime,
+      blockIdx: wo.blockIdx,
+      exIdx: wo.exIdx,
+      setIdx: wo.setIdx,
+      order: wo.order || 'straight',
+      log: wo.log || {},
+      setup: wo.setup || {},
+      sessionBest: wo.sessionBest || {},
+      routineId: typeof activeRoutineId !== 'undefined' ? activeRoutineId : null,
+      level: typeof trainingLevel !== 'undefined' ? trainingLevel : null,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(ACTIVE_WO_KEY, JSON.stringify(snap));
+  } catch (_) { /* ignore storage errors */ }
+}
+
+function clearActiveWorkoutSnapshot() {
+  try { localStorage.removeItem(ACTIVE_WO_KEY); } catch (_) { /* ignore */ }
+}
+
+function checkPendingWorkoutRecovery() {
+  if (wo.active) return;
+  let raw = null;
+  try { raw = localStorage.getItem(ACTIVE_WO_KEY); } catch (_) { return; }
+  if (!raw) return;
+
+  let snap = null;
+  try { snap = JSON.parse(raw); } catch (_) { clearActiveWorkoutSnapshot(); return; }
+  if (!snap || typeof snap !== 'object' || typeof snap.savedAt !== 'number' || !Number.isFinite(snap.savedAt) || (Date.now() - snap.savedAt) > ACTIVE_WO_MAX_AGE_MS) {
+    clearActiveWorkoutSnapshot();
+    return;
+  }
+
+  if (!confirm('Resume your unfinished workout?')) {
+    clearActiveWorkoutSnapshot();
+    return;
+  }
+
+  if (snap.routineId && typeof routines !== 'undefined' && routines.some(r => r.id === snap.routineId) && typeof activateRoutine === 'function' && activeRoutineId !== snap.routineId) {
+    activateRoutine(snap.routineId);
+  }
+  if (snap.level && VALID_LEVELS.includes(snap.level) && typeof switchLevel === 'function' && trainingLevel !== snap.level) {
+    switchLevel(snap.level);
+  }
+
+  if (wo.totalInterval) { clearInterval(wo.totalInterval); wo.totalInterval = null; }
+  if (wo.restInterval)  { clearInterval(wo.restInterval);  wo.restInterval = null; }
+
+  const plan = getFullWorkoutPlan();
+  const cfg = getSetConfig();
+  let blockIdx = Math.max(0, Math.min(plan.length - 1, Number.isInteger(snap.blockIdx) ? snap.blockIdx : 0));
+  if (plan[blockIdx] && (!plan[blockIdx].exercises || !plan[blockIdx].exercises.length)) {
+    const nextNonEmpty = plan.findIndex((b, idx) => idx >= blockIdx && b.exercises && b.exercises.length > 0);
+    if (nextNonEmpty >= 0) blockIdx = nextNonEmpty;
+  }
+  const exLen = plan[blockIdx]?.exercises?.length || 0;
+  const exIdx = exLen > 0 ? Math.max(0, Math.min(exLen - 1, Number.isInteger(snap.exIdx) ? snap.exIdx : 0)) : 0;
+  const setIdx = cfg.length > 0 ? Math.max(0, Math.min(cfg.length - 1, Number.isInteger(snap.setIdx) ? snap.setIdx : 0)) : 0;
+  const startTime = (typeof snap.startTime === 'number' && Number.isFinite(snap.startTime)) ? snap.startTime : Date.now();
+  const elapsedSecs = Math.max(0, Math.floor((Date.now() - startTime) / 1000));
+
+  wo = {
+    ...wo,
+    active: true,
+    startTime,
+    totalSecs: elapsedSecs,
+    blockIdx,
+    exIdx,
+    setIdx,
+    order: snap.order === 'round' ? 'round' : 'straight',
+    log: (snap.log && typeof snap.log === 'object') ? snap.log : {},
+    setup: (snap.setup && typeof snap.setup === 'object') ? snap.setup : {},
+    sessionBest: (snap.sessionBest && typeof snap.sessionBest === 'object') ? snap.sessionBest : {},
+    finishedData: null,
+    totalInterval: null,
+    restInterval: null,
+    restSecsLeft: 0,
+    restEndTime: 0,
+  };
+
+  document.getElementById('workout-overlay').style.display = 'block';
+  const aiBubble = document.getElementById('ai-chat-bubble');
+  if (aiBubble) aiBubble.style.display = 'none';
+  document.getElementById('wo-exit-panel').classList.remove('open');
+  document.getElementById('wo-end-btn').textContent  = 'End ✕';
+  document.getElementById('wo-end-btn').style.color  = '';
+  document.getElementById('wo-end-btn').style.borderColor = '';
+  document.body.style.overflow = 'hidden';
+  requestWorkoutWakeLock();
+
+  const updateTotalTime = () => {
+    wo.totalSecs = Math.max(0, Math.floor((Date.now() - wo.startTime) / 1000));
+    const m = String(Math.floor(wo.totalSecs / 60)).padStart(2, '0');
+    const s = String(wo.totalSecs % 60).padStart(2, '0');
+    document.getElementById('wo-total-time').textContent = m + ':' + s;
+  };
+  updateTotalTime();
+  wo.totalInterval = setInterval(updateTotalTime, 1000);
+
+  saveActiveWorkoutSnapshot();
+  renderWorkoutStep();
+}
 
 // ── Pre-workout modal ─────────────────────────────────────
 function openPreWorkout() {
@@ -508,11 +629,14 @@ function openPreWorkout() {
   if(saved.age)      document.getElementById('setup-age').value      = saved.age;
   if(saved.gender)   document.getElementById('setup-gender').value   = saved.gender;
   if(saved.activity) document.getElementById('setup-activity').value = saved.activity;
+  const orderEl = document.getElementById('setup-order');
+  if(orderEl) orderEl.value = saved.workoutOrder === 'round' ? 'round' : 'straight';
 
-  // pre-fill weight: today's log first, then last saved profile weight
-  // use getLocalDateStr() — toDateString() format would miss entries stored in ISO format
-  const todayW = weights.find(w => w.date === getLocalDateStr());
-  const prefillW = todayW ? todayW.val : (saved.weight || '');
+  // pre-fill weight: most recent weight log entry by date, then last saved profile weight
+  const latestW = weights.length
+    ? weights.reduce((best, w) => (!best || w.date > best.date) ? w : best, null)
+    : null;
+  const prefillW = latestW ? latestW.val : (saved.weight || '');
   document.getElementById('setup-weight').value = prefillW;
 
   // show/hide the estimation note based on whether weight is filled
@@ -541,9 +665,17 @@ function beginWorkout() {
   const age       = parseInt(document.getElementById('setup-age').value);
   const gender    = document.getElementById('setup-gender').value;
   const activity  = document.getElementById('setup-activity').value;
-  const weightRaw = parseFloat(document.getElementById('setup-weight').value);
-  const weightKg  = (!isNaN(weightRaw) && weightRaw >= 30 && weightRaw <= 300)
-                    ? weightRaw : null;
+  const orderEl   = document.getElementById('setup-order');
+  const order     = (orderEl && orderEl.value === 'round') ? 'round' : 'straight';
+  const weightStr = document.getElementById('setup-weight').value.trim();
+  let weightKg    = null;
+  if(weightStr !== '') {
+    const weightRaw = parseFloat(weightStr);
+    if(isNaN(weightRaw) || weightRaw < 30 || weightRaw > 300) {
+      alert('Please enter a valid weight (30–300 kg) or leave it blank.'); return;
+    }
+    weightKg = weightRaw;
+  }
 
   if(!height || height < 100 || height > 250) {
     alert('Please enter a valid height (100–250 cm).'); return;
@@ -563,8 +695,9 @@ function beginWorkout() {
   }
 
   wo.setup = { height, age, gender, activity, weightKg };
+  wo.order = order;
   // Merge, don't replace: the profile also holds gear, limitations and session preferences.
-  userProfile = { ...(userProfile || {}), ...safeLoad('fitdash_profile', {}), height, age, gender, activity, weight: weightKg || (userProfile && userProfile.weight) || null };
+  userProfile = { ...(userProfile || {}), ...safeLoad('fitdash_profile', {}), height, age, gender, activity, workoutOrder: order, weight: weightKg || (userProfile && userProfile.weight) || null };
   save('fitdash_profile', userProfile);
   closePreWorkout();
   startWorkoutSession();
@@ -572,10 +705,14 @@ function beginWorkout() {
 
 // ── Start session ─────────────────────────────────────────
 function startWorkoutSession() {
+  if(wo.totalInterval) { clearInterval(wo.totalInterval); wo.totalInterval = null; }
+  if(wo.restInterval)  { clearInterval(wo.restInterval);  wo.restInterval = null; }
   clearSessionSwaps();
   wo = { ...wo, active:true, sessionBest:{}, startTime:Date.now(), totalSecs:0,
-    blockIdx:0, exIdx:0, setIdx:0, log:{}, finishedData:null,
+    blockIdx:0, exIdx:0, setIdx:0, order: wo.order === 'round' ? 'round' : 'straight',
+    log:{}, finishedData:null,
     totalInterval:null, restInterval:null, restSecsLeft:0, restEndTime:0 };
+  document.getElementById('wo-total-time').textContent = '00:00';
   document.getElementById('workout-overlay').style.display = 'block';
   const aiBubble = document.getElementById('ai-chat-bubble');
   if (aiBubble) aiBubble.style.display = 'none';
@@ -594,6 +731,7 @@ function startWorkoutSession() {
     document.getElementById('wo-total-time').textContent = m+':'+s;
   }, 1000);
 
+  saveActiveWorkoutSnapshot();
   renderWorkoutStep();
 }
 
@@ -611,6 +749,7 @@ function renderWorkoutStep() {
     if (!ex) {
       if (wo.blockIdx < getFullWorkoutPlan().length - 1) {
         wo.blockIdx++; wo.exIdx = 0; wo.setIdx = 0;
+        saveActiveWorkoutSnapshot();
         renderWorkoutStep();
       } else {
         finishWorkout();
@@ -634,7 +773,7 @@ function renderWorkoutStep() {
     document.getElementById('wo-block-num').textContent = block.id;
     document.getElementById('wo-block-name').textContent = block.name;
     document.getElementById('wo-block-type').textContent = block.type;
-    document.getElementById('wo-block-info').textContent = block.info.split('.')[0];
+    document.getElementById('wo-block-info').textContent = (block.info || '').split('.')[0];
 
     // exercise card
     document.getElementById('wo-ex-code').textContent   = ex.code;
@@ -667,7 +806,7 @@ function renderWorkoutStep() {
     // pre-fill this session's entry if revisiting, otherwise the progression suggestion
     const prevKey = logKey(block.id, ex.code, wo.setIdx);
     const prev = wo.log[prevKey];
-    const suggestion = suggestNextSet(ex.name, wo.setIdx, set.reps);
+    const suggestion = suggestNextSet(ex.name, wo.setIdx, ex.reps || set.reps);
     const fill = prev || suggestion;
     document.getElementById('wo-weight').value = fill ? fill.weight : '';
     document.getElementById('wo-reps').value   = fill ? fill.reps   : '';
@@ -688,8 +827,7 @@ function renderWorkoutStep() {
     document.getElementById('wo-done-btn').textContent = '✓  Set Done — Start Rest';
 
     // prev button
-    document.getElementById('wo-prev-btn').disabled =
-      wo.blockIdx===0 && wo.exIdx===0 && wo.setIdx===0;
+    document.getElementById('wo-prev-btn').disabled = flatIdx <= 0;
 
     // completed log preview
     renderLogPreview();
@@ -704,17 +842,20 @@ function logKey(bId, exCode, setIdx) { return `${bId}-${exCode}-${setIdx}`; }
 
 // ── Complete a set ────────────────────────────────────────
 function completeSet() {
-  const wt   = parseFloat(document.getElementById('wo-weight').value) || 0;
-  const reps = parseInt(document.getElementById('wo-reps').value)    || 0;
+  const wt   = Math.max(0, parseFloat(document.getElementById('wo-weight').value) || 0);
+  const reps = Math.max(0, parseInt(document.getElementById('wo-reps').value, 10) || 0);
   const block = getFullWorkoutPlan()[wo.blockIdx];
   const ex    = block.exercises[wo.exIdx];
+  const timed = /\d\s*s\b|sec/i.test(ex.reps || '');
   const key   = logKey(block.id, ex.code, wo.setIdx);
-  wo.log[key] = { weight:wt, reps, exName:ex.name, setLabel:getSetConfig()[wo.setIdx].label };
+  wo.log[key] = { weight:wt, reps, exName:ex.name, setLabel:getSetConfig()[wo.setIdx].label, timed };
 
   const exKey = PR_KEY_MAP[ex.name] || ex.name;
   const best = Math.max(prs[exKey]?.weight || 0, wo.sessionBest?.[exKey] || 0);
   const isNewPR = wt > 0 && reps > 0 && wt > best;
   if (wt > 0 && reps > 0) wo.sessionBest = { ...(wo.sessionBest || {}), [exKey]: Math.max(best, wt) };
+
+  saveActiveWorkoutSnapshot();
 
   document.getElementById('wo-done-btn').disabled = true;
   document.getElementById('wo-done-btn').textContent = isNewPR ? '🏆 New PR' : '✓ Logged';
@@ -765,8 +906,15 @@ function updateRestDisplay() {
 }
 
 function adjustRest(delta) {
-  wo.restEndTime = Math.max(Date.now() + 5000, (wo.restEndTime || Date.now()) + delta * 1000);
-  wo.restSecsLeft = Math.max(0, Math.ceil((wo.restEndTime - Date.now()) / 1000));
+  const now = Date.now();
+  const currentEnd = wo.restEndTime || now;
+  const target = currentEnd + delta * 1000;
+  if (delta < 0) {
+    wo.restEndTime = Math.min(currentEnd, Math.max(now + 1000, target));
+  } else {
+    wo.restEndTime = Math.max(now + 5000, target);
+  }
+  wo.restSecsLeft = Math.max(0, Math.ceil((wo.restEndTime - now) / 1000));
   updateRestDisplay();
 }
 
@@ -797,41 +945,80 @@ function buildNextHint() {
 }
 
 function peekNextStep() {
-  const block   = getFullWorkoutPlan()[wo.blockIdx];
-  const cfg     = getSetConfig();
-  const nextSet = wo.setIdx + 1;
-  if(nextSet < cfg.length) {
-    return { type:'set', label:cfg[nextSet].label,
-             exName:block.exercises[wo.exIdx].name };
+  const plan       = getFullWorkoutPlan();
+  const block      = plan[wo.blockIdx];
+  const cfg        = getSetConfig();
+  const firstLabel = cfg[0]?.label || 'Set 1';
+
+  if (block && block.exercises && block.exercises.length > 0) {
+    if (isRoundBlock(block)) {
+      const nextEx = wo.exIdx + 1;
+      if (nextEx < block.exercises.length) {
+        return { type:'set', label:cfg[wo.setIdx]?.label || firstLabel,
+                 exName:block.exercises[nextEx].name };
+      }
+      const nextSet = wo.setIdx + 1;
+      if (nextSet < cfg.length) {
+        return { type:'set', label:cfg[nextSet]?.label || firstLabel,
+                 exName:block.exercises[0].name };
+      }
+    } else {
+      const nextSet = wo.setIdx + 1;
+      if (nextSet < cfg.length) {
+        return { type:'set', label:cfg[nextSet]?.label || firstLabel,
+                 exName:block.exercises[wo.exIdx].name };
+      }
+      const nextEx = wo.exIdx + 1;
+      if (nextEx < block.exercises.length) {
+        return { type:'set', label:firstLabel,
+                 exName:block.exercises[nextEx].name };
+      }
+    }
   }
-  const nextEx = wo.exIdx + 1;
-  if(nextEx < block.exercises.length) {
-    return { type:'set', label:'Set 1 — Warmup',
-             exName:block.exercises[nextEx].name };
-  }
-  const nextBlock = wo.blockIdx + 1;
-  if(nextBlock < getFullWorkoutPlan().length) {
-    return { type:'block', blockId:getFullWorkoutPlan()[nextBlock].id,
-             blockName:getFullWorkoutPlan()[nextBlock].name };
+
+  for (let bIdx = wo.blockIdx + 1; bIdx < plan.length; bIdx++) {
+    if (plan[bIdx].exercises && plan[bIdx].exercises.length > 0) {
+      return { type:'block', blockId:plan[bIdx].id,
+               blockName:plan[bIdx].name };
+    }
   }
   return null;
 }
 
 // ── Advance to next step ──────────────────────────────────
 function advanceStep() {
-  const block = getFullWorkoutPlan()[wo.blockIdx];
+  const plan  = getFullWorkoutPlan();
+  const block = plan[wo.blockIdx];
+  const cfg   = getSetConfig();
 
-  // try next set
-  if(wo.setIdx < getSetConfig().length - 1 && block.exercises.length > 0) { wo.setIdx++; renderWorkoutStep(); return; }
-
-  // try next exercise in block
-  if(wo.exIdx < block.exercises.length - 1) {
-    wo.exIdx++; wo.setIdx = 0; renderWorkoutStep(); return;
+  if (block && block.exercises && block.exercises.length > 0) {
+    if (isRoundBlock(block)) {
+      if (wo.exIdx < block.exercises.length - 1) {
+        wo.exIdx++; saveActiveWorkoutSnapshot(); renderWorkoutStep(); return;
+      }
+      if (wo.setIdx < cfg.length - 1) {
+        wo.setIdx++; wo.exIdx = 0; saveActiveWorkoutSnapshot(); renderWorkoutStep(); return;
+      }
+    } else {
+      // try next set
+      if (wo.setIdx < cfg.length - 1) {
+        wo.setIdx++; saveActiveWorkoutSnapshot(); renderWorkoutStep(); return;
+      }
+      // try next exercise in block
+      if (wo.exIdx < block.exercises.length - 1) {
+        wo.exIdx++; wo.setIdx = 0; saveActiveWorkoutSnapshot(); renderWorkoutStep(); return;
+      }
+    }
   }
 
-  // try next block
-  if(wo.blockIdx < getFullWorkoutPlan().length - 1) {
-    wo.blockIdx++; wo.exIdx = 0; wo.setIdx = 0; renderWorkoutStep(); return;
+  // try next non-empty block
+  for (let bIdx = wo.blockIdx + 1; bIdx < plan.length; bIdx++) {
+    if (plan[bIdx].exercises && plan[bIdx].exercises.length > 0) {
+      wo.blockIdx = bIdx; wo.exIdx = 0; wo.setIdx = 0;
+      saveActiveWorkoutSnapshot();
+      renderWorkoutStep();
+      return;
+    }
   }
 
   // all done
@@ -840,25 +1027,72 @@ function advanceStep() {
 
 function woPrev() {
   if(wo.restInterval) { clearInterval(wo.restInterval); wo.restInterval=null; }
-  const lastSet = getSetConfig().length - 1;
-  if(wo.setIdx > 0) { wo.setIdx--; }
-  else if(wo.exIdx > 0) { wo.exIdx--; wo.setIdx=lastSet; }
-  else if(wo.blockIdx > 0) { 
-    wo.blockIdx--; 
-    const prevBlockExCount = getFullWorkoutPlan()[wo.blockIdx].exercises.length;
-    wo.exIdx = Math.max(0, prevBlockExCount - 1); 
-    wo.setIdx = lastSet; 
+  const plan    = getFullWorkoutPlan();
+  const block   = plan[wo.blockIdx];
+  const lastSet = Math.max(0, getSetConfig().length - 1);
+  let moved     = false;
+
+  if (block && isRoundBlock(block)) {
+    if (wo.exIdx > 0) { wo.exIdx--; moved = true; }
+    else if (wo.setIdx > 0) { wo.setIdx--; wo.exIdx = block.exercises.length - 1; moved = true; }
+  } else {
+    if (wo.setIdx > 0) { wo.setIdx--; moved = true; }
+    else if (wo.exIdx > 0) { wo.exIdx--; wo.setIdx = lastSet; moved = true; }
   }
+
+  if (!moved) {
+    for (let bIdx = wo.blockIdx - 1; bIdx >= 0; bIdx--) {
+      const prevBlock = plan[bIdx];
+      if (prevBlock && prevBlock.exercises && prevBlock.exercises.length > 0) {
+        wo.blockIdx = bIdx;
+        wo.exIdx = prevBlock.exercises.length - 1;
+        wo.setIdx = lastSet;
+        moved = true;
+        break;
+      }
+    }
+  }
+
+  if (moved) saveActiveWorkoutSnapshot();
   renderWorkoutStep();
 }
 
 function woSkipEx() {
   if(wo.restInterval) { clearInterval(wo.restInterval); wo.restInterval=null; }
-  const block = getFullWorkoutPlan()[wo.blockIdx];
-  if(wo.exIdx < block.exercises.length-1) { wo.exIdx++; wo.setIdx=0; }
-  else if(wo.blockIdx < getFullWorkoutPlan().length-1) { wo.blockIdx++; wo.exIdx=0; wo.setIdx=0; }
-  else { finishWorkout(); return; }
-  renderWorkoutStep();
+  const plan  = getFullWorkoutPlan();
+  const block = plan[wo.blockIdx];
+  const cfg   = getSetConfig();
+
+  if (block && isRoundBlock(block)) {
+    if (wo.exIdx < block.exercises.length - 1) {
+      wo.exIdx++;
+      saveActiveWorkoutSnapshot();
+      renderWorkoutStep();
+      return;
+    }
+    if (wo.setIdx < cfg.length - 1) {
+      wo.setIdx++; wo.exIdx = 0;
+      saveActiveWorkoutSnapshot();
+      renderWorkoutStep();
+      return;
+    }
+  } else if (block && wo.exIdx < block.exercises.length - 1) {
+    wo.exIdx++; wo.setIdx = 0;
+    saveActiveWorkoutSnapshot();
+    renderWorkoutStep();
+    return;
+  }
+
+  for (let bIdx = wo.blockIdx + 1; bIdx < plan.length; bIdx++) {
+    if (plan[bIdx].exercises && plan[bIdx].exercises.length > 0) {
+      wo.blockIdx = bIdx; wo.exIdx = 0; wo.setIdx = 0;
+      saveActiveWorkoutSnapshot();
+      renderWorkoutStep();
+      return;
+    }
+  }
+
+  finishWorkout();
 }
 
 function renderLogPreview() {
@@ -870,7 +1104,12 @@ function renderLogPreview() {
     <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden">
       ${keys.map(k => {
         const d = wo.log[k];
-        const vol = d.weight && d.reps ? `${d.weight}kg × ${d.reps}` : '—';
+        let vol = '—';
+        if (d.weight > 0 && d.reps > 0) {
+          vol = d.timed ? `${d.weight}kg × ${d.reps}s` : `${d.weight}kg × ${d.reps}`;
+        } else if (!d.weight && d.reps > 0) {
+          vol = d.timed ? `${d.reps}s` : `BW × ${d.reps}`;
+        }
         return `<div style="display:flex;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border);gap:10px">
           <span style="font-size:10px;color:var(--muted);font-family:monospace;width:60px">${escapeHtml(k)}</span>
           <span style="font-size:13px;font-weight:600;flex:1">${escapeHtml(d.exName || '')}</span>
@@ -902,6 +1141,7 @@ function discardAndExit() {
   }
   document.body.style.overflow = '';
   wo.active = false;
+  clearActiveWorkoutSnapshot();
   releaseWorkoutWakeLock();
   endSessionSwaps();
 }
@@ -917,22 +1157,21 @@ function finishWorkout() {
   if(wo.totalInterval) { clearInterval(wo.totalInterval); wo.totalInterval=null; }
   if(wo.restInterval)  { clearInterval(wo.restInterval);  wo.restInterval=null; }
   document.getElementById('workout-overlay').style.display = 'none';
-  if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
-    const aiBubble = document.getElementById('ai-chat-bubble');
-    if (aiBubble) aiBubble.style.display = 'flex';
-  }
   releaseWorkoutWakeLock();
   // NOTE: body.overflow stays 'hidden' here — the post-workout modal is about to open
   // and needs the background locked. It is released in closePostWorkout() instead.
 
-  const durationSecs = wo.totalSecs;
+  const durationSecs = wo.startTime
+    ? Math.max(0, Math.floor((Date.now() - wo.startTime) / 1000))
+    : (wo.totalSecs || 0);
+  wo.totalSecs = durationSecs;
   const durationMins = durationSecs / 60;
 
   // collect stats
   const logEntries = Object.values(wo.log);
   const setsCount  = logEntries.length;
   let totalVolume  = 0;
-  logEntries.forEach(e => { totalVolume += (e.weight||0) * (e.reps||0); });
+  logEntries.forEach(e => { if (!e.timed) totalVolume += (e.weight||0) * (e.reps||0); });
 
   // calorie calculation
   const calData = calcWorkoutCalories(durationMins, setsCount);
@@ -988,7 +1227,7 @@ function calcWorkoutCalories(durationMins, setsCompleted) {
   } else if(latestW) {
     weightKg     = latestW.val;
     const isToday  = latestW.date === getLocalDateStr();
-    const daysAgo  = Math.round((parseLocalDate(getLocalDateStr()).getTime() - parseLocalDate(latestW.date).getTime()) / 86400000);
+    const daysAgo  = Math.max(0, Math.round((parseLocalDate(getLocalDateStr()).getTime() - parseLocalDate(latestW.date).getTime()) / 86400000));
     const ageLabel = isToday ? 'today' : `${daysAgo}d ago`;
     weightSource   = `${weightKg} kg (from Progress log — logged ${ageLabel})`;
   } else {
@@ -1008,6 +1247,17 @@ function calcWorkoutCalories(durationMins, setsCompleted) {
                     active:'Active', veryActive:'Very Active' };
   const tdee    = bmr * (actMap[activity] || 1.55);
 
+  if (setsCompleted <= 0) {
+    const breakdown = `
+      <strong>Weight:</strong> ${weightSource}<br>
+      <strong>Height / Age / Gender:</strong> ${height} cm · ${age} yrs · ${gender}<br>
+      <strong>Activity level:</strong> ${actLabel[activity]||activity}<br>
+      <strong>BMR:</strong> ${Math.round(bmr)} cal/day &nbsp;·&nbsp;
+      <strong>TDEE:</strong> ${Math.round(tdee)} cal/day<br>
+      <span style="color:var(--muted)">ℹ️ No sets completed — workout calorie burn is 0 cal.</span>`;
+    return { total:0, net:0, bmr:Math.round(bmr), tdee:Math.round(tdee), breakdown };
+  }
+
   // ── MET (scales 3.5–6.5 by completion %) ─────────────────
   const totalSteps = computeWoFlat().length;
   const completionPct = totalSteps > 0 ? Math.min(1, setsCompleted / totalSteps) : 0;
@@ -1023,7 +1273,7 @@ function calcWorkoutCalories(durationMins, setsCompleted) {
 
   // ── Volume load bonus (capped +15%) ──────────────────────
   const totalVol  = Object.values(wo.log)
-                      .reduce((s,e) => s + (e.weight||0) * (e.reps||0), 0);
+                      .reduce((s,e) => s + (e.timed ? 0 : (e.weight||0) * (e.reps||0)), 0);
   const volBonus  = Math.min(0.15, (totalVol / 100000) * 0.5);
   const finalCals = Math.round(grossCals * (1 + volBonus));
 
@@ -1068,6 +1318,14 @@ function closePostWorkout() {
   document.getElementById('postworkout-modal').classList.remove('open');
   document.body.style.overflow = '';   // ← restore scroll now that ALL overlays are gone
   wo.active = false;
+  clearActiveWorkoutSnapshot();
+  if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
+    const aiPanel = document.getElementById('ai-chat-panel');
+    if (!(aiPanel && aiPanel.classList.contains('open'))) {
+      const aiBubble = document.getElementById('ai-chat-bubble');
+      if (aiBubble) aiBubble.style.display = 'flex';
+    }
+  }
   endSessionSwaps();
 }
 

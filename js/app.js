@@ -10,15 +10,23 @@ if (!userProfile || !userProfile.height || !userProfile.weight) {
 function finishOnboarding() {
   const h = parseFloat(document.getElementById('ob-height').value);
   const w = parseFloat(document.getElementById('ob-weight').value);
-  const a = parseInt(document.getElementById('ob-age').value);
+  const a = parseInt(document.getElementById('ob-age').value, 10);
   const g = document.getElementById('ob-gender').value;
   
-  if(!h || !w || !a) {
-    alert("Please fill out all fields with valid numbers.");
+  if(isNaN(h) || h < 100 || h > 250) {
+    alert("Please enter a valid height (100–250 cm).");
+    return;
+  }
+  if(isNaN(w) || w < 30 || w > 300) {
+    alert("Please enter a valid weight (30–300 kg).");
+    return;
+  }
+  if(isNaN(a) || a < 10 || a > 100) {
+    alert("Please enter a valid age (10–100).");
     return;
   }
   
-  userProfile = { height: h, weight: w, age: a, gender: g, activity: 'moderate' };
+  userProfile = { ...(userProfile || {}), height: h, weight: w, age: a, gender: g, activity: (userProfile && userProfile.activity) || 'moderate' };
   save('fitdash_profile', userProfile);
   const today = getLocalDateStr();
   weights = weights.filter(entry => entry.date !== today);
@@ -26,10 +34,12 @@ function finishOnboarding() {
   save('fitdash_weights', weights);
   document.getElementById('onboarding-modal').style.display = 'none';
   renderDashboard();
+  renderCalorieTracker();
+  renderBodyComp();
   showPage('dashboard');
 }
 
-if('serviceWorker' in navigator && location.protocol !== 'file:') {
+if('serviceWorker' in navigator && location.protocol !== 'file:' && !window.Capacitor?.isNativePlatform?.()) {
   navigator.serviceWorker.register('./service-worker.js').catch(() => {});
 }
 
@@ -41,3 +51,4 @@ renderSavedCustomDishes();
 renderBodyComp();
 renderAIPlan();
 renderCircHistory();
+if (typeof checkPendingWorkoutRecovery === 'function') checkPendingWorkoutRecovery();
