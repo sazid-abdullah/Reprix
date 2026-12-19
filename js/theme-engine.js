@@ -769,8 +769,12 @@ async function handleThemePhotoUpload(input) {
   };
   setStatus('Extracting colors...', 'var(--muted)');
   try {
-    await applyPhotoThemeFromFile(file);
-    setStatus('Photo theme applied! Tap any swatch to fine-tune.', 'var(--green)');
+    const res = await applyPhotoThemeFromFile(file);
+    if (res && !res.hasWallpaper) {
+      setStatus('Photo colors applied! (Wallpaper image could not be stored in this browser.)', 'var(--yellow)');
+    } else {
+      setStatus('Photo theme applied! Tap any swatch to fine-tune.', 'var(--green)');
+    }
   } catch (err) {
     const message = err && err.message ? err.message : 'Could not apply photo theme.';
     setStatus(message, 'var(--red)');

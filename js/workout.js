@@ -2172,26 +2172,42 @@ function drawShareCard(canvas, d) {
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height, P = 80;
   const font = (weight, size) => `${weight} ${size}px Inter, "Segoe UI", Roboto, system-ui, sans-serif`;
+  const styles = (typeof getComputedStyle === 'function' && typeof document !== 'undefined' && document.documentElement)
+    ? getComputedStyle(document.documentElement)
+    : null;
+  const accent = (styles && styles.getPropertyValue('--accent').trim()) || '#6366f1';
+  const accentFg = (styles && styles.getPropertyValue('--accent-fg').trim()) || '#ffffff';
+  let rgb = { r: 99, g: 102, b: 241 };
+  if (typeof hexToRgb === 'function') {
+    rgb = hexToRgb(accent);
+  } else if (/^#[0-9a-f]{6}$/i.test(accent)) {
+    rgb = {
+      r: parseInt(accent.slice(1, 3), 16),
+      g: parseInt(accent.slice(3, 5), 16),
+      b: parseInt(accent.slice(5, 7), 16),
+    };
+  }
+  const { r, g, b } = rgb;
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#08080e'); bg.addColorStop(0.6, '#111120'); bg.addColorStop(1, '#2a0b12');
+  bg.addColorStop(0, '#08080e'); bg.addColorStop(0.6, '#111120'); bg.addColorStop(1, `rgb(${Math.round(r * 0.2)}, ${Math.round(g * 0.16)}, ${Math.round(b * 0.28)})`);
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
   const glow = ctx.createRadialGradient(W - 120, 120, 0, W - 120, 120, 520);
-  glow.addColorStop(0, 'rgba(230,57,70,0.35)'); glow.addColorStop(1, 'rgba(230,57,70,0)');
+  glow.addColorStop(0, `rgba(${r},${g},${b},0.35)`); glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
   ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
 
   // Brand
   ctx.textBaseline = 'alphabetic';
-  shareCardRoundRect(ctx, P, 78, 64, 64, 16); ctx.fillStyle = '#e63946'; ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.font = font(900, 40); ctx.textAlign = 'center'; ctx.fillText('R', P + 32, 125);
+  shareCardRoundRect(ctx, P, 78, 64, 64, 16); ctx.fillStyle = accent; ctx.fill();
+  ctx.fillStyle = accentFg; ctx.font = font(900, 40); ctx.textAlign = 'center'; ctx.fillText('R', P + 32, 125);
   ctx.textAlign = 'left'; ctx.font = font(800, 40);
-  ctx.fillStyle = '#e63946'; ctx.fillText('REP', P + 88, 124);
+  ctx.fillStyle = accent; ctx.fillText('REP', P + 88, 124);
   ctx.fillStyle = '#ffffff'; ctx.fillText('RIX', P + 88 + ctx.measureText('REP').width, 124);
 
   // Title + date
   const dateLabel = d.date ? parseLocalDate(d.date).toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric', year:'numeric' }) : '';
   ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 34); ctx.fillText(dateLabel, P, 250);
   ctx.fillStyle = '#ffffff'; ctx.font = font(900, 84); ctx.fillText(shareCardEllipsize(ctx, d.title, W - 2 * P), P, 345);
-  ctx.fillStyle = '#e63946'; ctx.fillRect(P, 380, 120, 8);
+  ctx.fillStyle = accent; ctx.fillRect(P, 380, 120, 8);
 
   // Stat tiles
   const stats = [
@@ -2228,7 +2244,7 @@ function drawShareCard(canvas, d) {
     const right = `${ex.sets} set${ex.sets === 1 ? '' : 's'}${ex.weight ? ` · best ${ex.weight} kg` : ''}`;
     ctx.font = font(600, 30);
     const rightW = ctx.measureText(right).width;
-    ctx.fillStyle = isPR ? '#4ade80' : '#e63946'; ctx.beginPath(); ctx.arc(P + 10, y - 10, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = isPR ? '#4ade80' : accent; ctx.beginPath(); ctx.arc(P + 10, y - 10, 9, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#e5e7eb'; ctx.font = font(700, 34);
     const name = shareCardEllipsize(ctx, ex.name, W - 2 * P - rightW - (isPR ? 190 : 100));
     ctx.fillText(name, P + 40, y);
@@ -2244,7 +2260,7 @@ function drawShareCard(canvas, d) {
   // Watermark
   ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(P, H - 150, W - 2 * P, 2);
   ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 28); ctx.fillText('Tracked with Reprix', P, H - 92);
-  ctx.textAlign = 'right'; ctx.fillStyle = '#e63946'; ctx.font = font(800, 28); ctx.fillText('#Reprix', W - P, H - 92); ctx.textAlign = 'left';
+  ctx.textAlign = 'right'; ctx.fillStyle = accent; ctx.font = font(800, 28); ctx.fillText('#Reprix', W - P, H - 92); ctx.textAlign = 'left';
 }
 
 function openShareCard(session, priorSessions) {
