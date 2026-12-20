@@ -393,6 +393,283 @@ describe('js/firebase-sync.js merge helpers', () => {
   });
 });
 
+describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
+  function setupFirebaseSandbox() {
+    const elements = new Map();
+    const ctx = createFitDashSandbox();
+    ctx.document.getElementById = (id) => {
+      if (!elements.has(id)) elements.set(id, makeElementStub(id));
+      return elements.get(id);
+    };
+    loadScripts(ctx, ['js/state.js', 'js/firebase-sync.js', 'js/firebase-config.js']);
+    return { ctx, elements };
+  }
+
+  function createMockFirebaseSdk(overrides = {}) {
+    const counts = {
+      initializeApp: 0,
+      onAuthStateChanged: 0,
+      popup: 0,
+      redirect: 0,
+      customParams: [],
+    };
+    class MockGoogleAuthProvider {
+      setCustomParameters(params) {
+        counts.customParams.push(params);
+      }
+    }
+    const auth = {
+      GoogleAuthProvider: MockGoogleAuthProvider,
+      getAuth() { return { _mockAuth: true }; },
+      getRedirectResult() { return Promise.resolve(null); },
+      onAuthStateChanged(_auth, _cb) { counts.onAuthStateChanged++; return () => {}; },
+      async signInWithPopup() { counts.popup++; },
+      async signInWithRedirect() { counts.redirect++; },
+      ...overrides.auth,
+    };
+    const app = {
+      _apps: [],
+      getApps() { return this._apps; },
+      getApp() { return this._apps[0]; },
+      initializeApp(cfg) {
+        counts.initializeApp++;
+        const instance = { cfg };
+        this._apps.push(instance);
+        return instance;
+      },
+      ...overrides.app,
+    };
+    const firestore = {
+      getFirestore() { return { _mockDb: true }; },
+      ...overrides.firestore,
+    };
+    return { sdk: { app, auth, firestore }, counts };
+  }
+
+  it('js/firebase-config.js populates a valid Reprix config, getFirebaseConfig() resolves it, and analytics stays excluded', () => {
+    const { ctx } = setupFirebaseSandbox();
+    const cfg = JSON.parse(JSON.stringify(ctx.window.FITDASH_FIREBASE_CONFIG));
+    assert.equal(cfg.projectId, 'reprix-41390');
+    assert.equal(cfg.authDomain, 'reprix-41390.firebaseapp.com');
+    assert.equal(cfg.storageBucket, 'reprix-41390.firebasestorage.app');
+    assert.equal(cfg.messagingSenderId, '574861220029');
+    assert.equal(cfg.appId, '1:574861220029:web:c9a97437e69d79e8773fd4');
+    assert.equal(cfg.measurementId, 'G-53X9691B86');
+    assert.ok(cfg.apiKey.startsWith('AIza'));
+    assert.equal(ctx.isValidFirebaseConfig(cfg), true);
+
+    const resolved = JSON.parse(JSON.stringify(ctx.getFirebaseConfig()));
+    assert.deepEqual(resolved, cfg);
+
+    // Ensure firebase-config.js is safe when window is undefined
+    const noWindowCtx = vm.createContext({});
+    loadScripts(noWindowCtx, ['js/firebase-config.js']);
+
+    // Guardrail: never load Firebase Analytics and keep script order + 4-color Google SVG in index.html
+    const cfgSrc = readFileSync(join(ROOT, 'js/firebase-config.js'), 'utf8');
+    const syncSrc = readFileSync(join(ROOT, 'js/firebase-sync.js'), 'utf8');
+    const htmlSrc = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    for (const [name, src] of [['js/firebase-config.js', cfgSrc], ['js/firebase-sync.js', syncSrc], ['index.html', htmlSrc]]) {
+      assert.equal(/firebase-analytics\.js|\bgetAnalytics\b/.test(src), false, `${name} must not load Firebase Analytics`);
+    }
+    assert.match(htmlSrc, /<script src="js\/firebase-config\.js"><\/script>\s*<script src="js\/firebase-sync\.js"><\/script>/);
+    const gBtnMatch = htmlSrc.match(/<button class="auth-google-btn"[\s\S]*?<\/button>/);
+    assert.ok(gBtnMatch, 'Expected .auth-google-btn in index.html');
+    for (const color of ['#4285F4', '#34A853', '#FBBC05', '#EA4335']) {
+      assert.ok(gBtnMatch[0].includes(color), `Expected Google SVG color ${color} in .auth-google-btn`);
+    }
+  });
+
+  it('initCloud() deduplicates concurrent calls and clears cloud.initPromise after failure so retry succeeds', async () => {
+    // Sub-case A: concurrent calls share one in-flight promise and attach onAuthStateChanged once
+    const { ctx: ctxA } = setupFirebaseSandbox();
+    const { sdk: sdkA, counts: countsA } = createMockFirebaseSdk();
+    let sdkLoadsA = 0;
+    let resolveSdkA;
+    ctxA.loadFirebaseSdk = () => {
+      sdkLoadsA++;
+      return new Promise(res => { resolveSdkA = res; });
+    };
+
+    const p1 = ctxA.initCloud();
+    const p2 = ctxA.initCloud();
+    assert.equal(p1, p2, 'Concurrent initCloud() calls should return the same in-flight promise');
+    assert.equal(sdkLoadsA, 1);
+
+    resolveSdkA(sdkA);
+    await Promise.all([p1, p2]);
+    assert.equal(vm.runInContext('cloud.ready', ctxA), true);
+    assert.equal(sdkLoadsA, 1);
+    assert.equal(countsA.onAuthStateChanged, 1);
+
+    // Subsequent call after ready is a no-op
+    await ctxA.initCloud();
+    assert.equal(sdkLoadsA, 1);
+    assert.equal(countsA.onAuthStateChanged, 1);
+
+    // Sub-case B: initial failure resets cloud.initPromise so a retry succeeds cleanly
+    const { ctx: ctxB } = setupFirebaseSandbox();
+    const { sdk: sdkB, counts: countsB } = createMockFirebaseSdk();
+    let sdkLoadsB = 0;
+    let shouldFail = true;
+    ctxB.loadFirebaseSdk = async () => {
+      sdkLoadsB++;
+      if (shouldFail) throw new Error('Simulated CDN failure');
+      return sdkB;
+    };
+
+    await ctxB.initCloud();
+    assert.equal(vm.runInContext('cloud.ready', ctxB), false);
+    assert.equal(vm.runInContext('cloud.initPromise', ctxB), null);
+    assert.equal(vm.runInContext('cloud.status', ctxB), 'error');
+
+    shouldFail = false;
+    await ctxB.initCloud();
+    assert.equal(vm.runInContext('cloud.ready', ctxB), true);
+    assert.equal(sdkLoadsB, 2);
+    assert.equal(countsB.onAuthStateChanged, 1);
+  });
+
+  it('authSignInGoogle() uses signInWithPopup on web, falls back to signInWithRedirect on popup-blocked, and uses redirect on native Capacitor', async () => {
+    // Sub-case A: Web popup succeeds
+    {
+      const { ctx, elements } = setupFirebaseSandbox();
+      const { sdk, counts } = createMockFirebaseSdk();
+      ctx.loadFirebaseSdk = async () => sdk;
+      await ctx.initCloud();
+
+      await ctx.authSignInGoogle();
+      assert.equal(counts.popup, 1);
+      assert.equal(counts.redirect, 0);
+      assert.deepEqual(JSON.parse(JSON.stringify(counts.customParams)), [{ prompt: 'select_account' }]);
+      assert.equal(elements.get('auth-message').dataset.kind, 'success');
+    }
+
+    // Sub-case B: Web popup-blocked falls back to signInWithRedirect
+    {
+      const { ctx } = setupFirebaseSandbox();
+      const { sdk, counts } = createMockFirebaseSdk({
+        auth: {
+          async signInWithPopup() {
+            counts.popup++;
+            throw Object.assign(new Error('Popup blocked'), { code: 'auth/popup-blocked' });
+          },
+        },
+      });
+      ctx.loadFirebaseSdk = async () => sdk;
+      await ctx.initCloud();
+
+      await ctx.authSignInGoogle();
+      assert.equal(counts.popup, 1);
+      assert.equal(counts.redirect, 1);
+    }
+
+    // Sub-case C: Web popup closed by user surfaces error without redirect fallback
+    {
+      const { ctx, elements } = setupFirebaseSandbox();
+      const { sdk, counts } = createMockFirebaseSdk({
+        auth: {
+          async signInWithPopup() {
+            counts.popup++;
+            throw Object.assign(new Error('Closed'), { code: 'auth/popup-closed-by-user' });
+          },
+        },
+      });
+      ctx.loadFirebaseSdk = async () => sdk;
+      await ctx.initCloud();
+
+      await ctx.authSignInGoogle();
+      assert.equal(counts.popup, 1);
+      assert.equal(counts.redirect, 0);
+      assert.equal(elements.get('auth-message').dataset.kind, 'error');
+      assert.match(elements.get('auth-message').textContent, /closed/i);
+    }
+
+    // Sub-case D: Capacitor native shell uses signInWithRedirect directly
+    {
+      const { ctx } = setupFirebaseSandbox();
+      const { sdk, counts } = createMockFirebaseSdk();
+      ctx.window.Capacitor = { isNativePlatform: () => true };
+      ctx.loadFirebaseSdk = async () => sdk;
+      await ctx.initCloud();
+
+      await ctx.authSignInGoogle();
+      assert.equal(counts.popup, 0);
+      assert.equal(counts.redirect, 1);
+    }
+  });
+
+  it('safePhotoUrl(), Google avatar rendering, friendlyAuthError(), and null-safe boot listeners behave safely', () => {
+    const { ctx, elements } = setupFirebaseSandbox();
+
+    // safePhotoUrl validation
+    assert.equal(
+      ctx.safePhotoUrl('  https://lh3.googleusercontent.com/a/ACg8oc=s96-c  '),
+      'https://lh3.googleusercontent.com/a/ACg8oc=s96-c'
+    );
+    for (const bad of [
+      '',
+      '   ',
+      null,
+      undefined,
+      123,
+      'http://lh3.googleusercontent.com/a/photo.jpg',
+      'javascript:alert(1)',
+      'data:image/png;base64,AAAA',
+      'https://example.com/a b.jpg',
+      'https://example.com/a\nb.jpg',
+      'https://example.com/a\x00b.jpg',
+      'https://',
+      'https:///path',
+    ]) {
+      assert.equal(ctx.safePhotoUrl(bad), '', `Expected safePhotoUrl to reject ${JSON.stringify(bad)}`);
+    }
+
+    // Safe avatar rendering in #account-btn and #auth-account-info
+    vm.runInContext(`
+      cloud.user = {
+        displayName: 'Alex Runner',
+        email: 'alex@example.com',
+        photoURL: 'https://lh3.googleusercontent.com/a/test=s96-c',
+      };
+      cloud.status = 'synced';
+      renderCloudUI();
+    `, ctx);
+    const btnHtml = elements.get('account-btn').innerHTML;
+    assert.ok(btnHtml.includes('<img class="account-avatar" src="https://lh3.googleusercontent.com/a/test=s96-c" alt="" referrerpolicy="no-referrer"'));
+    assert.ok(btnHtml.includes('<span class="account-initial" aria-hidden="true" style="display:none">A</span>'));
+    assert.ok(btnHtml.includes('<span class="account-text">Alex Runner</span>'));
+
+    const modalHtml = elements.get('auth-account-info').innerHTML;
+    assert.ok(modalHtml.includes('<img class="account-avatar" style="width:48px;height:48px;margin:0 auto 8px;display:block" src="https://lh3.googleusercontent.com/a/test=s96-c" alt="" referrerpolicy="no-referrer"'));
+    assert.ok(modalHtml.indexOf('<img') < modalHtml.indexOf('Alex Runner'));
+
+    // Unsafe photoURL falls back to initials with no <img>
+    vm.runInContext(`
+      cloud.user = {
+        displayName: 'Alex Runner',
+        email: 'alex@example.com',
+        photoURL: 'javascript:alert(1)',
+      };
+      renderCloudUI();
+    `, ctx);
+    assert.equal(elements.get('account-btn').innerHTML.includes('<img'), false);
+    assert.ok(elements.get('account-btn').innerHTML.includes('<span class="account-initial" aria-hidden="true">A</span>'));
+    assert.equal(elements.get('auth-account-info').innerHTML.includes('<img'), false);
+
+    // Expanded friendlyAuthError mappings
+    assert.match(ctx.friendlyAuthError({ code: 'auth/popup-blocked' }), /popup/i);
+    assert.match(ctx.friendlyAuthError({ code: 'auth/account-exists-with-different-credential' }), /different sign-in method/i);
+    assert.match(ctx.friendlyAuthError({ code: 'auth/credential-already-in-use' }), /already/i);
+    assert.match(ctx.friendlyAuthError({ code: 'auth/user-disabled' }), /disabled/i);
+
+    // Null-safe boot when DOM nodes are absent
+    const nullDomCtx = createFitDashSandbox();
+    nullDomCtx.document.getElementById = () => null;
+    assert.doesNotThrow(() => loadScripts(nullDomCtx, ['js/state.js', 'js/firebase-sync.js']));
+  });
+});
+
 describe('js/ai.js chat history & message sanitization helpers', () => {
   it('deriveChatTitle collapses whitespace, truncates >60 chars with ellipsis, and falls back to New chat', () => {
     const ctx = loadScripts(createFitDashSandbox({

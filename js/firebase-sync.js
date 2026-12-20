@@ -119,6 +119,14 @@ function cloudUserLabel(user) {
   return user.displayName || user.email || 'Account';
 }
 
+function safePhotoUrl(url) {
+  if(typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if(!trimmed || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return '';
+  if(!/^https:\/\/[^/?#]+/i.test(trimmed)) return '';
+  return trimmed.replace(/^https:\/\//i, 'https://');
+}
+
 function renderCloudUI() {
   const label = CLOUD_STATUS_LABELS[cloud.status] || CLOUD_STATUS_LABELS.local;
   const pill = document.getElementById('sync-pill');
@@ -133,7 +141,11 @@ function renderCloudUI() {
     if(cloud.user) {
       const name = cloudUserLabel(cloud.user);
       const initial = escapeHtml(name.trim().charAt(0).toUpperCase() || '👤');
-      accountBtn.innerHTML = `<span class="account-initial" aria-hidden="true">${initial}</span><span class="account-text">${escapeHtml(name.split('@')[0].slice(0, 14))}</span>`;
+      const photoUrl = safePhotoUrl(cloud.user.photoURL);
+      const avatarHtml = photoUrl
+        ? `<img class="account-avatar" src="${escapeHtml(photoUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex'"><span class="account-initial" aria-hidden="true" style="display:none">${initial}</span>`
+        : `<span class="account-initial" aria-hidden="true">${initial}</span>`;
+      accountBtn.innerHTML = `${avatarHtml}<span class="account-text">${escapeHtml(name.split('@')[0].slice(0, 14))}</span>`;
       accountBtn.title = `Signed in as ${name}`;
       accountBtn.classList.add('signed-in');
     } else {
@@ -216,11 +228,13 @@ function openAuthModal(view) {
   else if(!cloud.user && authModalView === 'account') authModalView = 'signin';
   setAuthMessage('');
   renderAuthModal();
-  document.getElementById('auth-modal').classList.add('open');
+  const modal = document.getElementById('auth-modal');
+  if(modal) modal.classList.add('open');
 }
 
 function closeAuthModal() {
-  document.getElementById('auth-modal').classList.remove('open');
+  const modal = document.getElementById('auth-modal');
+  if(modal) modal.classList.remove('open');
 }
 
 function setAuthView(view) {
@@ -254,7 +268,8 @@ function renderAuthModal() {
   const acct = document.getElementById('auth-account-info');
   if(acct && cloud.user) {
     const label = CLOUD_STATUS_LABELS[cloud.status] || CLOUD_STATUS_LABELS.local;
-    acct.innerHTML = `<div style="font-weight:700">${escapeHtml(cloudUserLabel(cloud.user))}</div>
+    const photoUrl = safePhotoUrl(cloud.user.photoURL);
+    acct.innerHTML = `${photoUrl ? `<img class="account-avatar" style="width:48px;height:48px;margin:0 auto 8px;display:block" src="${escapeHtml(photoUrl)}" alt="" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ''}<div style="font-weight:700">${escapeHtml(cloudUserLabel(cloud.user))}</div>
       ${cloud.user.email && cloud.user.displayName ? `<div class="cloud-note">${escapeHtml(cloud.user.email)}</div>` : ''}
       <div class="cloud-note" style="margin-top:6px">${label.icon} ${label.text}</div>`;
   }
@@ -283,6 +298,10 @@ function friendlyAuthError(err) {
     'auth/network-request-failed': 'No internet connection. You can keep using Reprix in Local Mode.',
     'auth/popup-closed-by-user': 'Google sign-in was closed before finishing.',
     'auth/cancelled-popup-request': 'Google sign-in was cancelled.',
+    'auth/popup-blocked': 'Sign-in popup was blocked by your browser. Allow popups for this site and try again.',
+    'auth/account-exists-with-different-credential': 'An account with this email already exists using a different sign-in method. Sign in with that method instead.',
+    'auth/credential-already-in-use': 'This sign-in credential is already linked to another account.',
+    'auth/user-disabled': 'This account has been disabled. Contact support if you think this is a mistake.',
     'auth/unauthorized-domain': 'This site isn\'t authorized for sign-in yet. Add it under Firebase → Authentication → Settings → Authorized domains.',
     'auth/operation-not-allowed': 'This sign-in method isn\'t enabled in the Firebase project.',
     'auth/requires-recent-login': 'Please sign in again to confirm it\'s you.',
@@ -367,7 +386,7 @@ async function authSignInGoogle() {
         await signInWithPopup(cloud.auth, provider);
         setAuthMessage('Signed in. Syncing your data…', 'success');
       } catch(err) {
-        if(['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/web-storage-unsupported'].includes(err.code)) {
+        if(['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/web-storage-unsupported'].includes(err && err.code)) {
           await signInWithRedirect(cloud.auth, provider);
           return;
         }
@@ -810,7 +829,9 @@ function initCloud() {
   cloud.configured = !!config;
   if(!config) { setCloudStatus('local'); return Promise.resolve(); }
   if(cloud.ready) return Promise.resolve();
-  cloud.initPromise = (async () => {
+  if(cloud.initPromise) return cloud.initPromise;
+  let failed = false;
+  const promise = (async () => {
     try {
       cloud.sdk = cloud.sdk || await loadFirebaseSdk();
       const { app, auth, firestore } = cloud.sdk;
@@ -832,11 +853,14 @@ function initCloud() {
         }
       });
     } catch(err) {
+      failed = true;
       cloud.ready = false;
+      cloud.initPromise = null;
       setCloudStatus(navigator.onLine === false ? 'offline' : 'error', 'Could not load the sign-in service.');
     }
   })();
-  return cloud.initPromise;
+  cloud.initPromise = failed ? null : promise;
+  return promise;
 }
 
 window.addEventListener('online', () => {
@@ -850,10 +874,16 @@ document.addEventListener('visibilitychange', () => {
   if(document.visibilityState === 'hidden' && cloud.user && cloud.pushTimer) { clearTimeout(cloud.pushTimer); cloud.pushTimer = null; syncWithCloud(); }
 });
 
-document.getElementById('auth-modal').addEventListener('click', e => {
-  if(e.target === document.getElementById('auth-modal')) closeAuthModal();
-});
-document.getElementById('s-firebase-config').addEventListener('input', e => { e.target.dataset.touched = '1'; });
+const authModalEl = document.getElementById('auth-modal');
+if(authModalEl) {
+  authModalEl.addEventListener('click', e => {
+    if(e.target === authModalEl) closeAuthModal();
+  });
+}
+const firebaseConfigEl = document.getElementById('s-firebase-config');
+if(firebaseConfigEl) {
+  firebaseConfigEl.addEventListener('input', e => { e.target.dataset.touched = '1'; });
+}
 
 renderCloudUI();
 initCloud();
