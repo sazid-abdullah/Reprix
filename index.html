@@ -289,10 +289,10 @@
         <input type="number" id="food-grams-input" placeholder="g (opt.)" title="Grams (optional — AI estimates the portion if left empty)" min="1" style="background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:var(--radius-sm);padding:9px 12px;font-size:13px;outline:none">
         <button class="btn-ghost" id="food-log-btn" onclick="logQuickFood()">+ Log</button>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:16px">
-        <button class="btn-ghost" onclick="askAIToCount()" style="font-size:11px;flex:1">🤖 Count calories + macros</button>
-        <button class="btn-ghost" onclick="toggleLabelForm()" style="font-size:11px;flex:1">🏷️ Scan Label</button>
-        <button class="btn-ghost" onclick="suggestFoodSubstitution()" style="font-size:11px;flex:1">🔄 AI Substitution</button>
+      <div class="cal-ai-actions">
+        <button class="btn-ghost" onclick="askAIToCount()">🤖 Count calories + macros</button>
+        <button class="btn-ghost" onclick="toggleLabelForm()">🏷️ Scan Label</button>
+        <button class="btn-ghost" onclick="suggestFoodSubstitution()">🔄 AI Substitution</button>
       </div>
       <div id="quick-food-picker" style="margin-bottom:16px"></div>
       <div id="label-form" class="label-form">
@@ -466,7 +466,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
       <div class="section-title" style="margin-bottom:0">🏋️ Custom Exercises</div>
     </div>
-    <div style="display:flex;gap:8px;margin-bottom:10px">
+    <div class="custom-ex-toolbar">
       <input class="settings-input" id="custom-exercise-search" placeholder="Search exercises..." oninput="renderCustomExercises()">
       <button class="btn-ghost" onclick="createRoutineFromActive()" title="Save the current setup as a new routine">💾 Save as routine</button>
     </div>
@@ -662,7 +662,7 @@
     <div class="section-title">📏 Body Measurements</div>
     <div class="card" style="padding:18px">
       <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Track circumference of each body part over time (cm)</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px">
+      <div class="circ-inputs-grid">
         <div><label class="settings-label">Chest</label><input type="number" class="settings-input" id="circ-chest" placeholder="96" step="0.5" min="40" max="200"></div>
         <div><label class="settings-label">Shoulders</label><input type="number" class="settings-input" id="circ-shoulders" placeholder="112" step="0.5" min="60" max="200"></div>
         <div><label class="settings-label">Left Bicep</label><input type="number" class="settings-input" id="circ-bicep-l" placeholder="33" step="0.5" min="15" max="70"></div>
@@ -988,7 +988,7 @@
           <input type="text" class="settings-input" id="s-api-key-ollama" placeholder="Not required for Ollama" disabled style="display:none;">
           <button class="api-key-toggle" onclick="toggleApiKeyVis()" title="Show/hide key">👁️</button>
         </div>
-        <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
+        <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <label style="font-size:13px"><input type="checkbox" id="s-api-store" style="margin-right:8px"> Store API key in this browser</label>
           <button class="btn-ghost" style="font-size:12px;padding:6px 10px" onclick="clearStoredApiKey()">Clear stored key</button>
         </div>
@@ -1304,7 +1304,7 @@
       <div style="font-size:13px;color:var(--muted);margin-top:4px">Here's your session summary</div>
     </div>
     <div class="pw-grid">
-      <div class="pw-stat"><div class="pw-val" id="pw-duration" style="color:var(--red)">--</div><div class="pw-key">Duration</div></div>
+      <div class="pw-stat"><div class="pw-val" id="pw-duration" style="color:var(--accent)">--</div><div class="pw-key">Duration</div></div>
       <div class="pw-stat"><div class="pw-val" id="pw-cals" style="color:var(--orange)">--</div><div class="pw-key">Cal Burned</div></div>
       <div class="pw-stat"><div class="pw-val" id="pw-sets" style="color:var(--blue)">--</div><div class="pw-key">Sets Done</div></div>
       <div class="pw-stat"><div class="pw-val" id="pw-volume" style="color:var(--green)">--</div><div class="pw-key">Volume kg</div></div>

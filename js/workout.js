@@ -874,9 +874,113 @@ function woVibrate(pattern) {
   try { navigator.vibrate(pattern); } catch(e) { /* ignore */ }
 }
 
+const WO_REST_RING_R = 88;
+const WO_REST_RING_CIRC = 2 * Math.PI * WO_REST_RING_R;
+let _woRestRingTotal = 0;
+
+function ensureWorkoutRestRing() {
+  if (typeof document === 'undefined') return null;
+  let wrap = document.getElementById('wo-rest-ring-wrap');
+  if (wrap) return wrap;
+
+  const timeEl = document.getElementById('wo-rest-time');
+  if (!timeEl || !timeEl.parentNode || typeof timeEl.parentNode.insertBefore !== 'function') {
+    return null;
+  }
+
+  wrap = document.createElement('div');
+  wrap.id = 'wo-rest-ring-wrap';
+  wrap.className = 'wo-rest-ring-wrap';
+  const circ = WO_REST_RING_CIRC.toFixed(2);
+  wrap.innerHTML =
+    `<svg class="wo-rest-ring-svg" viewBox="0 0 220 220" width="220" height="220" aria-hidden="true">` +
+      `<defs>` +
+        `<linearGradient id="wo-rest-grad" x1="0%" y1="0%" x2="100%" y2="100%">` +
+          `<stop offset="0%" stop-color="var(--accent)"/>` +
+          `<stop offset="100%" stop-color="var(--accent2)"/>` +
+        `</linearGradient>` +
+        `<linearGradient id="wo-rest-urgent-grad" x1="0%" y1="0%" x2="100%" y2="100%">` +
+          `<stop offset="0%" stop-color="var(--yellow)"/>` +
+          `<stop offset="100%" stop-color="var(--red)"/>` +
+        `</linearGradient>` +
+        `<radialGradient id="wo-rest-core" cx="50%" cy="50%" r="50%">` +
+          `<stop offset="0%" stop-color="var(--accent)" stop-opacity="0.14"/>` +
+          `<stop offset="72%" stop-color="var(--accent2)" stop-opacity="0.04"/>` +
+          `<stop offset="100%" stop-color="var(--accent2)" stop-opacity="0"/>` +
+        `</radialGradient>` +
+      `</defs>` +
+      `<circle class="wo-rest-ring-core" cx="110" cy="110" r="82" fill="url(#wo-rest-core)"/>` +
+      `<circle class="wo-rest-ring-ticks" cx="110" cy="110" r="102" fill="none" stroke="var(--border2)" stroke-width="2" stroke-dasharray="1.5 9.18" opacity="0.55" transform="rotate(-90 110 110)"/>` +
+      `<circle class="wo-rest-ring-track" cx="110" cy="110" r="${WO_REST_RING_R}" fill="none" stroke="var(--border)" stroke-width="8" opacity="0.55"/>` +
+      `<circle class="wo-rest-ring-glow" id="wo-rest-ring-glow" cx="110" cy="110" r="${WO_REST_RING_R}" fill="none" stroke="url(#wo-rest-grad)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="0" opacity="0.22" transform="rotate(-90 110 110)"/>` +
+      `<circle class="wo-rest-ring-arc" id="wo-rest-ring-arc" cx="110" cy="110" r="${WO_REST_RING_R}" fill="none" stroke="url(#wo-rest-grad)" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="${circ}" stroke-dashoffset="0" transform="rotate(-90 110 110)"/>` +
+      `<g id="wo-rest-ring-dot-wrap" transform="rotate(360 110 110)">` +
+        `<circle class="wo-rest-ring-dot" id="wo-rest-ring-dot" cx="110" cy="${110 - WO_REST_RING_R}" r="4.5" fill="var(--accent2)" stroke="var(--surface)" stroke-width="2"/>` +
+      `</g>` +
+    `</svg>` +
+    `<div class="wo-rest-ring-center" id="wo-rest-ring-center"></div>`;
+
+  timeEl.parentNode.insertBefore(wrap, timeEl);
+  const center = wrap.querySelector('#wo-rest-ring-center');
+  if (center) {
+    center.appendChild(timeEl);
+    const sub = document.createElement('div');
+    sub.id = 'wo-rest-ring-sub';
+    sub.className = 'wo-rest-ring-sub';
+    sub.textContent = 'RECOVERY';
+    center.appendChild(sub);
+  }
+  return wrap;
+}
+
+function renderWorkoutRestRing(secsLeft) {
+  const wrap = ensureWorkoutRestRing();
+  if (!wrap) return;
+
+  const secs = Math.max(0, Number(secsLeft) || 0);
+  if (secs > _woRestRingTotal) _woRestRingTotal = secs;
+  const total = Math.max(1, _woRestRingTotal || secs || 1);
+  const ratio = Math.max(0, Math.min(1, secs / total));
+  const offset = (WO_REST_RING_CIRC * (1 - ratio)).toFixed(2);
+  const urgent = secs <= 10;
+  const strokeRef = urgent ? 'url(#wo-rest-urgent-grad)' : 'url(#wo-rest-grad)';
+
+  if (wrap.classList && typeof wrap.classList.toggle === 'function') {
+    wrap.classList.toggle('urgent', urgent);
+  }
+
+  const arc = document.getElementById('wo-rest-ring-arc');
+  const glow = document.getElementById('wo-rest-ring-glow');
+  const dotWrap = document.getElementById('wo-rest-ring-dot-wrap');
+  const dot = document.getElementById('wo-rest-ring-dot');
+  const sub = document.getElementById('wo-rest-ring-sub');
+
+  if (arc) {
+    arc.setAttribute('stroke-dashoffset', offset);
+    arc.setAttribute('stroke', strokeRef);
+    arc.setAttribute('opacity', ratio > 0 ? '1' : '0');
+  }
+  if (glow) {
+    glow.setAttribute('stroke-dashoffset', offset);
+    glow.setAttribute('stroke', strokeRef);
+    glow.setAttribute('opacity', ratio > 0 ? '0.22' : '0');
+  }
+  if (dotWrap) {
+    dotWrap.setAttribute('transform', `rotate(${(ratio * 360).toFixed(1)} 110 110)`);
+  }
+  if (dot) {
+    dot.setAttribute('fill', urgent ? 'var(--yellow)' : 'var(--accent2)');
+    dot.setAttribute('opacity', ratio > 0.01 ? '1' : '0');
+  }
+  if (sub) {
+    sub.textContent = urgent ? 'GET READY' : 'RECOVERY';
+  }
+}
+
 function beginRest(secs) {
   wo.restEndTime = Date.now() + secs * 1000;
   wo.restSecsLeft = secs;
+  _woRestRingTotal = Math.max(1, Number(secs) || 1);
   document.getElementById('wo-set-card').style.display  = 'none';
   document.getElementById('wo-rest-card').style.display = '';
   updateRestDisplay();
@@ -903,6 +1007,7 @@ function updateRestDisplay() {
   const el = document.getElementById('wo-rest-time');
   el.textContent = m+':'+s;
   el.className = 'wo-rest-time' + (wo.restSecsLeft<=10 ? ' urgent' : '');
+  renderWorkoutRestRing(wo.restSecsLeft);
 }
 
 function adjustRest(delta) {
@@ -2168,99 +2273,528 @@ function shareCardRoundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawShareCard(canvas, d) {
-  const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height, P = 80;
-  const font = (weight, size) => `${weight} ${size}px Inter, "Segoe UI", Roboto, system-ui, sans-serif`;
+const SHARE_CARD_R_MAIN_PATH = 'M140 112 H278 A84 84 0 0 1 278 280 L378 400 H300 L216 284 H204 V400 H140 Z M204 166 H274 A30 30 0 0 1 274 226 H204 Z';
+const SHARE_CARD_R_EDGE_PATH = 'M278 280 L378 400 H352 L256 280 Z';
+
+function parseShareColorRgb(color, fallback) {
+  const fb = fallback || { r: 99, g: 102, b: 241 };
+  if (typeof color !== 'string') return fb;
+  const trimmed = color.trim();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed)) {
+    if (typeof hexToRgb === 'function') return hexToRgb(trimmed);
+    if (trimmed.length === 7) {
+      return {
+        r: parseInt(trimmed.slice(1, 3), 16),
+        g: parseInt(trimmed.slice(3, 5), 16),
+        b: parseInt(trimmed.slice(5, 7), 16),
+      };
+    }
+    return {
+      r: parseInt(trimmed[1] + trimmed[1], 16),
+      g: parseInt(trimmed[2] + trimmed[2], 16),
+      b: parseInt(trimmed[3] + trimmed[3], 16),
+    };
+  }
+  const m = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+  return fb;
+}
+
+function resolveShareCardTheme() {
   const styles = (typeof getComputedStyle === 'function' && typeof document !== 'undefined' && document.documentElement)
     ? getComputedStyle(document.documentElement)
     : null;
-  const accent = (styles && styles.getPropertyValue('--accent').trim()) || '#6366f1';
-  const accentFg = (styles && styles.getPropertyValue('--accent-fg').trim()) || '#ffffff';
-  let rgb = { r: 99, g: 102, b: 241 };
-  if (typeof hexToRgb === 'function') {
-    rgb = hexToRgb(accent);
-  } else if (/^#[0-9a-f]{6}$/i.test(accent)) {
-    rgb = {
-      r: parseInt(accent.slice(1, 3), 16),
-      g: parseInt(accent.slice(3, 5), 16),
-      b: parseInt(accent.slice(5, 7), 16),
-    };
+  const cssVar = (name, fallback) => {
+    const val = styles && typeof styles.getPropertyValue === 'function'
+      ? styles.getPropertyValue(name).trim()
+      : '';
+    return val || fallback;
+  };
+
+  const hasCustom = typeof customTheme !== 'undefined' && customTheme && typeof customTheme === 'object';
+  let darkTokens = null;
+  if (typeof buildThemeTokens === 'function') {
+    const rawAccent = (hasCustom && customTheme.accent) || cssVar('--accent', '#6366f1');
+    const rawAccent2 = (hasCustom && customTheme.accent2) || cssVar('--accent2', '#06b6d4');
+    try {
+      darkTokens = buildThemeTokens(rawAccent, 'dark', { secondaryHex: rawAccent2 });
+    } catch (_) {
+      darkTokens = null;
+    }
   }
-  const { r, g, b } = rgb;
+
+  const accent = (darkTokens && darkTokens.accent) || cssVar('--accent', '#6366f1');
+  const accent2 = (darkTokens && darkTokens.accent2) || cssVar('--accent2', '#06b6d4');
+  const accentFg = (darkTokens && darkTokens.accentFg) || cssVar('--accent-fg', '#ffffff');
+  const rgb1 = parseShareColorRgb(accent, { r: 99, g: 102, b: 241 });
+  const rgb2 = parseShareColorRgb(accent2, { r: 6, g: 182, b: 212 });
+
+  return { accent, accent2, accentFg, rgb1, rgb2 };
+}
+
+function drawShareCardMonogram(ctx, x, y, size, theme) {
+  const { accent, accent2, rgb1, rgb2 } = theme;
+  const scale = size / 512;
+  const edgeHighlight = `rgb(${Math.round((rgb2.r + 255) / 2)}, ${Math.round((rgb2.g + 255) / 2)}, ${Math.round((rgb2.b + 255) / 2)})`;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  // Badge container matching icons/logo.svg (512x512 rx=112)
+  shareCardRoundRect(ctx, 0, 0, 512, 512, 112);
+  ctx.fillStyle = '#0b0d13';
+  ctx.fill();
+
+  const rxGlow = ctx.createRadialGradient(389, 113, 0, 389, 113, 317);
+  rxGlow.addColorStop(0, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.34)`);
+  rxGlow.addColorStop(1, 'rgba(11,13,19,0)');
+  ctx.fillStyle = rxGlow;
+  ctx.fill();
+
+  const tileBorder = ctx.createLinearGradient(0, 0, 512, 512);
+  tileBorder.addColorStop(0, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.55)`);
+  tileBorder.addColorStop(1, `rgba(${rgb2.r},${rgb2.g},${rgb2.b},0.35)`);
+  ctx.strokeStyle = tileBorder;
+  ctx.lineWidth = 11;
+  ctx.stroke();
+
+  // Exact geometric Reprix R monogram path with multi-tone accent -> accent2 gradient
+  const rxVolt = ctx.createLinearGradient(128, 108, 384, 404);
+  rxVolt.addColorStop(0, accent);
+  rxVolt.addColorStop(1, accent2);
+
+  const rxEdge = ctx.createLinearGradient(256, 280, 378, 400);
+  rxEdge.addColorStop(0, accent2);
+  rxEdge.addColorStop(1, edgeHighlight);
+
+  if (typeof Path2D === 'function') {
+    ctx.fillStyle = rxVolt;
+    ctx.fill(new Path2D(SHARE_CARD_R_MAIN_PATH), 'evenodd');
+
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = rxEdge;
+    ctx.fill(new Path2D(SHARE_CARD_R_EDGE_PATH));
+    ctx.restore();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(140, 112);
+    ctx.lineTo(278, 112);
+    ctx.arc(278, 196, 84, -Math.PI / 2, Math.PI / 2, false);
+    ctx.lineTo(378, 400);
+    ctx.lineTo(300, 400);
+    ctx.lineTo(216, 284);
+    ctx.lineTo(204, 284);
+    ctx.lineTo(204, 400);
+    ctx.lineTo(140, 400);
+    ctx.closePath();
+    ctx.moveTo(204, 166);
+    ctx.lineTo(274, 166);
+    ctx.arc(274, 196, 30, -Math.PI / 2, Math.PI / 2, false);
+    ctx.lineTo(204, 226);
+    ctx.closePath();
+    ctx.fillStyle = rxVolt;
+    ctx.fill('evenodd');
+
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(278, 280);
+    ctx.lineTo(378, 400);
+    ctx.lineTo(352, 400);
+    ctx.lineTo(256, 280);
+    ctx.closePath();
+    ctx.fillStyle = rxEdge;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawShareCard(canvas, d) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const W = canvas.width || 1080, H = canvas.height || 1350, P = 76;
+  const CW = W - 2 * P;
+  const font = (weight, size) => `${weight} ${size}px Inter, "Segoe UI", Roboto, system-ui, sans-serif`;
+  const data = d && typeof d === 'object' ? d : {};
+  const prsList = Array.isArray(data.prs) ? data.prs : [];
+  const topList = Array.isArray(data.top) ? data.top.slice(0, 5) : [];
+  const prNames = new Set(prsList.map(pr => pr.exName));
+  const prCount = prNames.size;
+
+  const theme = resolveShareCardTheme();
+  const { accent, accent2, rgb1, rgb2 } = theme;
+  const emerald = '#4ade80';
+
+  // Background & atmospheric telemetry depth
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#08080e'); bg.addColorStop(0.6, '#111120'); bg.addColorStop(1, `rgb(${Math.round(r * 0.2)}, ${Math.round(g * 0.16)}, ${Math.round(b * 0.28)})`);
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  const glow = ctx.createRadialGradient(W - 120, 120, 0, W - 120, 120, 520);
-  glow.addColorStop(0, `rgba(${r},${g},${b},0.35)`); glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+  bg.addColorStop(0, `rgb(${Math.round(7 + rgb1.r * 0.035)}, ${Math.round(8 + rgb1.g * 0.035)}, ${Math.round(14 + rgb1.b * 0.055)})`);
+  bg.addColorStop(0.55, `rgb(${Math.round(12 + rgb1.r * 0.055)}, ${Math.round(14 + rgb1.g * 0.055)}, ${Math.round(24 + rgb1.b * 0.085)})`);
+  bg.addColorStop(1, `rgb(${Math.round(9 + rgb2.r * 0.11)}, ${Math.round(12 + rgb2.g * 0.10)}, ${Math.round(20 + rgb2.b * 0.14)})`);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
 
-  // Brand
+  // Dual subtle radial ambient glows (primary top-right + secondary bottom-left)
+  const glow1 = ctx.createRadialGradient(W - 110, 120, 0, W - 110, 120, 580);
+  glow1.addColorStop(0, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.30)`);
+  glow1.addColorStop(0.45, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.10)`);
+  glow1.addColorStop(1, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0)`);
+  ctx.fillStyle = glow1;
+  ctx.fillRect(0, 0, W, H);
+
+  const glow2 = ctx.createRadialGradient(140, H - 170, 0, 140, H - 170, 500);
+  glow2.addColorStop(0, `rgba(${rgb2.r},${rgb2.g},${rgb2.b},0.18)`);
+  glow2.addColorStop(0.5, `rgba(${rgb2.r},${rgb2.g},${rgb2.b},0.05)`);
+  glow2.addColorStop(1, `rgba(${rgb2.r},${rgb2.g},${rgb2.b},0)`);
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle architectural telemetry grid lines
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.028)';
+  ctx.lineWidth = 1;
+  const gridStep = 72;
+  ctx.beginPath();
+  for (let gx = gridStep; gx < W; gx += gridStep) {
+    ctx.moveTo(gx, 0);
+    ctx.lineTo(gx, H);
+  }
+  for (let gy = gridStep; gy < H; gy += gridStep) {
+    ctx.moveTo(0, gy);
+    ctx.lineTo(W, gy);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // Outer precision hairline card frame
+  shareCardRoundRect(ctx, 28, 28, W - 56, H - 56, 38);
+  const frameGrad = ctx.createLinearGradient(28, 28, W - 28, H - 28);
+  frameGrad.addColorStop(0, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.36)`);
+  frameGrad.addColorStop(0.5, 'rgba(255,255,255,0.08)');
+  frameGrad.addColorStop(1, `rgba(${rgb2.r},${rgb2.g},${rgb2.b},0.30)`);
+  ctx.strokeStyle = frameGrad;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Brand header
   ctx.textBaseline = 'alphabetic';
-  shareCardRoundRect(ctx, P, 78, 64, 64, 16); ctx.fillStyle = accent; ctx.fill();
-  ctx.fillStyle = accentFg; ctx.font = font(900, 40); ctx.textAlign = 'center'; ctx.fillText('R', P + 32, 125);
-  ctx.textAlign = 'left'; ctx.font = font(800, 40);
-  ctx.fillStyle = accent; ctx.fillText('REP', P + 88, 124);
-  ctx.fillStyle = '#ffffff'; ctx.fillText('RIX', P + 88 + ctx.measureText('REP').width, 124);
+  ctx.textAlign = 'left';
+  drawShareCardMonogram(ctx, P, 74, 74, theme);
 
-  // Title + date
-  const dateLabel = d.date ? parseLocalDate(d.date).toLocaleDateString('en-US', { weekday:'long', month:'long', day:'numeric', year:'numeric' }) : '';
-  ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 34); ctx.fillText(dateLabel, P, 250);
-  ctx.fillStyle = '#ffffff'; ctx.font = font(900, 84); ctx.fillText(shareCardEllipsize(ctx, d.title, W - 2 * P), P, 345);
-  ctx.fillStyle = accent; ctx.fillRect(P, 380, 120, 8);
+  ctx.font = font(800, 38);
+  const repW = ctx.measureText('REP').width;
+  const wordGrad = ctx.createLinearGradient(P + 94, 92, P + 94 + repW, 126);
+  wordGrad.addColorStop(0, accent);
+  wordGrad.addColorStop(1, accent2);
+  ctx.fillStyle = wordGrad;
+  ctx.fillText('REP', P + 94, 124);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('RIX', P + 94 + repW, 124);
 
-  // Stat tiles
+  // Top-right telemetry status badge
+  const statusText = prCount > 0
+    ? `${prCount} NEW PR${prCount > 1 ? 'S' : ''}`
+    : 'SESSION LOG';
+  ctx.font = font(800, 20);
+  const statusTW = ctx.measureText(statusText).width;
+  const statusW = statusTW + 54;
+  const statusH = 44;
+  const statusX = W - P - statusW;
+  const statusY = 89;
+  shareCardRoundRect(ctx, statusX, statusY, statusW, statusH, 22);
+  ctx.fillStyle = prCount > 0 ? 'rgba(74,222,128,0.14)' : `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.16)`;
+  ctx.fill();
+  ctx.strokeStyle = prCount > 0 ? 'rgba(74,222,128,0.52)' : `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.42)`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = prCount > 0 ? emerald : accent2;
+  ctx.beginPath();
+  ctx.arc(statusX + 20, statusY + statusH / 2, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = prCount > 0 ? emerald : '#e2e8f0';
+  ctx.fillText(statusText, statusX + 34, statusY + 29);
+
+  // Date eyebrow + Hero title
+  const dateLabel = (data.date && typeof parseLocalDate === 'function')
+    ? parseLocalDate(data.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+    : '';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = font(600, 29);
+  ctx.fillText(dateLabel.toUpperCase(), P, 222);
+
+  const titleRaw = data.title || 'Workout Session';
+  let titleSize = 78;
+  do {
+    ctx.font = font(900, titleSize);
+    titleSize -= 2;
+  } while (titleSize > 52 && ctx.measureText(titleRaw).width > CW);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(shareCardEllipsize(ctx, titleRaw, CW), P, 310);
+
+  // Multi-tone gradient accent bar
+  shareCardRoundRect(ctx, P, 344, 148, 7, 3.5);
+  const barGrad = ctx.createLinearGradient(P, 344, P + 148, 344);
+  barGrad.addColorStop(0, accent);
+  barGrad.addColorStop(1, accent2);
+  ctx.fillStyle = barGrad;
+  ctx.fill();
+
+  // Telemetry stat tiles
   const stats = [
-    { label: 'DURATION', value: d.durationSecs ? formatClock(d.durationSecs) : '—' },
-    { label: 'VOLUME', value: d.volumeKg ? `${Math.round(d.volumeKg).toLocaleString('en-US')} kg` : '—' },
-    { label: 'PRs HIT', value: String(new Set(d.prs.map(pr => pr.exName)).size) },
+    {
+      label: 'DURATION',
+      value: data.durationSecs ? formatClock(data.durationSecs) : '—',
+      sub: 'ACTIVE TIME',
+      pip: accent,
+      highlight: false,
+    },
+    {
+      label: 'VOLUME',
+      value: data.volumeKg ? `${Math.round(data.volumeKg).toLocaleString('en-US')} kg` : '—',
+      sub: 'TOTAL LOAD',
+      pip: accent2,
+      highlight: false,
+    },
+    {
+      label: 'PRs HIT',
+      value: String(prCount),
+      sub: prCount > 0 ? 'PERSONAL BEST' : 'CONSISTENCY',
+      pip: prCount > 0 ? emerald : 'rgba(255,255,255,0.28)',
+      highlight: prCount > 0,
+    },
   ];
-  const gap = 24, tileW = (W - 2 * P - 2 * gap) / 3, tileY = 440, tileH = 200;
+  const gap = 22;
+  const tileW = (CW - 2 * gap) / 3;
+  const tileY = 396;
+  const tileH = 212;
+
   stats.forEach((st, i) => {
     const x = P + i * (tileW + gap);
-    shareCardRoundRect(ctx, x, tileY, tileW, tileH, 28);
-    ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
-    ctx.strokeStyle = i === 2 && d.prs.length ? 'rgba(74,222,128,0.6)' : 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#9ca3af'; ctx.font = font(700, 26); ctx.fillText(st.label, x + 30, tileY + 62);
-    ctx.fillStyle = i === 2 && d.prs.length ? '#4ade80' : '#ffffff';
-    let size = 58;
-    do { ctx.font = font(800, size); size -= 2; } while(size > 30 && ctx.measureText(st.value).width > tileW - 60);
-    ctx.fillText(shareCardEllipsize(ctx, st.value, tileW - 60), x + 30, tileY + 150);
-  });
-  const sub = [d.sets ? `${d.sets} sets` : '', d.calories ? `${d.calories} kcal` : ''].filter(Boolean).join('  ·  ');
-  if(sub) { ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 30); ctx.fillText(sub, P, tileY + tileH + 60); }
+    shareCardRoundRect(ctx, x, tileY, tileW, tileH, 26);
 
-  // Top exercises (+ PR badges)
-  let y = 800;
-  ctx.fillStyle = '#ffffff'; ctx.font = font(800, 38); ctx.fillText('Top exercises', P, y);
-  y += 30;
-  const prNames = new Set(d.prs.map(pr => pr.exName));
-  if(!d.top.length) {
-    ctx.fillStyle = '#6b7280'; ctx.font = font(600, 30); ctx.fillText('No weighted sets logged', P, y + 50);
-  }
-  d.top.forEach(ex => {
-    y += 72;
-    const isPR = prNames.has(ex.name);
-    const right = `${ex.sets} set${ex.sets === 1 ? '' : 's'}${ex.weight ? ` · best ${ex.weight} kg` : ''}`;
-    ctx.font = font(600, 30);
-    const rightW = ctx.measureText(right).width;
-    ctx.fillStyle = isPR ? '#4ade80' : accent; ctx.beginPath(); ctx.arc(P + 10, y - 10, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e5e7eb'; ctx.font = font(700, 34);
-    const name = shareCardEllipsize(ctx, ex.name, W - 2 * P - rightW - (isPR ? 190 : 100));
-    ctx.fillText(name, P + 40, y);
-    if(isPR) {
-      // Drawn badge instead of an emoji so it renders on devices without colour-emoji fonts.
-      const bx = P + 40 + ctx.measureText(name).width + 16;
-      shareCardRoundRect(ctx, bx, y - 32, 70, 40, 20); ctx.fillStyle = 'rgba(74,222,128,0.18)'; ctx.fill();
-      ctx.fillStyle = '#4ade80'; ctx.font = font(800, 24); ctx.fillText('PR', bx + 19, y - 4);
+    const tileFill = ctx.createLinearGradient(x, tileY, x, tileY + tileH);
+    if (st.highlight) {
+      tileFill.addColorStop(0, 'rgba(74,222,128,0.12)');
+      tileFill.addColorStop(1, 'rgba(74,222,128,0.03)');
+    } else {
+      tileFill.addColorStop(0, 'rgba(255,255,255,0.068)');
+      tileFill.addColorStop(1, 'rgba(255,255,255,0.022)');
     }
-    ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 30); ctx.textAlign = 'right'; ctx.fillText(right, W - P, y); ctx.textAlign = 'left';
+    ctx.fillStyle = tileFill;
+    ctx.fill();
+
+    ctx.strokeStyle = st.highlight ? 'rgba(74,222,128,0.58)' : 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Subtle top inner highlight hairline
+    ctx.save();
+    ctx.strokeStyle = st.highlight ? 'rgba(74,222,128,0.45)' : 'rgba(255,255,255,0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 26, tileY + 1.5);
+    ctx.lineTo(x + tileW - 26, tileY + 1.5);
+    ctx.stroke();
+    ctx.restore();
+
+    // Top-left micro telemetry pip
+    shareCardRoundRect(ctx, x + 28, tileY + 26, 26, 4.5, 2.25);
+    ctx.fillStyle = st.pip;
+    ctx.fill();
+
+    // Label
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = font(700, 22);
+    ctx.fillText(st.label, x + 28, tileY + 66);
+
+    // Value (auto-fitted)
+    ctx.fillStyle = st.highlight ? emerald : '#ffffff';
+    let size = 56;
+    do {
+      ctx.font = font(800, size);
+      size -= 2;
+    } while (size > 28 && ctx.measureText(st.value).width > tileW - 56);
+    ctx.fillText(shareCardEllipsize(ctx, st.value, tileW - 56), x + 28, tileY + 142);
+
+    // Micro footer caption
+    ctx.fillStyle = st.highlight ? 'rgba(74,222,128,0.82)' : '#64748b';
+    ctx.font = font(700, 18);
+    ctx.fillText(st.sub, x + 28, tileY + 184);
   });
 
-  // Watermark
-  ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(P, H - 150, W - 2 * P, 2);
-  ctx.fillStyle = '#9ca3af'; ctx.font = font(600, 28); ctx.fillText('Tracked with Reprix', P, H - 92);
-  ctx.textAlign = 'right'; ctx.fillStyle = accent; ctx.font = font(800, 28); ctx.fillText('#Reprix', W - P, H - 92); ctx.textAlign = 'left';
+  // Secondary telemetry pill chips (sets + calories)
+  const subChips = [];
+  if (data.sets) subChips.push({ text: `${data.sets} sets logged`, color: accent });
+  if (data.calories) subChips.push({ text: `${Math.round(data.calories).toLocaleString('en-US')} kcal est.`, color: accent2 });
+
+  let chipX = P;
+  const chipY = tileY + tileH + 28;
+  subChips.forEach(chip => {
+    ctx.font = font(700, 23);
+    const tw = ctx.measureText(chip.text).width;
+    const cw = tw + 52;
+    const ch = 44;
+    shareCardRoundRect(ctx, chipX, chipY, cw, ch, 22);
+    ctx.fillStyle = 'rgba(255,255,255,0.045)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.11)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = chip.color;
+    ctx.beginPath();
+    ctx.arc(chipX + 20, chipY + ch / 2, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(chip.text, chipX + 34, chipY + 30);
+    chipX += cw + 14;
+  });
+
+  // Top exercises panel + emerald PR chips
+  const secHeaderY = subChips.length ? 750 : 706;
+  shareCardRoundRect(ctx, P, secHeaderY - 26, 6, 30, 3);
+  const secBarGrad = ctx.createLinearGradient(P, secHeaderY - 26, P, secHeaderY + 4);
+  secBarGrad.addColorStop(0, accent);
+  secBarGrad.addColorStop(1, accent2);
+  ctx.fillStyle = secBarGrad;
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = font(800, 32);
+  ctx.fillText('TOP EXERCISES', P + 20, secHeaderY);
+
+  if (topList.length) {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#64748b';
+    ctx.font = font(700, 22);
+    ctx.fillText(`${topList.length} LIFT${topList.length === 1 ? '' : 'S'}`, W - P, secHeaderY - 2);
+    ctx.textAlign = 'left';
+  }
+
+  const listTop = secHeaderY + 24;
+  const rowH = 74;
+  const panelPadY = 12;
+  const panelH = topList.length
+    ? topList.length * rowH + panelPadY * 2
+    : 120;
+
+  shareCardRoundRect(ctx, P, listTop, CW, panelH, 26);
+  ctx.fillStyle = 'rgba(255,255,255,0.036)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.10)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  if (!topList.length) {
+    ctx.fillStyle = '#64748b';
+    ctx.font = font(600, 28);
+    ctx.fillText('No weighted sets logged', P + 32, listTop + 70);
+  }
+
+  topList.forEach((ex, idx) => {
+    const rowTop = listTop + panelPadY + idx * rowH;
+    const rowCenterY = rowTop + rowH / 2;
+    const textY = rowCenterY + 10;
+    const isPR = prNames.has(ex.name);
+
+    if (idx > 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      ctx.fillRect(P + 26, rowTop, CW - 52, 1);
+    }
+
+    if (isPR) {
+      shareCardRoundRect(ctx, P + 10, rowTop + 6, CW - 20, rowH - 12, 16);
+      ctx.fillStyle = 'rgba(74,222,128,0.06)';
+      ctx.fill();
+    }
+
+    if (isPR) {
+      ctx.fillStyle = 'rgba(74,222,128,0.22)';
+      ctx.beginPath();
+      ctx.arc(P + 36, rowCenterY, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = isPR ? emerald : (idx % 2 === 0 ? accent : accent2);
+    ctx.beginPath();
+    ctx.arc(P + 36, rowCenterY, 6, 0, Math.PI * 2);
+    ctx.fill();
+
+    const setsPart = `${ex.sets} set${ex.sets === 1 ? '' : 's'}`;
+    const wtPart = ex.weight ? ` · best ${ex.weight} kg` : '';
+    ctx.font = font(600, 26);
+    const setsW = ctx.measureText(setsPart).width;
+    ctx.font = font(700, 26);
+    const wtW = wtPart ? ctx.measureText(wtPart).width : 0;
+    const rightTotalW = setsW + wtW;
+
+    const nameX = P + 62;
+    const prChipW = isPR ? 96 : 0;
+    const maxNameW = Math.max(120, CW - 62 - 28 - rightTotalW - prChipW - 24);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = font(700, 30);
+    const nameText = shareCardEllipsize(ctx, ex.name, maxNameW);
+    ctx.fillText(nameText, nameX, textY);
+
+    // Drawn emerald badge chip so it renders crisply on all devices without emoji fonts
+    if (isPR) {
+      const bx = nameX + ctx.measureText(nameText).width + 14;
+      const bw = 76;
+      const bh = 34;
+      const by = rowCenterY - bh / 2;
+      shareCardRoundRect(ctx, bx, by, bw, bh, 17);
+      ctx.fillStyle = 'rgba(74,222,128,0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(74,222,128,0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = emerald;
+      ctx.beginPath();
+      ctx.arc(bx + 16, rowCenterY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = font(800, 21);
+      ctx.fillText('PR', bx + 27, rowCenterY + 7.5);
+    }
+
+    const rightEdge = W - P - 28;
+    ctx.textAlign = 'right';
+    if (wtPart) {
+      ctx.fillStyle = isPR ? emerald : '#e2e8f0';
+      ctx.font = font(700, 26);
+      ctx.fillText(wtPart, rightEdge, textY);
+    }
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = font(600, 26);
+    ctx.fillText(setsPart, rightEdge - wtW, textY);
+    ctx.textAlign = 'left';
+  });
+
+  // Footer watermark
+  const footLineGrad = ctx.createLinearGradient(P, H - 126, W - P, H - 126);
+  footLineGrad.addColorStop(0, `rgba(${rgb1.r},${rgb1.g},${rgb1.b},0.35)`);
+  footLineGrad.addColorStop(0.5, 'rgba(255,255,255,0.10)');
+  footLineGrad.addColorStop(1, `rgba(${rgb2.r},${rgb2.g},${rgb2.b},0.35)`);
+  ctx.fillStyle = footLineGrad;
+  ctx.fillRect(P, H - 126, CW, 1.5);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = font(600, 26);
+  ctx.fillText('Tracked with Reprix', P, H - 74);
+
+  ctx.font = font(800, 28);
+  const tagText = '#Reprix';
+  const tagW = ctx.measureText(tagText).width;
+  const tagGrad = ctx.createLinearGradient(W - P - tagW, H - 96, W - P, H - 70);
+  tagGrad.addColorStop(0, accent);
+  tagGrad.addColorStop(1, accent2);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = tagGrad;
+  ctx.fillText(tagText, W - P, H - 74);
+  ctx.textAlign = 'left';
 }
 
 function openShareCard(session, priorSessions) {

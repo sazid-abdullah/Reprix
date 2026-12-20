@@ -303,27 +303,525 @@ function calcStreak() {
 // ══ WEIGHT CHART ══════════════════════════════════════════════
 let weightChart = null;
 
+const _CHART_FONT_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+
+function _chartParseColor(color) {
+  if (typeof color !== 'string') return null;
+  const s = color.trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) {
+    return {
+      r: parseInt(s.slice(1, 3), 16),
+      g: parseInt(s.slice(3, 5), 16),
+      b: parseInt(s.slice(5, 7), 16),
+    };
+  }
+  if (/^#[0-9a-f]{3}$/i.test(s)) {
+    return {
+      r: parseInt(s[1] + s[1], 16),
+      g: parseInt(s[2] + s[2], 16),
+      b: parseInt(s[3] + s[3], 16),
+    };
+  }
+  const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) {
+    return {
+      r: Math.min(255, Math.max(0, Math.round(Number(m[1]) || 0))),
+      g: Math.min(255, Math.max(0, Math.round(Number(m[2]) || 0))),
+      b: Math.min(255, Math.max(0, Math.round(Number(m[3]) || 0))),
+    };
+  }
+  return null;
+}
+
+function _chartAlpha(color, alpha) {
+  const rgb = _chartParseColor(color);
+  const a = Math.min(1, Math.max(0, Number(alpha) || 0));
+  if (!rgb) return color;
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Number(a.toFixed(3))})`;
+}
+
+function _chartTuneForLight(color, isLight, maxLum) {
+  if (!isLight) return color;
+  const rgb = _chartParseColor(color);
+  if (!rgb) return color;
+  const lum = (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) / 255;
+  if (lum <= maxLum || lum <= 0) return color;
+  const scale = maxLum / lum;
+  return `rgb(${Math.round(rgb.r * scale)}, ${Math.round(rgb.g * scale)}, ${Math.round(rgb.b * scale)})`;
+}
+
 function getChartTheme() {
-  const isLight = document.documentElement.dataset.theme === 'light';
+  const isLight = !!(document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme === 'light');
   const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
   const pick = (name, darkFb, lightFb) => {
     const val = cs ? cs.getPropertyValue(name).trim() : '';
     return val || (isLight ? (lightFb || darkFb) : darkFb);
   };
+  const accent   = pick('--accent',    '#6366f1', '#4f46e5');
+  const accent2  = pick('--accent2',   '#06b6d4', '#0891b2');
+  const accentFg = pick('--accent-fg', '#ffffff', '#ffffff');
+  const green    = _chartTuneForLight(pick('--green',  '#4ade80', '#16a34a'), isLight, 0.39);
+  const yellow   = _chartTuneForLight(pick('--yellow', '#fbbf24', '#b45309'), isLight, 0.42);
+  const border   = pick('--border',    '#2a2a3c', '#d0d0dd');
+  const border2  = pick('--border2',   '#353548', '#c0c0cc');
+  const muted    = pick('--muted',     '#7070a0', '#6b6b8a');
+  const muted2   = pick('--muted2',    '#9090b0', '#5a5a78');
+  const text     = pick('--text',      '#e8e8f2', '#1a1a2e');
+  const bg       = pick('--bg',        '#08080e', '#f5f5f8');
+  const surface  = pick('--surface',   '#111118', '#ffffff');
+  const card     = pick('--card',      '#18181f', '#f0f0f5');
+  const card2    = pick('--card2',     '#1e1e28', '#e8e8ee');
   return {
     isLight,
-    accent:  pick('--accent',  '#6366f1'),
-    accent2: pick('--accent2', '#06b6d4'),
-    red:     pick('--red',     '#e63946'),
-    orange:  pick('--orange',  '#ff6b35'),
-    blue:    pick('--blue',    '#60a5fa'),
-    green:   pick('--green',   '#4ade80'),
-    yellow:  pick('--yellow',  '#fbbf24'),
-    border:  pick('--border',  '#2a2a3c', '#d0d0dd'),
-    muted:   pick('--muted',   '#7070a0', '#6b6b8a'),
-    text:    pick('--text',    '#e8e8f2', '#1a1a2e'),
-    bg:      pick('--bg',      '#08080e', '#f5f5f8'),
+    accent,
+    accent2,
+    accentFg,
+    green,
+    yellow,
+    border,
+    border2,
+    grid:       _chartAlpha(border, isLight ? 0.85 : 0.62),
+    axis:       _chartAlpha(border2, isLight ? 0.9 : 0.7),
+    muted,
+    muted2,
+    text,
+    bg,
+    surface,
+    card,
+    card2,
+    dotStroke:  _chartAlpha(card, 1),
+    pillBg:     _chartAlpha(surface, isLight ? 0.96 : 0.94),
+    pillBorder: _chartAlpha(border2, isLight ? 0.9 : 0.85),
+    pillShadow: _chartAlpha(isLight ? text : bg, isLight ? 0.14 : 0.55),
+    pillText:   text,
   };
+}
+
+function _setupChartCanvas(canvas, cssH) {
+  if (!canvas || typeof canvas.getContext !== 'function') return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const hasRectFn = typeof canvas.getBoundingClientRect === 'function';
+  const rect = hasRectFn ? canvas.getBoundingClientRect() : null;
+  const rectW = rect && Number.isFinite(rect.width) ? rect.width : 0;
+  const clientW = typeof canvas.clientWidth === 'number' ? canvas.clientWidth : 0;
+  const offsetW = typeof canvas.offsetWidth === 'number' ? canvas.offsetWidth : 0;
+  const hasLayoutMetrics = hasRectFn || typeof canvas.clientWidth === 'number' || typeof canvas.offsetWidth === 'number';
+
+  let measuredW = rectW || clientW || offsetW;
+  if (measuredW <= 0) {
+    if (hasLayoutMetrics) return null; // hidden / zero-width canvas in DOM
+    measuredW = Number(canvas.width) || 600; // minimal VM test stub without layout metrics
+  }
+
+  const rawDpr = (typeof window !== 'undefined' && Number(window.devicePixelRatio)) || 1;
+  const dpr = Math.min(Math.max(rawDpr, 1), 3);
+  const W = Math.max(1, Math.round(measuredW));
+  const H = Math.max(1, Math.round(cssH));
+
+  canvas.width = Math.max(1, Math.round(W * dpr));
+  canvas.height = Math.max(1, Math.round(H * dpr));
+  if (canvas.style) {
+    canvas.style.width = '100%';
+    canvas.style.height = H + 'px';
+    canvas.style.display = 'block';
+  }
+  if (typeof ctx.setTransform === 'function') {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  ctx.clearRect(0, 0, W, H);
+  return { ctx, W, H, dpr };
+}
+
+function _chartMeasureText(ctx, text, approxCharW = 6.5) {
+  const s = String(text ?? '');
+  if (typeof ctx.measureText === 'function') {
+    const m = ctx.measureText(s);
+    if (m && Number.isFinite(m.width)) return m.width;
+  }
+  return s.length * approxCharW;
+}
+
+function _chartFormatCompact(val) {
+  const n = Number(val) || 0;
+  if (Math.abs(n) >= 10000) return Math.round(n / 1000) + 'k';
+  if (Math.abs(n) >= 1000) {
+    const k = (n / 1000).toFixed(1);
+    return (k.endsWith('.0') ? k.slice(0, -2) : k) + 'k';
+  }
+  return String(Math.round(n));
+}
+
+function _chartRoundedRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  if (typeof ctx.quadraticCurveTo === 'function') {
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+  } else {
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h);
+  }
+  ctx.closePath();
+}
+
+function _chartTopRoundedBarPath(ctx, x, y, w, h, r) {
+  if (w <= 0 || h <= 0) return false;
+  const rad = Math.max(0, Math.min(r, w / 2, h));
+  ctx.beginPath();
+  ctx.moveTo(x, y + h);
+  ctx.lineTo(x, y + rad);
+  if (typeof ctx.quadraticCurveTo === 'function' && rad > 0) {
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  } else {
+    ctx.lineTo(x, y);
+    ctx.lineTo(x + w, y);
+  }
+  ctx.lineTo(x + w, y + h);
+  ctx.closePath();
+  return true;
+}
+
+function _chartTraceMonotone(ctx, points, moveToFirst) {
+  const n = points.length;
+  if (!n) return;
+  if (moveToFirst) ctx.moveTo(points[0].x, points[0].y);
+  else ctx.lineTo(points[0].x, points[0].y);
+  if (n === 1) return;
+  if (n === 2 || typeof ctx.bezierCurveTo !== 'function') {
+    for (let i = 1; i < n; i++) ctx.lineTo(points[i].x, points[i].y);
+    return;
+  }
+
+  // Fritsch-Carlson monotone cubic Hermite spline (smooth & non-overshooting)
+  const d = new Array(n - 1);
+  for (let i = 0; i < n - 1; i++) {
+    const dx = points[i + 1].x - points[i].x;
+    d[i] = dx !== 0 ? (points[i + 1].y - points[i].y) / dx : 0;
+  }
+  const m = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) m[i] = 0;
+    else m[i] = (d[i - 1] + d[i]) * 0.5;
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const a = m[i] / d[i];
+      const b = m[i + 1] / d[i];
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const t = 3 / h;
+        m[i] = t * a * d[i];
+        m[i + 1] = t * b * d[i];
+      }
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const dx = (p1.x - p0.x) / 3;
+    ctx.bezierCurveTo(
+      p0.x + dx, p0.y + m[i] * dx,
+      p1.x - dx, p1.y - m[i + 1] * dx,
+      p1.x, p1.y
+    );
+  }
+}
+
+function _chartFillArea(ctx, points, topY, baselineY, color, topAlpha) {
+  if (points.length < 2) return;
+  let fillStyle = _chartAlpha(color, topAlpha * 0.5);
+  if (typeof ctx.createLinearGradient === 'function') {
+    const grad = ctx.createLinearGradient(0, topY, 0, baselineY);
+    grad.addColorStop(0, _chartAlpha(color, topAlpha));
+    grad.addColorStop(1, _chartAlpha(color, 0));
+    fillStyle = grad;
+  }
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, baselineY);
+  _chartTraceMonotone(ctx, points, false);
+  ctx.lineTo(points[points.length - 1].x, baselineY);
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+}
+
+function _chartDrawDashedGrid(ctx, { pad, W, H, ticks, theme, formatLeft, formatRight }) {
+  const plotH = H - pad.t - pad.b;
+  ctx.font = `500 10px ${_CHART_FONT_SANS}`;
+  ctx.textBaseline = 'middle';
+  ticks.forEach(f => {
+    const y = Math.round(pad.t + plotH * f) + 0.5;
+    const isBaseline = f >= 0.999;
+    ctx.beginPath();
+    ctx.moveTo(pad.l, y);
+    ctx.lineTo(W - pad.r, y);
+    ctx.strokeStyle = isBaseline ? theme.axis : theme.grid;
+    ctx.lineWidth = 1;
+    if (typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash(isBaseline ? [] : [3, 4]);
+    }
+    ctx.stroke();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+
+    ctx.fillStyle = theme.muted;
+    if (typeof formatLeft === 'function') {
+      ctx.textAlign = 'right';
+      ctx.fillText(formatLeft(f), pad.l - 7, y);
+    }
+    if (typeof formatRight === 'function') {
+      ctx.textAlign = 'left';
+      ctx.fillText(formatRight(f), W - pad.r + 7, y);
+    }
+  });
+  ctx.textBaseline = 'alphabetic';
+}
+
+function _chartDrawXLabels(ctx, labels, toX, y, W, pad, theme) {
+  if (!labels.length) return;
+  ctx.font = `500 10px ${_CHART_FONT_SANS}`;
+  ctx.fillStyle = theme.muted;
+  ctx.textBaseline = 'alphabetic';
+
+  const plotW = Math.max(1, W - pad.l - pad.r);
+  const maxLabelW = labels.reduce((mx, l) => Math.max(mx, _chartMeasureText(ctx, l, 6)), 24);
+  const step = Math.max(1, Math.ceil((labels.length * (maxLabelW + 10)) / plotW));
+  const lastIdx = labels.length - 1;
+  const shown = [];
+
+  for (let i = 0; i < labels.length; i += step) shown.push(i);
+  if (shown[shown.length - 1] !== lastIdx) {
+    if (shown.length > 1 && Math.abs(toX(lastIdx) - toX(shown[shown.length - 1])) < maxLabelW + 6) {
+      shown[shown.length - 1] = lastIdx;
+    } else {
+      shown.push(lastIdx);
+    }
+  }
+
+  shown.forEach(i => {
+    const label = labels[i];
+    const x = toX(i);
+    const halfW = _chartMeasureText(ctx, label, 6) / 2;
+    if (x - halfW < 2) {
+      ctx.textAlign = 'left';
+      ctx.fillText(label, Math.max(2, x - halfW), y);
+    } else if (x + halfW > W - 2) {
+      ctx.textAlign = 'right';
+      ctx.fillText(label, Math.min(W - 2, x + halfW), y);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x, y);
+    }
+  });
+  ctx.textAlign = 'left';
+}
+
+function _chartDrawNode(ctx, x, y, color, theme, isLatest) {
+  if (isLatest) {
+    ctx.beginPath();
+    ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+    ctx.fillStyle = _chartAlpha(color, theme.isLight ? 0.18 : 0.26);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(x, y, isLatest ? 4.5 : 3.2, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = theme.dotStroke;
+  ctx.lineWidth = isLatest ? 2 : 1.75;
+  ctx.stroke();
+}
+
+function _chartDrawLatestCallout(ctx, { x, y, text, color, theme, W, H, pad, minTop = 4 }) {
+  ctx.font = `700 11px ${_CHART_FONT_SANS}`;
+  const textW = _chartMeasureText(ctx, text, 6.6);
+  const pillH = 22;
+  const pillW = Math.ceil(8 + 6 + 5 + textW + 8);
+  const minX = Math.max(4, pad.l);
+  const maxX = Math.max(minX, W - Math.max(4, pad.r) - pillW);
+  const pillX = maxX > minX
+    ? Math.max(minX, Math.min(maxX, Math.round(x - pillW / 2)))
+    : Math.max(4, Math.min(W - pillW - 4, Math.round(x - pillW / 2)));
+
+  const maxY = Math.max(minTop, H - pad.b - pillH - 3);
+  let pillY = Math.round(y - pillH - 10);
+  if (pillY < minTop) {
+    const belowY = Math.round(y + 11);
+    pillY = belowY <= maxY ? belowY : minTop;
+  }
+  pillY = Math.max(minTop, Math.min(maxY, pillY));
+
+  if (typeof ctx.save === 'function') ctx.save();
+  ctx.shadowColor = theme.pillShadow;
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 2;
+  _chartRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+  ctx.fillStyle = theme.pillBg;
+  ctx.fill();
+  if (typeof ctx.restore === 'function') ctx.restore();
+
+  _chartRoundedRectPath(ctx, pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1, (pillH - 1) / 2);
+  ctx.strokeStyle = _chartAlpha(color, theme.isLight ? 0.5 : 0.62);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(pillX + 11, pillY + pillH / 2, 3, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+
+  ctx.fillStyle = theme.pillText;
+  ctx.font = `700 11px ${_CHART_FONT_SANS}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, pillX + 19, pillY + pillH / 2 + 0.5);
+  ctx.textBaseline = 'alphabetic';
+
+  return { x: pillX, y: pillY, w: pillW, h: pillH };
+}
+
+function _chartDrawTargetLine(ctx, { y, label, pad, W, H, theme, avoidRect }) {
+  const ly = Math.round(y) + 0.5;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, ly);
+  ctx.lineTo(W - pad.r, ly);
+  ctx.strokeStyle = theme.green;
+  ctx.lineWidth = 1.25;
+  if (typeof ctx.setLineDash === 'function') ctx.setLineDash([5, 4]);
+  ctx.stroke();
+  if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+
+  ctx.font = `600 10px ${_CHART_FONT_SANS}`;
+  const labelW = _chartMeasureText(ctx, label, 6);
+  const chipW = Math.ceil(labelW + 10);
+  const chipH = 16;
+  const topCandidate = Math.round(y - chipH - 3);
+  const chipY = topCandidate >= pad.t ? topCandidate : Math.min(H - pad.b - chipH - 2, Math.round(y + 3));
+  let chipX = W - pad.r - chipW;
+
+  if (avoidRect) {
+    const overlaps = !(
+      chipX + chipW + 4 < avoidRect.x ||
+      chipX > avoidRect.x + avoidRect.w + 4 ||
+      chipY + chipH + 2 < avoidRect.y ||
+      chipY > avoidRect.y + avoidRect.h + 2
+    );
+    if (overlaps) chipX = pad.l + 4;
+  }
+  chipX = Math.max(pad.l, Math.min(W - pad.r - chipW, chipX));
+
+  _chartRoundedRectPath(ctx, chipX, chipY, chipW, chipH, 4);
+  ctx.fillStyle = _chartAlpha(theme.surface, theme.isLight ? 0.94 : 0.9);
+  ctx.fill();
+  ctx.strokeStyle = _chartAlpha(theme.green, 0.45);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = theme.green;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, chipX + 5, chipY + chipH / 2 + 0.5);
+  ctx.textBaseline = 'alphabetic';
+}
+
+function _chartDrawLegendRows(ctx, items, { xStart, xEnd, startY, rowHeight = 16, theme }) {
+  if (!items.length) return startY;
+  ctx.font = `600 11px ${_CHART_FONT_SANS}`;
+  const gap = 12;
+  const maxW = Math.max(60, xEnd - xStart);
+  let lx = xStart;
+  let ly = startY;
+
+  items.forEach(item => {
+    const swatchW = item.kind === 'dash' ? 14 : 11;
+    const itemW = swatchW + 5 + _chartMeasureText(ctx, item.label, 6.2);
+    if (lx > xStart && lx + itemW > xStart + maxW) {
+      lx = xStart;
+      ly += rowHeight;
+    }
+
+    if (item.kind === 'bar') {
+      _chartRoundedRectPath(ctx, lx, ly - 4, 10, 8, 2.5);
+      ctx.fillStyle = item.color;
+      ctx.fill();
+    } else if (item.kind === 'dash') {
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx + 13, ly);
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 2;
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 2]);
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+    } else {
+      ctx.beginPath();
+      ctx.arc(lx + 4.5, ly, 4, 0, Math.PI * 2);
+      ctx.fillStyle = item.color;
+      ctx.fill();
+    }
+
+    ctx.fillStyle = theme.muted2;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(item.label, lx + swatchW + 4, ly + 0.5);
+    lx += itemW + gap;
+  });
+
+  ctx.textBaseline = 'alphabetic';
+  return ly + rowHeight * 0.5;
+}
+
+function _chartDrawEmptyState(ctx, W, H, message, theme) {
+  const inset = 10;
+  if (W > inset * 2 + 20 && H > inset * 2 + 20) {
+    _chartRoundedRectPath(ctx, inset + 0.5, inset + 0.5, W - inset * 2 - 1, H - inset * 2 - 1, 10);
+    ctx.strokeStyle = _chartAlpha(theme.border, theme.isLight ? 0.8 : 0.55);
+    ctx.lineWidth = 1;
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([4, 4]);
+    ctx.stroke();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+  }
+  ctx.fillStyle = theme.muted;
+  ctx.font = `500 13px ${_CHART_FONT_SANS}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const maxLineW = Math.max(120, W - 40);
+  const words = String(message || '').split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = '';
+  words.forEach(word => {
+    const candidate = current ? current + ' ' + word : word;
+    if (current && _chartMeasureText(ctx, candidate, 7) > maxLineW) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  });
+  if (current) lines.push(current);
+
+  const lineH = 18;
+  const startY = H / 2 - ((lines.length - 1) * lineH) / 2;
+  lines.forEach((line, idx) => ctx.fillText(line, W / 2, startY + idx * lineH));
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
 }
 
 function renderAllVisibleCharts() {
@@ -343,84 +841,101 @@ function renderWeightChart() {
   // parseLocalDate() avoids new Date("YYYY-MM-DD") treating the string as UTC midnight,
   // which shifts the displayed date back one day for users in UTC+ timezones.
   const labels = last7.map(w => parseLocalDate(w.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
-  const data   = last7.map(w => w.val);
+  const data   = last7.map(w => Number(w.val));
   const canvas = document.getElementById('weightChart');
-  const ctx = canvas.getContext('2d');
   const theme = getChartTheme();
 
   // Update accessible text summary for screen readers
   const desc = document.getElementById('weightChart-desc');
   if(desc) {
-    const latest = data.length ? data[data.length-1] : null;
-    const first = data.length ? data[0] : null;
-    const avg = data.length ? (data.reduce((a,b) => a + b, 0) / data.length).toFixed(1) : null;
-    const delta = (latest !== null && first !== null) ? (latest - first).toFixed(1) : null;
-    const trend = delta !== null ? (delta > 0 ? `up ${Math.abs(delta)} kg` : (delta < 0 ? `down ${Math.abs(delta)} kg` : 'no change')) : '';
-    desc.textContent = `7-day weight trend — ${data.length} entries. Latest: ${latest} kg. Average: ${avg} kg. ${trend}`;
+    if (!data.length) {
+      desc.textContent = 'No weight data yet.';
+    } else {
+      const latest = data[data.length-1];
+      const first = data[0];
+      const avg = (data.reduce((a,b) => a + b, 0) / data.length).toFixed(1);
+      const delta = (latest - first).toFixed(1);
+      const trend = delta > 0 ? `up ${Math.abs(delta)} kg` : (delta < 0 ? `down ${Math.abs(delta)} kg` : 'no change');
+      desc.textContent = `7-day weight trend — ${data.length} entries. Latest: ${latest} kg. Average: ${avg} kg. ${trend}`;
+    }
   }
 
   // weightChart stays null — this chart uses custom canvas drawing, not Chart.js.
   // Canvas is redrawn fresh each call via clearRect(); no destroy() needed.
+  const setup = _setupChartCanvas(canvas, 172);
+  if (!setup) return;
+  const { ctx, W, H } = setup;
 
   if(!data.length) {
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    ctx.fillStyle = theme.muted;
-    ctx.font = '14px system-ui';
-    ctx.textAlign = 'center';
-    ctx.fillText('No weight data yet', canvas.width/2, 70);
+    _chartDrawEmptyState(ctx, W, H, 'No weight data yet', theme);
     return;
   }
 
-  const dpr = window.devicePixelRatio || 1;
-  const W = canvas.offsetWidth || 600;
-  const H = 160;
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0,0,W,H);
-
-  const pad = {l:40,r:20,t:20,b:30};
-  const minV = Math.min(...data)-2;
-  const maxV = Math.max(...data)+2;
+  const pad = { l: 44, r: 16, t: 34, b: 26 };
+  const rawMin = Math.min(...data);
+  const rawMax = Math.max(...data);
+  const margin = Math.max(1.2, (rawMax - rawMin) * 0.18);
+  const minV = rawMin - margin;
+  const maxV = rawMax + margin;
   const range = maxV - minV || 1;
-  const toX = i => pad.l + (W-pad.l-pad.r)*i/(Math.max(data.length-1,1));
-  const toY = v => pad.t + (H-pad.t-pad.b)*(1-(v-minV)/range);
+  const plotW = W - pad.l - pad.r;
+  const plotH = H - pad.t - pad.b;
+  const toX = i => pad.l + plotW * (data.length > 1 ? i / (data.length - 1) : 0.5);
+  const toY = v => pad.t + plotH * (1 - (v - minV) / range);
 
-  // Grid lines
-  ctx.strokeStyle = theme.border; ctx.lineWidth=1;
-  [0,.25,.5,.75,1].forEach(f => {
-    const y = pad.t + (H-pad.t-pad.b)*f;
-    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    const val = (maxV - (maxV-minV)*f).toFixed(1);
-    ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='right';
-    ctx.fillText(val, pad.l-4, y+4);
+  _chartDrawDashedGrid(ctx, {
+    pad, W, H, theme,
+    ticks: [0, 0.25, 0.5, 0.75, 1],
+    formatLeft: f => (maxV - (maxV - minV) * f).toFixed(1),
+  });
+  _chartDrawXLabels(ctx, labels, toX, H - 8, W, pad, theme);
+
+  const points = data.map((v, i) => ({ x: toX(i), y: toY(v), v }));
+  const baselineY = H - pad.b;
+
+  if (points.length >= 2) {
+    _chartFillArea(ctx, points, pad.t, baselineY, theme.accent, theme.isLight ? 0.18 : 0.26);
+    ctx.beginPath();
+    _chartTraceMonotone(ctx, points, true);
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    ctx.lineTo(points[0].x, baselineY);
+    ctx.strokeStyle = _chartAlpha(theme.accent, 0.35);
+    ctx.lineWidth = 1.5;
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+  }
+
+  points.forEach((p, i) => _chartDrawNode(ctx, p.x, p.y, theme.accent, theme, i === points.length - 1));
+
+  const lastPt = points[points.length - 1];
+  const latestLabel = `${Number.isInteger(lastPt.v) ? lastPt.v : lastPt.v.toFixed(1)} kg`;
+  const pillRect = _chartDrawLatestCallout(ctx, {
+    x: lastPt.x,
+    y: lastPt.y,
+    text: latestLabel,
+    color: theme.accent,
+    theme,
+    W, H, pad,
+    minTop: 4,
   });
 
-  // X labels
-  ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='center';
-  labels.forEach((l,i) => ctx.fillText(l, toX(i), H-4));
-
-  // Gradient fill
-  const grad = ctx.createLinearGradient(0,pad.t,0,H-pad.b);
-  grad.addColorStop(0, typeof hexToRgba === 'function' ? hexToRgba(theme.accent, 0.32) : 'rgba(99,102,241,0.32)');
-  grad.addColorStop(1, typeof hexToRgba === 'function' ? hexToRgba(theme.accent, 0) : 'rgba(99,102,241,0)');
-  ctx.beginPath();
-  ctx.moveTo(toX(0), H-pad.b);
-  data.forEach((_,i) => ctx.lineTo(toX(i), toY(data[i])));
-  ctx.lineTo(toX(data.length-1), H-pad.b);
-  ctx.closePath(); ctx.fillStyle=grad; ctx.fill();
-
-  // Line
-  ctx.beginPath();
-  data.forEach((v,i) => i===0 ? ctx.moveTo(toX(i),toY(v)) : ctx.lineTo(toX(i),toY(v)));
-  ctx.strokeStyle=theme.accent; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
-
-  // Dots
-  data.forEach((v,i) => {
-    ctx.beginPath(); ctx.arc(toX(i),toY(v),4,0,Math.PI*2);
-    ctx.fillStyle=theme.accent; ctx.fill();
-    ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
-  });
+  const targetWeight = typeof userGoals !== 'undefined' && userGoals ? Number(userGoals.targetWeight) : NaN;
+  if (Number.isFinite(targetWeight) && targetWeight > 0 && targetWeight >= minV && targetWeight <= maxV) {
+    _chartDrawTargetLine(ctx, {
+      y: toY(targetWeight),
+      label: `Goal ${targetWeight} kg`,
+      pad, W, H, theme,
+      avoidRect: pillRect,
+    });
+  }
 }
 
 function recordWeight(val) {
@@ -1986,131 +2501,130 @@ function renderCircChart() {
   const canvas = document.getElementById('circChart');
   if(!canvas) return;
   const desc = document.getElementById('circChart-desc');
-  const ctx = canvas.getContext('2d');
   const theme = getChartTheme();
   const sorted = [...circHistory].sort((a,b) => a.date.localeCompare(b.date)).slice(-7);
   const labels = sorted.map(e => parseLocalDate(e.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
   const parts = [
-    { id:'waist', label:'Waist', color: theme.red },
-    { id:'hips', label:'Hips', color: theme.orange },
-    { id:'chest', label:'Chest', color: theme.blue },
+    { id:'waist',     label:'Waist',     color: theme.accent },
+    { id:'hips',      label:'Hips',      color: theme.yellow },
+    { id:'chest',     label:'Chest',     color: theme.accent2 },
     { id:'shoulders', label:'Shoulders', color: theme.green }
   ];
-  const datasets = parts.map(p => ({ ...p, values: sorted.map(entry => entry[p.id] != null ? entry[p.id] : null) }));
-  const nonEmpty = datasets.filter(ds => ds.values.some(v => v !== null));
+  const datasets = parts.map(p => ({ ...p, values: sorted.map(entry => entry[p.id] != null ? Number(entry[p.id]) : null) }));
+  const nonEmpty = datasets.filter(ds => ds.values.some(v => v !== null && Number.isFinite(v)));
 
-  const dpr = window.devicePixelRatio || 1;
-  const W = canvas.offsetWidth || 600;
-  const H = 180;
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0,0,W,H);
+  if (desc) {
+    if (!nonEmpty.length) {
+      desc.textContent = 'No circumference data available.';
+    } else {
+      const latestVals = nonEmpty
+        .map(ds => {
+          const vals = ds.values.filter(v => v !== null && Number.isFinite(v));
+          return { label: ds.label, val: vals.length ? vals[vals.length - 1] : null };
+        })
+        .filter(x => x.val != null)
+        .map(x => `${x.label}: ${x.val} cm`)
+        .join('; ');
+      desc.textContent = `Recent circumference measurements — ${latestVals}`;
+    }
+  }
+
+  const setup = _setupChartCanvas(canvas, 204);
+  if (!setup) return;
+  const { ctx, W, H } = setup;
 
   if(!nonEmpty.length) {
-    ctx.fillStyle = theme.muted;
-    ctx.font = '14px system-ui';
-    ctx.textAlign = 'center';
-    ctx.fillText('Add measurements to see circumference trends', W/2, H/2);
-    if(desc) desc.textContent = 'No circumference data available.';
+    _chartDrawEmptyState(ctx, W, H, 'Add measurements to see circumference trends', theme);
     return;
   }
 
-  ctx.font = '11px system-ui';
-  const pad = {l:42,r:20,t:26,b:34};
-  const titleText = 'Circumference (cm)';
-  const titleW = ctx.measureText(titleText).width;
-  const legendGap = 12;
-  const legendItems = nonEmpty.map(ds => ({
-    label: ds.label,
-    color: ds.color,
-    width: 14 + ctx.measureText(ds.label).width
-  }));
-  const totalInlineW = legendItems.reduce((sum, it) => sum + it.width, 0) + Math.max(0, legendItems.length - 1) * legendGap;
-  const legendPositions = [];
-  if(pad.l + titleW + 16 + totalInlineW <= W - pad.r) {
-    let lx = W - pad.r - totalInlineW;
-    legendItems.forEach(it => {
-      legendPositions.push({ ...it, x: lx, y: 16 });
-      lx += it.width + legendGap;
-    });
-  } else {
-    let lx = pad.l;
-    let ly = 30;
-    legendItems.forEach(it => {
-      if(lx > pad.l && lx + it.width > W - pad.r) {
-        lx = pad.l;
-        ly += 15;
-      }
-      legendPositions.push({ ...it, x: lx, y: ly });
-      lx += it.width + legendGap;
-    });
-    pad.t = ly + 10;
-  }
-
-  const allValues = nonEmpty.flatMap(ds => ds.values.filter(v => v !== null));
-  const minV = Math.min(...allValues) - 2;
-  const maxV = Math.max(...allValues) + 2;
-  const range = maxV - minV || 1;
-  const toX = i => pad.l + (W-pad.l-pad.r)*(labels.length > 1 ? i/(labels.length-1) : 0.5);
-  const toY = v => pad.t + (H-pad.t-pad.b)*(1 - (v-minV)/range);
-
-  ctx.strokeStyle = theme.border; ctx.lineWidth = 1;
-  [0,.25,.5,.75,1].forEach(f => {
-    const y = pad.t + (H-pad.t-pad.b)*f;
-    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'right';
-    ctx.fillText((maxV - (maxV-minV)*f).toFixed(1), pad.l-6, y+4);
+  const legendItems = nonEmpty.map(ds => ({ label: ds.label, color: ds.color, kind: 'dot' }));
+  const legendBottom = _chartDrawLegendRows(ctx, legendItems, {
+    xStart: 8,
+    xEnd: W - 8,
+    startY: 12,
+    rowHeight: 16,
+    theme,
   });
 
-  ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'center';
-  labels.forEach((label,i) => ctx.fillText(label, toX(i), H-14));
+  const pad = { l: 44, r: 16, t: Math.round(legendBottom + 24), b: 26 };
+  const allValues = nonEmpty.flatMap(ds => ds.values.filter(v => v !== null && Number.isFinite(v)));
+  const rawMin = Math.min(...allValues);
+  const rawMax = Math.max(...allValues);
+  const margin = Math.max(1.5, (rawMax - rawMin) * 0.14);
+  const minV = rawMin - margin;
+  const maxV = rawMax + margin;
+  const range = maxV - minV || 1;
+  const plotW = W - pad.l - pad.r;
+  const plotH = Math.max(24, H - pad.t - pad.b);
+  const toX = i => pad.l + plotW * (labels.length > 1 ? i / (labels.length - 1) : 0.5);
+  const toY = v => pad.t + plotH * (1 - (v - minV) / range);
+
+  _chartDrawDashedGrid(ctx, {
+    pad, W, H, theme,
+    ticks: [0, 0.25, 0.5, 0.75, 1],
+    formatLeft: f => {
+      const val = maxV - (maxV - minV) * f;
+      return range < 10 ? val.toFixed(1) : val.toFixed(0);
+    },
+  });
+  _chartDrawXLabels(ctx, labels, toX, H - 8, W, pad, theme);
+
+  const baselineY = H - pad.b;
+  let topCallout = null;
 
   nonEmpty.forEach(ds => {
-    ctx.beginPath();
-    ds.values.forEach((v,i) => {
-      if(v === null) return;
-      const x = toX(i);
-      const y = toY(v);
-      if(ds.values.slice(0,i).every(val => val === null)) ctx.moveTo(x,y);
-      else ctx.lineTo(x,y);
+    const pts = [];
+    ds.values.forEach((v, i) => {
+      if (v === null || !Number.isFinite(v)) return;
+      pts.push({ x: toX(i), y: toY(v), v });
     });
-    ctx.strokeStyle = ds.color; ctx.lineWidth = 2.5; ctx.stroke();
+    if (!pts.length) return;
 
-    ds.values.forEach((v,i) => {
-      if(v === null) return;
-      const x = toX(i);
-      const y = toY(v);
-      ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle = ds.color; ctx.fill();
-      ctx.strokeStyle = theme.bg; ctx.lineWidth = 2; ctx.stroke();
-    });
+    if (nonEmpty.length === 1 && pts.length >= 2) {
+      _chartFillArea(ctx, pts, pad.t, baselineY, ds.color, theme.isLight ? 0.16 : 0.22);
+    }
+
+    if (pts.length >= 2) {
+      ctx.beginPath();
+      _chartTraceMonotone(ctx, pts, true);
+      ctx.strokeStyle = ds.color;
+      ctx.lineWidth = 2.25;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+
+    pts.forEach((p, idx) => _chartDrawNode(ctx, p.x, p.y, ds.color, theme, idx === pts.length - 1));
+
+    const lastPt = pts[pts.length - 1];
+    if (!topCallout || lastPt.y < topCallout.y) {
+      topCallout = {
+        x: lastPt.x,
+        y: lastPt.y,
+        text: `${ds.label} ${Number.isInteger(lastPt.v) ? lastPt.v : lastPt.v.toFixed(1)} cm`,
+        color: ds.color,
+      };
+    }
   });
 
-  ctx.fillStyle = theme.text; ctx.font = '11px system-ui'; ctx.textAlign = 'left';
-  ctx.fillText(titleText, pad.l, 16);
-  ctx.textAlign = 'center';
-  ctx.fillText('Date', W/2, H - 3);
-  ctx.textAlign = 'left';
-
-  legendPositions.forEach(item => {
-    ctx.fillStyle = item.color; ctx.fillRect(item.x, item.y - 8, 10, 10);
-    ctx.fillStyle = theme.text; ctx.fillText(item.label, item.x + 14, item.y);
-  });
-
-  if(desc) {
-    const latestVals = nonEmpty.map(ds => ({ label: ds.label, val: ds.values[ds.values.length-1] })).filter(x => x.val != null).map(x => `${x.label}: ${x.val} cm`).join('; ');
-    desc.textContent = `Recent circumference measurements — ${latestVals}`;
+  if (topCallout) {
+    _chartDrawLatestCallout(ctx, {
+      ...topCallout,
+      theme,
+      W, H, pad,
+      minTop: Math.round(legendBottom + 3),
+    });
   }
 }
 
 function renderPRVolumeChart() {
   const canvas = document.getElementById('prChart');
   if(!canvas) return;
-  const ctx = canvas.getContext('2d');
   const theme = getChartTheme();
   const sorted = [...sessions].sort((a,b) => a.date.localeCompare(b.date)).slice(-10);
   const labels = sorted.map(s => parseLocalDate(s.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
-  const volume = sorted.map(s => s.volumeKg || 0);
+  const volume = sorted.map(s => Number(s.volumeKg) || 0);
   const duration = sorted.map(s => s.durationSecs ? Math.round(s.durationSecs/60) : null);
   const maxWeight = sorted.map(s => {
     const sessionWeights = typeof setsFromSession === 'function'
@@ -2119,166 +2633,276 @@ function renderPRVolumeChart() {
     return sessionWeights.length ? Math.max(...sessionWeights) : 0;
   });
 
+  const hasVol = volume.some(v => v > 0);
+  const hasWt  = maxWeight.some(v => v > 0);
+  const hasDur = duration.some(v => v !== null && v > 0);
+  const isEmpty = !sorted.length || (!hasVol && !hasWt && !hasDur);
+
   const prDescEl = document.getElementById('prChart-desc');
-  if(!sorted.length || (volume.every(v => v === 0) && duration.every(v => v === null) && maxWeight.every(v => v === 0))) {
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    ctx.fillStyle = theme.muted;
-    ctx.font = '14px system-ui';
-    ctx.textAlign = 'center';
-    ctx.fillText('Log workouts to see volume, PR and duration trends', canvas.width/2, 90);
-    if(prDescEl) prDescEl.textContent = 'No workouts logged yet.';
+  if (prDescEl) {
+    if (isEmpty) {
+      prDescEl.textContent = 'No workouts logged yet.';
+    } else {
+      const latestVol = volume.length ? volume[volume.length-1] : 0;
+      const bestPR = maxWeight.length ? Math.max(...maxWeight) : 0;
+      const durVals = duration.filter(v => v !== null);
+      const avgDur = durVals.length ? Math.round(durVals.reduce((a,b) => a+b,0) / durVals.length) : 0;
+      prDescEl.textContent = `Recent ${sorted.length} workouts. Latest volume: ${latestVol} kg. Best PR: ${bestPR} kg. Average duration: ${avgDur} minutes.`;
+    }
+  }
+
+  const setup = _setupChartCanvas(canvas, 214);
+  if (!setup) return;
+  const { ctx, W, H } = setup;
+
+  if (isEmpty) {
+    _chartDrawEmptyState(ctx, W, H, 'Log workouts to see volume, PR and duration trends', theme);
     return;
   }
 
-  const dpr = window.devicePixelRatio || 1;
-  const W = canvas.offsetWidth || 600;
-  const H = 200;
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0,0,W,H);
+  const legendItems = [];
+  if (hasVol) legendItems.push({ label: 'Volume (kg)', color: theme.accent, kind: 'bar' });
+  if (hasWt)  legendItems.push({ label: 'Max wt (kg)', color: theme.green,  kind: 'dot' });
+  if (hasDur) legendItems.push({ label: 'Duration (m)', color: theme.yellow, kind: 'dash' });
 
-  const pad = {l:42,r:58,t:32,b:36};
+  const legendBottom = _chartDrawLegendRows(ctx, legendItems, {
+    xStart: 8,
+    xEnd: W - 8,
+    startY: 12,
+    rowHeight: 16,
+    theme,
+  });
+
+  const showRightDur = hasDur && (hasVol || hasWt);
+  const showRightWt  = !hasDur && hasWt && hasVol;
+  const pad = {
+    l: 42,
+    r: (showRightDur || showRightWt) ? 44 : 16,
+    t: Math.round(legendBottom + 26),
+    b: 26,
+  };
+
   const maxVol = Math.max(...volume, 1);
-  const maxWt = Math.max(...maxWeight, 1);
+  const maxWt  = Math.max(...maxWeight, 1);
   const maxDur = Math.max(...duration.filter(v => v !== null), 1);
-  const volRange = maxVol * 1.1;
-  const wtRange = maxWt * 1.1;
-  const durRange = maxDur * 1.1;
-  const toX = i => pad.l + (W-pad.l-pad.r)*(labels.length > 1 ? i/(labels.length-1) : 0.5);
-  const toYVol = v => pad.t + (H-pad.t-pad.b)*(1 - v/volRange);
-  const toYWt = v => pad.t + (H-pad.t-pad.b)*(1 - v/wtRange);
-  const toYDur = v => pad.t + (H-pad.t-pad.b)*(1 - v/durRange);
+  const volRange = maxVol * 1.15;
+  const wtRange  = maxWt * 1.15;
+  const durRange = maxDur * 1.15;
 
-  ctx.strokeStyle = theme.border; ctx.lineWidth = 1;
-  [0,.25,.5,.75,1].forEach(f => {
-    const y = pad.t + (H-pad.t-pad.b)*f;
-    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'right';
-    ctx.fillText(Math.round((1-f)*volRange), pad.l-6, y+4);
-    ctx.textAlign = 'left';
-    ctx.fillText(Math.round((1-f)*durRange) + 'm', W-pad.r+6, y+4);
+  const plotW = Math.max(24, W - pad.l - pad.r);
+  const plotH = Math.max(24, H - pad.t - pad.b);
+  const baselineY = H - pad.b;
+  const slotW = plotW / sorted.length;
+  const toX = i => pad.l + slotW * (i + 0.5);
+  const toYVol = v => pad.t + plotH * (1 - v / volRange);
+  const toYWt  = v => pad.t + plotH * (1 - v / wtRange);
+  const toYDur = v => pad.t + plotH * (1 - v / durRange);
+
+  _chartDrawDashedGrid(ctx, {
+    pad, W, H, theme,
+    ticks: [0, 0.25, 0.5, 0.75, 1],
+    formatLeft: f => {
+      if (hasVol) return _chartFormatCompact((1 - f) * volRange);
+      if (hasWt)  return Math.round((1 - f) * wtRange) + 'kg';
+      return Math.round((1 - f) * durRange) + 'm';
+    },
+    formatRight: showRightDur
+      ? f => Math.round((1 - f) * durRange) + 'm'
+      : (showRightWt ? f => Math.round((1 - f) * wtRange) + 'kg' : null),
   });
+  _chartDrawXLabels(ctx, labels, toX, H - 8, W, pad, theme);
 
-  ctx.fillStyle = theme.muted; ctx.font = '10px system-ui'; ctx.textAlign = 'center';
-  labels.forEach((label,i) => ctx.fillText(label, toX(i), H-10));
+  // Volume bars with rounded top corners and vertical accent gradient
+  if (hasVol) {
+    const barW = Math.max(8, Math.min(28, slotW * 0.54));
+    const barRadius = Math.min(6, barW / 2);
+    volume.forEach((v, i) => {
+      if (v <= 0) return;
+      const bx = toX(i) - barW / 2;
+      const by = toYVol(v);
+      const bh = Math.max(3, baselineY - by);
+      const isLatest = i === sorted.length - 1;
+      let fill = _chartAlpha(theme.accent, isLatest ? 0.85 : 0.48);
+      if (typeof ctx.createLinearGradient === 'function') {
+        const grad = ctx.createLinearGradient(0, by, 0, baselineY);
+        if (isLatest) {
+          grad.addColorStop(0, _chartAlpha(theme.accent, theme.isLight ? 0.92 : 0.96));
+          grad.addColorStop(1, _chartAlpha(theme.accent2, theme.isLight ? 0.34 : 0.42));
+        } else {
+          grad.addColorStop(0, _chartAlpha(theme.accent, theme.isLight ? 0.54 : 0.62));
+          grad.addColorStop(1, _chartAlpha(theme.accent, theme.isLight ? 0.14 : 0.16));
+        }
+        fill = grad;
+      }
+      if (_chartTopRoundedBarPath(ctx, bx, by, barW, bh, barRadius)) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = _chartAlpha(theme.accent, isLatest ? 0.95 : 0.42);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    });
+  }
 
-  ctx.beginPath();
-  volume.forEach((v,i) => {
-    const x=toX(i); const y=toYVol(v);
-    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-  });
-  ctx.strokeStyle=theme.blue; ctx.lineWidth=2.5; ctx.stroke();
+  // Max Weight smooth overlay curve
+  if (hasWt) {
+    const wtPts = [];
+    maxWeight.forEach((v, i) => {
+      if (v > 0) wtPts.push({ x: toX(i), y: toYWt(v), v });
+    });
+    if (wtPts.length >= 2) {
+      ctx.beginPath();
+      _chartTraceMonotone(ctx, wtPts, true);
+      ctx.strokeStyle = theme.green;
+      ctx.lineWidth = 2.25;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
+    wtPts.forEach((p, idx) => _chartDrawNode(ctx, p.x, p.y, theme.green, theme, idx === wtPts.length - 1));
+  }
 
-  ctx.beginPath();
-  maxWeight.forEach((v,i)=>{
-    const x=toX(i); const y=toYWt(v);
-    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-  });
-  ctx.strokeStyle=theme.green; ctx.lineWidth=2.5; ctx.setLineDash([6,4]); ctx.stroke(); ctx.setLineDash([]);
+  // Duration smooth dashed overlay curve
+  if (hasDur) {
+    const durPts = [];
+    duration.forEach((v, i) => {
+      if (v !== null && v > 0) durPts.push({ x: toX(i), y: toYDur(v), v });
+    });
+    if (durPts.length >= 2) {
+      ctx.beginPath();
+      _chartTraceMonotone(ctx, durPts, true);
+      ctx.strokeStyle = theme.yellow;
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([5, 3]);
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+    }
+    durPts.forEach((p, idx) => _chartDrawNode(ctx, p.x, p.y, theme.yellow, theme, idx === durPts.length - 1));
+  }
 
-  ctx.beginPath();
-  duration.forEach((v,i)=>{
-    if(v===null) return;
-    const x=toX(i); const y=toYDur(v);
-    i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
-  });
-  ctx.strokeStyle=theme.yellow; ctx.lineWidth=2.5; ctx.stroke();
-
-  volume.forEach((v,i)=>{
-    const x=toX(i); const y=toYVol(v);
-    ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle=theme.blue; ctx.fill(); ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
-  });
-
-  maxWeight.forEach((v,i)=>{ if(v===0) return; const x=toX(i); const y=toYWt(v); ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle=theme.green; ctx.fill(); ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke(); });
-  duration.forEach((v,i)=>{ if(v===null) return; const x=toX(i); const y=toYDur(v); ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fillStyle=theme.yellow; ctx.fill(); ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke(); });
-
-  ctx.fillStyle=theme.text; ctx.font='11px system-ui'; ctx.textAlign='left'; ctx.fillText('Volume (kg)', pad.l, pad.t - 12);
-  ctx.fillText('Weight / Duration', pad.l + 130, pad.t - 12);
-  ctx.fillStyle=theme.blue; ctx.fillRect(W - pad.r - 150, pad.t - 18, 10, 10); ctx.fillStyle=theme.text; ctx.fillText('Volume (kg)', W - pad.r - 134, pad.t - 8);
-  ctx.fillStyle=theme.green; ctx.fillRect(W - pad.r - 70, pad.t - 18, 10, 10); ctx.fillStyle=theme.text; ctx.fillText('Max weight (kg)', W - pad.r - 54, pad.t - 8);
-  ctx.fillStyle=theme.yellow; ctx.fillRect(W - pad.r - 150, pad.t + 2, 10, 10); ctx.fillStyle=theme.text; ctx.fillText('Duration (mins)', W - pad.r - 134, pad.t + 12);
-  // Accessible summary for screen readers
-  if(prDescEl) {
-    const latestVol = volume.length ? volume[volume.length-1] : 0;
-    const bestPR = maxWeight.length ? Math.max(...maxWeight) : 0;
-    const durVals = duration.filter(v => v !== null);
-    const avgDur = durVals.length ? Math.round(durVals.reduce((a,b) => a+b,0) / durVals.length) : 0;
-    prDescEl.textContent = `Recent ${sorted.length} workouts. Latest volume: ${latestVol} kg. Best PR: ${bestPR} kg. Average duration: ${avgDur} minutes.`;
+  // Latest session callout pill
+  let callout = null;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    if (volume[i] > 0) {
+      callout = { x: toX(i), y: toYVol(volume[i]), text: `${_chartFormatCompact(volume[i])} kg`, color: theme.accent };
+      break;
+    }
+  }
+  if (!callout && hasWt) {
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      if (maxWeight[i] > 0) {
+        callout = { x: toX(i), y: toYWt(maxWeight[i]), text: `${maxWeight[i]} kg`, color: theme.green };
+        break;
+      }
+    }
+  }
+  if (!callout && hasDur) {
+    for (let i = sorted.length - 1; i >= 0; i--) {
+      if (duration[i] !== null && duration[i] > 0) {
+        callout = { x: toX(i), y: toYDur(duration[i]), text: `${duration[i]}m`, color: theme.yellow };
+        break;
+      }
+    }
+  }
+  if (callout) {
+    _chartDrawLatestCallout(ctx, {
+      ...callout,
+      theme,
+      W, H, pad,
+      minTop: Math.round(legendBottom + 3),
+    });
   }
 }
 
 function renderBFChart() {
   const canvas = document.getElementById('bfChart');
   if(!canvas) return;
-  const ctx = canvas.getContext('2d');
   const theme = getChartTheme();
   const sorted = [...bodyComp].sort((a,b) => a.date.localeCompare(b.date)).slice(-10);
-  const data = sorted.map(e => e.bf);
+  const data = sorted.map(e => Number(e.bf));
   const labels = sorted.map(e => parseLocalDate(e.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}));
 
-  if(!data.length) { ctx.clearRect(0,0,canvas.width,canvas.height); return; }
   const bfDesc = document.getElementById('bfChart-desc');
   if(bfDesc) {
     const latest = data.length ? data[data.length-1] : null;
     bfDesc.textContent = `Body fat trend over ${data.length} entries. Latest: ${latest === null ? 'no data' : latest + '%'}.`;
   }
 
-  const dpr = window.devicePixelRatio || 1;
-  const W = canvas.offsetWidth || 600;
-  const H = 140;
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0,0,W,H);
+  const setup = _setupChartCanvas(canvas, 158);
+  if (!setup) return;
+  const { ctx, W, H } = setup;
 
-  const pad = {l:40,r:20,t:15,b:25};
-  const minV = Math.min(...data)-2;
-  const maxV = Math.max(...data)+2;
+  if(!data.length) {
+    _chartDrawEmptyState(ctx, W, H, 'No body fat data yet', theme);
+    return;
+  }
+
+  const pad = { l: 46, r: 16, t: 32, b: 26 };
+  const rawMin = Math.min(...data);
+  const rawMax = Math.max(...data);
+  const margin = Math.max(1.5, (rawMax - rawMin) * 0.18);
+  const minV = Math.max(0, rawMin - margin);
+  const maxV = rawMax + margin;
   const range = maxV - minV || 1;
-  const toX = i => pad.l + (W-pad.l-pad.r)*i/(Math.max(data.length-1,1));
-  const toY = v => pad.t + (H-pad.t-pad.b)*(1-(v-minV)/range);
+  const plotW = W - pad.l - pad.r;
+  const plotH = H - pad.t - pad.b;
+  const toX = i => pad.l + plotW * (data.length > 1 ? i / (data.length - 1) : 0.5);
+  const toY = v => pad.t + plotH * (1 - (v - minV) / range);
 
-  // Grid
-  ctx.strokeStyle = theme.border; ctx.lineWidth=1;
-  [0,.5,1].forEach(f => {
-    const y = pad.t + (H-pad.t-pad.b)*f;
-    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
-    ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='right';
-    ctx.fillText((maxV-(maxV-minV)*f).toFixed(1)+'%', pad.l-4, y+4);
+  _chartDrawDashedGrid(ctx, {
+    pad, W, H, theme,
+    ticks: [0, 0.5, 1],
+    formatLeft: f => (maxV - (maxV - minV) * f).toFixed(1) + '%',
   });
-  ctx.fillStyle=theme.muted; ctx.font='10px system-ui'; ctx.textAlign='center';
-  labels.forEach((l,i) => ctx.fillText(l, toX(i), H-4));
+  _chartDrawXLabels(ctx, labels, toX, H - 8, W, pad, theme);
 
-  // Gradient fill
-  const grad = ctx.createLinearGradient(0,pad.t,0,H-pad.b);
-  grad.addColorStop(0, typeof hexToRgba === 'function' ? hexToRgba(theme.accent2, 0.30) : 'rgba(6,182,212,0.30)');
-  grad.addColorStop(1, typeof hexToRgba === 'function' ? hexToRgba(theme.accent2, 0) : 'rgba(6,182,212,0)');
-  ctx.beginPath(); ctx.moveTo(toX(0),H-pad.b);
-  data.forEach((_,i) => ctx.lineTo(toX(i),toY(data[i])));
-  ctx.lineTo(toX(data.length-1),H-pad.b); ctx.closePath(); ctx.fillStyle=grad; ctx.fill();
+  const points = data.map((v, i) => ({ x: toX(i), y: toY(v), v }));
+  const baselineY = H - pad.b;
 
-  // Line
-  ctx.beginPath();
-  data.forEach((v,i) => i===0 ? ctx.moveTo(toX(i),toY(v)) : ctx.lineTo(toX(i),toY(v)));
-  ctx.strokeStyle=theme.accent2; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
+  if (points.length >= 2) {
+    _chartFillArea(ctx, points, pad.t, baselineY, theme.accent2, theme.isLight ? 0.18 : 0.26);
+    ctx.beginPath();
+    _chartTraceMonotone(ctx, points, true);
+    ctx.strokeStyle = theme.accent2;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    ctx.lineTo(points[0].x, baselineY);
+    ctx.strokeStyle = _chartAlpha(theme.accent2, 0.35);
+    ctx.lineWidth = 1.5;
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+  }
 
-  // Dots
-  data.forEach((v,i) => {
-    ctx.beginPath(); ctx.arc(toX(i),toY(v),4,0,Math.PI*2);
-    ctx.fillStyle=theme.accent2; ctx.fill();
-    ctx.strokeStyle=theme.bg; ctx.lineWidth=2; ctx.stroke();
+  points.forEach((p, i) => _chartDrawNode(ctx, p.x, p.y, theme.accent2, theme, i === points.length - 1));
+
+  const lastPt = points[points.length - 1];
+  const pillRect = _chartDrawLatestCallout(ctx, {
+    x: lastPt.x,
+    y: lastPt.y,
+    text: `${Number.isInteger(lastPt.v) ? lastPt.v : lastPt.v.toFixed(1)}%`,
+    color: theme.accent2,
+    theme,
+    W, H, pad,
+    minTop: 4,
   });
 
   // Target line
-  if(userGoals.targetBF && userGoals.targetBF >= minV && userGoals.targetBF <= maxV) {
-    const ty = toY(userGoals.targetBF);
-    ctx.setLineDash([5,5]);
-    ctx.strokeStyle=theme.green; ctx.lineWidth=1;
-    ctx.beginPath(); ctx.moveTo(pad.l,ty); ctx.lineTo(W-pad.r,ty); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle=theme.green; ctx.font='10px system-ui'; ctx.textAlign='left';
-    ctx.fillText('Target', W-pad.r-35, ty-5);
+  const targetBF = typeof userGoals !== 'undefined' && userGoals ? Number(userGoals.targetBF) : NaN;
+  if (Number.isFinite(targetBF) && targetBF > 0 && targetBF >= minV && targetBF <= maxV) {
+    _chartDrawTargetLine(ctx, {
+      y: toY(targetBF),
+      label: `Target ${targetBF}%`,
+      pad, W, H, theme,
+      avoidRect: pillRect,
+    });
   }
 }
 
