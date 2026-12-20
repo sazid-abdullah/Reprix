@@ -224,6 +224,17 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})`;
 }
 
+function _blendHexOver(fgHex, bgHex, alpha) {
+  const fg = hexToRgb(fgHex);
+  const bg = hexToRgb(bgHex);
+  const a = Math.min(1, Math.max(0, Number(alpha) || 0));
+  return rgbToHex(
+    fg.r * a + bg.r * (1 - a),
+    fg.g * a + bg.g * (1 - a),
+    fg.b * a + bg.b * (1 - a)
+  );
+}
+
 function relativeLuminance(r, g, b) {
   const linearize = channel => {
     const v = Math.min(255, Math.max(0, Number(channel) || 0)) / 255;
@@ -438,40 +449,43 @@ function buildThemeTokens(accentHex, mode, opts = {}) {
     muted2Hex = hslToHex(surfaceH, 0.16, 0.72);
   } else {
     if (intensity === 'subtle') {
-      bgSolid      = hslToHex(surfaceH, 0.18, 0.965);
-      surfaceSolid = hslToHex(surfaceH, 0.18, 0.985);
-      cardSolid    = hslToHex(surfaceH, 0.20, 0.94);
-      card2Solid   = hslToHex(surfaceH, 0.22, 0.905);
-      borderHex    = hslToHex(surfaceH, 0.20, 0.83);
-      border2Hex   = hslToHex(surfaceH, 0.24, 0.76);
-      heroStart    = hslToHex(surfaceH, 0.20, 0.985);
-      heroEnd      = hslToHex(accentH,  0.24, 0.93);
+      bgSolid      = hslToHex(surfaceH, 0.16, 0.945);
+      surfaceSolid = hslToHex(surfaceH, 0.14, 0.990);
+      cardSolid    = hslToHex(surfaceH, 0.18, 0.972);
+      card2Solid   = hslToHex(surfaceH, 0.20, 0.932);
+      borderHex    = hslToHex(surfaceH, 0.18, 0.84);
+      border2Hex   = hslToHex(surfaceH, 0.22, 0.76);
+      heroStart    = hslToHex(surfaceH, 0.16, 0.988);
+      heroEnd      = hslToHex(accentH,  0.20, 0.945);
     } else if (intensity === 'vivid') {
-      bgSolid      = hslToHex(surfaceH, 0.34, 0.958);
-      surfaceSolid = hslToHex(surfaceH, 0.34, 0.985);
-      cardSolid    = hslToHex(surfaceH, 0.40, 0.93);
-      card2Solid   = hslToHex(surfaceH, 0.42, 0.90);
-      borderHex    = hslToHex(surfaceH, 0.40, 0.81);
-      border2Hex   = hslToHex(surfaceH, 0.44, 0.74);
-      heroStart    = hslToHex(accentH,  0.40, 0.965);
-      heroEnd      = hslToHex(accent2H, 0.44, 0.905);
+      bgSolid      = hslToHex(surfaceH, 0.32, 0.935);
+      surfaceSolid = hslToHex(surfaceH, 0.30, 0.986);
+      cardSolid    = hslToHex(surfaceH, 0.44, 0.962);
+      card2Solid   = hslToHex(surfaceH, 0.44, 0.918);
+      borderHex    = hslToHex(surfaceH, 0.38, 0.81);
+      border2Hex   = hslToHex(surfaceH, 0.42, 0.73);
+      heroStart    = hslToHex(accentH,  0.36, 0.978);
+      heroEnd      = hslToHex(accent2H, 0.40, 0.925);
     } else {
-      bgSolid      = hslToHex(surfaceH, 0.26, 0.962);
-      surfaceSolid = hslToHex(surfaceH, 0.26, 0.985);
-      cardSolid    = hslToHex(surfaceH, 0.30, 0.935);
-      card2Solid   = hslToHex(surfaceH, 0.32, 0.902);
-      borderHex    = hslToHex(surfaceH, 0.30, 0.82);
-      border2Hex   = hslToHex(surfaceH, 0.34, 0.75);
-      heroStart    = hslToHex(surfaceH, 0.30, 0.98);
-      heroEnd      = hslToHex(accent2H, 0.34, 0.915);
+      bgSolid      = hslToHex(surfaceH, 0.24, 0.940);
+      surfaceSolid = hslToHex(surfaceH, 0.22, 0.988);
+      cardSolid    = hslToHex(surfaceH, 0.30, 0.968);
+      card2Solid   = hslToHex(surfaceH, 0.32, 0.925);
+      borderHex    = hslToHex(surfaceH, 0.28, 0.83);
+      border2Hex   = hslToHex(surfaceH, 0.32, 0.75);
+      heroStart    = hslToHex(surfaceH, 0.26, 0.984);
+      heroEnd      = hslToHex(accent2H, 0.30, 0.935);
     }
-    textHex   = hslToHex(surfaceH, 0.24, 0.14);
-    mutedHex  = hslToHex(surfaceH, 0.18, 0.40);
-    muted2Hex = hslToHex(surfaceH, 0.20, 0.32);
+    textHex   = hslToHex(surfaceH, 0.26, hasWallpaper ? 0.11 : 0.14);
+    mutedHex  = hslToHex(surfaceH, 0.20, hasWallpaper ? 0.33 : 0.39);
+    muted2Hex = hslToHex(surfaceH, 0.22, hasWallpaper ? 0.24 : 0.30);
   }
 
-  const adjustedAccent = _ensureContrastAgainstCard(cleanAccent, cardSolid, isLight);
-  const adjustedAccent2 = _ensureContrastAgainstCard(cleanSecondary, cardSolid, isLight);
+  const contrastBase = (isLight && hasWallpaper)
+    ? _blendHexOver(cardSolid, '#0b0d13', 0.91)
+    : cardSolid;
+  const adjustedAccent = _ensureContrastAgainstCard(cleanAccent, contrastBase, isLight);
+  const adjustedAccent2 = _ensureContrastAgainstCard(cleanSecondary, contrastBase, isLight);
 
   const adjRgb = hexToRgb(adjustedAccent);
   const { h: ah, s: as, l: al } = rgbToHsl(adjRgb.r, adjRgb.g, adjRgb.b);
@@ -492,32 +506,44 @@ function buildThemeTokens(accentHex, mode, opts = {}) {
     ? '#ffffff'
     : '#0b0d13';
 
+  const wallpaperScrim = hasWallpaper
+    ? (isLight
+      ? hexToRgba(surfaceSolid, Number((scrimOpacity * 0.65).toFixed(3)))
+      : hexToRgba(bgSolid, scrimOpacity))
+    : 'transparent';
+  const wallpaperScrimEnd = hasWallpaper
+    ? (isLight
+      ? hexToRgba(bgSolid, Number((scrimOpacity * 0.78).toFixed(3)))
+      : hexToRgba(bgSolid, Math.min(0.95, Number((scrimOpacity + 0.10).toFixed(3)))))
+    : 'transparent';
+
   const tokens = {
-    '--bg':                bgSolid,
-    '--surface':           hasWallpaper ? hexToRgba(surfaceSolid, isLight ? 0.86 : 0.84) : surfaceSolid,
-    '--card':              hasWallpaper ? hexToRgba(cardSolid, isLight ? 0.82 : 0.78) : cardSolid,
-    '--card2':             hasWallpaper ? hexToRgba(card2Solid, isLight ? 0.85 : 0.82) : card2Solid,
-    '--border':            borderHex,
-    '--border2':           border2Hex,
-    '--card-border':       cardBorder,
-    '--nav-bg':            hasWallpaper ? hexToRgba(bgSolid, 0.84) : hexToRgba(bgSolid, isLight ? 0.97 : 0.96),
-    '--hero-start':        heroStart,
-    '--hero-end':          heroEnd,
-    '--text':              textHex,
-    '--muted':             mutedHex,
-    '--muted2':            muted2Hex,
-    '--wallpaper-scrim':   hasWallpaper ? hexToRgba(bgSolid, scrimOpacity) : 'transparent',
-    '--accent':            adjustedAccent,
-    '--accent2':           adjustedAccent2,
-    '--accent2-dim':       accent2Dim,
-    '--accent-grad':       accentGrad,
-    '--accent-glow':       accentGlow,
-    '--accent-hover':      accentHover,
-    '--accent-dim':        accentDim,
-    '--accent-border-low': accentBorderLow,
-    '--accent-border-mid': accentBorderMid,
-    '--accent-border-hi':  accentBorderHi,
-    '--accent-fg':         accentFg,
+    '--bg':                  bgSolid,
+    '--surface':             hasWallpaper ? hexToRgba(surfaceSolid, isLight ? 0.96 : 0.90) : surfaceSolid,
+    '--card':                hasWallpaper ? hexToRgba(cardSolid, isLight ? 0.91 : 0.80) : cardSolid,
+    '--card2':               hasWallpaper ? hexToRgba(card2Solid, isLight ? 0.93 : 0.84) : card2Solid,
+    '--border':              borderHex,
+    '--border2':             border2Hex,
+    '--card-border':         cardBorder,
+    '--nav-bg':              hasWallpaper ? (isLight ? hexToRgba(surfaceSolid, 0.94) : hexToRgba(bgSolid, 0.86)) : hexToRgba(bgSolid, isLight ? 0.97 : 0.96),
+    '--hero-start':          hasWallpaper ? hexToRgba(heroStart, isLight ? 0.93 : 0.86) : heroStart,
+    '--hero-end':            hasWallpaper ? hexToRgba(heroEnd, isLight ? 0.89 : 0.80) : heroEnd,
+    '--text':                textHex,
+    '--muted':               mutedHex,
+    '--muted2':              muted2Hex,
+    '--wallpaper-scrim':     wallpaperScrim,
+    '--wallpaper-scrim-end': wallpaperScrimEnd,
+    '--accent':              adjustedAccent,
+    '--accent2':             adjustedAccent2,
+    '--accent2-dim':         accent2Dim,
+    '--accent-grad':         accentGrad,
+    '--accent-glow':         accentGlow,
+    '--accent-hover':        accentHover,
+    '--accent-dim':          accentDim,
+    '--accent-border-low':   accentBorderLow,
+    '--accent-border-mid':   accentBorderMid,
+    '--accent-border-hi':    accentBorderHi,
+    '--accent-fg':           accentFg,
   };
 
   return { tokens, metaThemeColor: bgSolid, accent: adjustedAccent, accent2: adjustedAccent2, accentFg };

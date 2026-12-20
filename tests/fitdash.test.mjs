@@ -1233,6 +1233,149 @@ describe('Theme Engine (js/theme-engine.js)', () => {
     assert.equal(presetSandbox.setThemeIntensity('subtle'), true);
     assert.equal(JSON.parse(presetSandbox.localStorage.getItem('fitdash_custom_theme')).intensity, 'subtle');
   });
+
+  it('buildThemeTokens elevates Light Mode cards above background while preserving subtle < balanced < vivid saturation', () => {
+    const ctx = setupThemeEngine();
+    const lumOf = hex => {
+      const { r, g, b } = ctx.hexToRgb(hex);
+      return ctx.relativeLuminance(r, g, b);
+    };
+    const satOf = hex => {
+      const { r, g, b } = ctx.hexToRgb(hex);
+      return ctx.rgbToHsl(r, g, b).s;
+    };
+
+    const cases = [
+      { label: 'default Reprix indigo', accent: '#6366f1', opts: {} },
+      { label: 'dark slate surface', accent: '#6366f1', opts: { surfaceHex: '#1e293b' } },
+      { label: 'emerald preset', accent: '#10b981', opts: { secondaryHex: '#06b6d4' } },
+      { label: 'amber warm surface', accent: '#f59e0b', opts: { surfaceHex: '#78350f', secondaryHex: '#f97316' } },
+      { label: 'crimson surface', accent: '#e63946', opts: { surfaceHex: '#7f1d1d', secondaryHex: '#ff6b35' } },
+    ];
+
+    for (const { label, accent, opts } of cases) {
+      const byIntensity = {};
+      for (const intensity of ['subtle', 'balanced', 'vivid']) {
+        const built = ctx.buildThemeTokens(accent, 'light', {
+          ...opts,
+          hasWallpaper: false,
+          intensity,
+        });
+        byIntensity[intensity] = built;
+
+        const { '--surface': surfaceHex, '--card': cardHex, '--bg': bgHex, '--card2': card2Hex } = built.tokens;
+        const surfaceLum = lumOf(surfaceHex);
+        const cardLum = lumOf(cardHex);
+        const bgLum = lumOf(bgHex);
+        const card2Lum = lumOf(card2Hex);
+
+        assert.ok(
+          cardLum > bgLum,
+          `Expected Light Mode --card (${cardHex}, L=${cardLum}) > --bg (${bgHex}, L=${bgLum}) for ${label} [${intensity}]`
+        );
+        assert.ok(
+          surfaceLum > cardLum && cardLum > bgLum && bgLum > card2Lum,
+          `Expected Light Mode luminance --surface (${surfaceLum}) > --card (${cardLum}) > --bg (${bgLum}) > --card2 (${card2Lum}) for ${label} [${intensity}]`
+        );
+      }
+
+      const subtleSat = satOf(byIntensity.subtle.tokens['--card']);
+      const balancedSat = satOf(byIntensity.balanced.tokens['--card']);
+      const vividSat = satOf(byIntensity.vivid.tokens['--card']);
+      assert.ok(
+        subtleSat < balancedSat && balancedSat < vividSat,
+        `Expected Light Mode card saturation subtle (${subtleSat}) < balanced (${balancedSat}) < vivid (${vividSat}) for ${label}`
+      );
+    }
+  });
+
+  it('buildThemeTokens handles Light Mode wallpaper translucency, softer gradient scrim, and >= 4.5 worst-case contrast over #0b0d13', () => {
+    const ctx = setupThemeEngine();
+    const parseRgba = val => {
+      const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/.exec(val);
+      assert.ok(m, `Expected rgba(...) token, got ${val}`);
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: Number(m[4]) };
+    };
+
+    const lightWp = ctx.buildThemeTokens('#6366f1', 'light', { hasWallpaper: true, scrimOpacity: 0.72 });
+    const darkWp = ctx.buildThemeTokens('#6366f1', 'dark', { hasWallpaper: true, scrimOpacity: 0.72 });
+
+    for (const token of ['--surface', '--card', '--card2', '--nav-bg', '--hero-start', '--hero-end', '--wallpaper-scrim', '--wallpaper-scrim-end']) {
+      const parsed = parseRgba(lightWp.tokens[token]);
+      assert.ok(parsed.a > 0 && parsed.a < 1, `Expected translucent alpha for Light Mode ${token}, got ${lightWp.tokens[token]}`);
+      const darkParsed = parseRgba(darkWp.tokens[token]);
+      assert.ok(darkParsed.a > 0 && darkParsed.a < 1, `Expected translucent alpha for Dark Mode ${token}, got ${darkWp.tokens[token]}`);
+    }
+
+    const lightCardAlpha = parseRgba(lightWp.tokens['--card']).a;
+    assert.ok(lightCardAlpha >= 0.90, `Expected Light Mode wallpaper --card alpha >= 0.90, got ${lightCardAlpha}`);
+    assert.equal(lightCardAlpha, 0.91);
+
+    const lightScrimAlpha = parseRgba(lightWp.tokens['--wallpaper-scrim']).a;
+    const darkScrimAlpha = parseRgba(darkWp.tokens['--wallpaper-scrim']).a;
+    assert.ok(
+      lightScrimAlpha < darkScrimAlpha,
+      `Expected softer Light Mode --wallpaper-scrim alpha (${lightScrimAlpha}) than Dark Mode (${darkScrimAlpha})`
+    );
+    const lightScrimEndAlpha = parseRgba(lightWp.tokens['--wallpaper-scrim-end']).a;
+    const darkScrimEndAlpha = parseRgba(darkWp.tokens['--wallpaper-scrim-end']).a;
+    assert.ok(
+      lightScrimEndAlpha < darkScrimEndAlpha,
+      `Expected softer Light Mode --wallpaper-scrim-end alpha (${lightScrimEndAlpha}) than Dark Mode (${darkScrimEndAlpha})`
+    );
+
+    for (const mode of ['light', 'dark']) {
+      const noWp = ctx.buildThemeTokens('#6366f1', mode, { hasWallpaper: false, scrimOpacity: 0.72 });
+      for (const token of ['--surface', '--card', '--card2', '--hero-start', '--hero-end']) {
+        assert.match(noWp.tokens[token], /^#[0-9a-f]{6}$/i, `Expected solid hex for ${token} in ${mode} mode without wallpaper`);
+      }
+      assert.equal(noWp.tokens['--wallpaper-scrim'], 'transparent');
+      assert.equal(noWp.tokens['--wallpaper-scrim-end'], 'transparent');
+    }
+
+    const testColors = ['#6366f1', '#06b6d4', '#f59e0b', '#ffffff', '#ffff00', '#000000'];
+    for (const intensity of ['subtle', 'balanced', 'vivid']) {
+      for (const surfaceHex of [null, '#1e293b']) {
+        for (let i = 0; i < testColors.length; i++) {
+          const accentHex = testColors[i];
+          const secondaryHex = testColors[(i + 1) % testColors.length];
+          const solid = ctx.buildThemeTokens(accentHex, 'light', {
+            hasWallpaper: false,
+            secondaryHex,
+            surfaceHex,
+            intensity,
+          });
+          const built = ctx.buildThemeTokens(accentHex, 'light', {
+            hasWallpaper: true,
+            scrimOpacity: 0.72,
+            secondaryHex,
+            surfaceHex,
+            intensity,
+          });
+
+          const cardRgba = parseRgba(built.tokens['--card']);
+          const solidCard = solid.tokens['--card'];
+          assert.equal(ctx.rgbToHex(cardRgba.r, cardRgba.g, cardRgba.b), solidCard);
+
+          const worstCaseCard = ctx._blendHexOver(solidCard, '#0b0d13', cardRgba.a);
+          assert.match(worstCaseCard, /^#[0-9a-f]{6}$/);
+          assert.equal(built.tokens['--accent'], built.accent);
+          assert.equal(built.tokens['--accent2'], built.accent2);
+
+          const accentContrast = ctx.contrastRatio(built.accent, worstCaseCard);
+          const accent2Contrast = ctx.contrastRatio(built.accent2, worstCaseCard);
+          assert.ok(
+            accentContrast >= 4.5,
+            `Light+wallpaper accent ${accentHex}->${built.accent} had contrast ${accentContrast} against worst-case card ${worstCaseCard} [${intensity}]`
+          );
+          assert.ok(
+            accent2Contrast >= 4.5,
+            `Light+wallpaper accent2 ${secondaryHex}->${built.accent2} had contrast ${accent2Contrast} against worst-case card ${worstCaseCard} [${intensity}]`
+          );
+        }
+      }
+    }
+  });
 });
 
 describe('Health Connect Patcher (scripts/patch-android-health.mjs)', () => {

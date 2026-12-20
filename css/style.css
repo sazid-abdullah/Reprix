@@ -27,6 +27,7 @@
   --hero-start:        #18181f;
   --hero-end:          #18182e;
   --wallpaper-scrim:   transparent;
+  --wallpaper-scrim-end: transparent;
   --orange:    #ff6b35;
   --green:     #4ade80;
   --blue:      #60a5fa;
@@ -80,7 +81,7 @@ body {
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: var(--wallpaper-scrim);
+  background: linear-gradient(180deg, var(--wallpaper-scrim), var(--wallpaper-scrim-end, var(--wallpaper-scrim)));
   pointer-events: none;
   display: none;
 }
@@ -1066,6 +1067,7 @@ input, select, textarea { min-width:0; max-width:100%; }
   --hero-start:        #ffffff;
   --hero-end:          #eef0ff;
   --wallpaper-scrim:   transparent;
+  --wallpaper-scrim-end: transparent;
 }
 [data-theme="light"] #nav {
   background: var(--nav-bg);
@@ -1207,6 +1209,45 @@ input, select, textarea { min-width:0; max-width:100%; }
 [data-theme="light"][data-wallpaper="on"] .meal-card,
 [data-theme="light"][data-wallpaper="on"] .warmup-card {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+[data-theme="light"][data-wallpaper="on"] #app-wallpaper {
+  filter: brightness(1.06) saturate(1.04);
+}
+[data-theme="light"][data-wallpaper="on"] .page-title,
+[data-theme="light"][data-wallpaper="on"] .page > h1,
+[data-theme="light"][data-wallpaper="on"] #page-progress > div:first-child,
+[data-theme="light"][data-wallpaper="on"] #page-settings > div:first-child,
+[data-theme="light"][data-wallpaper="on"] .section-title,
+[data-theme="light"][data-wallpaper="on"] .dash-section-title,
+[data-theme="light"][data-wallpaper="on"] .settings-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+[data-theme="light"][data-wallpaper="on"] #page-nutrition > div:first-child {
+  display: inline-block;
+  max-width: 100%;
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+[data-theme="light"][data-wallpaper="on"] .card .section-title,
+[data-theme="light"][data-wallpaper="on"] .settings-card .section-title,
+[data-theme="light"][data-wallpaper="on"] .modal .section-title,
+[data-theme="light"][data-wallpaper="on"] .weight-chart-wrap .section-title {
+  display: block;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
 }
 
 /* ── THEME TOGGLE ────────────────────────────────────────── */
