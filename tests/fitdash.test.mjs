@@ -2605,3 +2605,581 @@ describe('Exercise DB & Form Guide Pipeline', () => {
     assert.equal(/class="fg-(?:meta|badge|steps)"[^>]*\bstyle=/i.test(modal.innerHTML), false, 'fg-meta, fg-badge, and fg-steps must not have inline style attributes');
   });
 });
+
+describe('Nutrition DB & Evaluation Pipeline', () => {
+  const EXPECTED_MICRO_KEYS = [
+    'fiber_g', 'sodium_mg', 'potassium_mg', 'calcium_mg', 'iron_mg',
+    'magnesium_mg', 'zinc_mg', 'phosphorus_mg', 'folate_mcg', 'vitamin_a_mcg',
+    'vitamin_c_mg', 'vitamin_d_mcg', 'vitamin_e_mg', 'vitamin_k_mcg', 'vitamin_b12_mcg',
+  ];
+
+  function setupNutritionPipeline(extraGlobals = {}) {
+    const ctx = createFitDashSandbox(extraGlobals);
+    loadScripts(ctx, ['js/state.js', 'js/nutrition-db.js']);
+    return { ctx };
+  }
+
+  function makeMockNutritionIDB() {
+    const stores = new Map();
+    return {
+      _stores: stores,
+      open() {
+        const req = {};
+        setTimeout(() => {
+          const db = {
+            objectStoreNames: { contains: (s) => stores.has(s) },
+            createObjectStore(s) {
+              if (!stores.has(s)) stores.set(s, new Map());
+              return {};
+            },
+            transaction(storeName) {
+              if (!stores.has(storeName)) stores.set(storeName, new Map());
+              const map = stores.get(storeName);
+              const tx = {
+                objectStore() {
+                  return {
+                    get(key) {
+                      const getReq = { result: map.has(key) ? JSON.parse(JSON.stringify(map.get(key))) : undefined };
+                      setTimeout(() => {
+                        if (getReq.onsuccess) getReq.onsuccess({ target: getReq });
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return getReq;
+                    },
+                    getAll() {
+                      const vals = [...map.values()].map(v => JSON.parse(JSON.stringify(v)));
+                      const allReq = { result: vals };
+                      setTimeout(() => {
+                        if (allReq.onsuccess) allReq.onsuccess({ target: allReq });
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return allReq;
+                    },
+                    put(val, key) {
+                      map.set(key, JSON.parse(JSON.stringify(val)));
+                      setTimeout(() => {
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return {};
+                    },
+                  };
+                },
+              };
+              return tx;
+            },
+            close() {},
+          };
+          if (req.onupgradeneeded) req.onupgradeneeded({ target: { result: db } });
+          if (req.onsuccess) req.onsuccess({ target: { result: db } });
+        }, 0);
+        return req;
+      },
+    };
+  }
+
+  it('validates OFFLINE_FOODS integrity (>= 80 unique entries, finite non-negative macros + all 15 micros, BD + INT coverage, clean global load)', () => {
+    const { ctx } = setupNutritionPipeline();
+    const microKeys = JSON.parse(JSON.stringify(vm.runInContext('NUTRITION_MICRO_KEYS', ctx)));
+    const foods = JSON.parse(JSON.stringify(vm.runInContext('OFFLINE_FOODS', ctx)));
+
+    assert.deepEqual(microKeys, EXPECTED_MICRO_KEYS);
+    assert.ok(foods.length >= 80, `Expected >= 80 offline foods, got ${foods.length}`);
+
+    const seenIds = new Set();
+    const seenNames = new Set();
+    let bdCount = 0;
+    let intCount = 0;
+
+    for (const food of foods) {
+      assert.ok(food.id && typeof food.id === 'string', 'Food must have string id');
+      assert.ok(food.name && typeof food.name === 'string', 'Food must have string name');
+      assert.equal(seenIds.has(food.id), false, `Duplicate food id: ${food.id}`);
+      assert.equal(seenNames.has(food.name.toLowerCase()), false, `Duplicate food name: ${food.name}`);
+      seenIds.add(food.id);
+      seenNames.add(food.name.toLowerCase());
+
+      assert.ok(Array.isArray(food.aliases), `${food.id} aliases must be array`);
+      assert.ok(food.country === 'BD' || food.country === 'INT', `${food.id} country must be BD or INT`);
+      if (food.country === 'BD') bdCount++;
+      if (food.country === 'INT') intCount++;
+      assert.ok(food.category && typeof food.category === 'string', `${food.id} category`);
+      assert.equal(food.source, 'offline', `${food.id} source must be offline`);
+
+      for (const field of ['kcal', 'protein', 'carbs', 'fat', 'unitGrams']) {
+        assert.equal(typeof food[field], 'number', `${food.id}.${field} must be number`);
+        assert.ok(Number.isFinite(food[field]) && food[field] >= 0, `${food.id}.${field} must be finite non-negative`);
+      }
+      assert.ok(food.unitGrams > 0, `${food.id}.unitGrams must be > 0`);
+
+      assert.ok(food.micros && typeof food.micros === 'object', `${food.id} must have micros`);
+      for (const mk of EXPECTED_MICRO_KEYS) {
+        const val = food.micros[mk];
+        assert.equal(typeof val, 'number', `${food.id}.micros.${mk} must be number`);
+        assert.ok(Number.isFinite(val) && val >= 0, `${food.id}.micros.${mk} must be finite non-negative`);
+      }
+    }
+
+    assert.ok(bdCount >= 30, `Expected >= 30 BD foods, got ${bdCount}`);
+    assert.ok(intCount >= 30, `Expected >= 30 INT foods, got ${intCount}`);
+
+    // Sanitizer clamps invalid/NaN/negative/boolean to 0 and rounds macros (1dp) and micros (2dp)
+    const emptyMicros = JSON.parse(JSON.stringify(ctx.createEmptyMicros()));
+    assert.equal(Object.keys(emptyMicros).length, 15);
+    assert.ok(Object.values(emptyMicros).every(v => v === 0));
+
+    const sanitized = JSON.parse(JSON.stringify(ctx.sanitizeNutritionTotals({
+      grams: 123.456,
+      kcal: '250.67',
+      protein: -10,
+      carbs: true,
+      fat: NaN,
+      micros: {
+        fiber_g: 4.567,
+        sodium_mg: -50,
+        iron_mg: false,
+        vitamin_c_mg: '18.234',
+        vitamin_b12_mcg: Infinity,
+      },
+    })));
+    assert.equal(sanitized.grams, 123.5);
+    assert.equal(sanitized.kcal, 250.7);
+    assert.equal(sanitized.protein, 0);
+    assert.equal(sanitized.carbs, 0);
+    assert.equal(sanitized.fat, 0);
+    assert.equal(sanitized.micros.fiber_g, 4.57);
+    assert.equal(sanitized.micros.sodium_mg, 0);
+    assert.equal(sanitized.micros.iron_mg, 0);
+    assert.equal(sanitized.micros.vitamin_c_mg, 18.23);
+    assert.equal(sanitized.micros.vitamin_b12_mcg, 0);
+
+    // index.html loads js/nutrition-db.js directly before js/nutrition.js and has zero backdrop-filter
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    assert.ok(
+      html.includes('<script src="js/nutrition-db.js"></script>\r\n<script src="js/nutrition.js"></script>') ||
+      html.includes('<script src="js/nutrition-db.js"></script>\n<script src="js/nutrition.js"></script>'),
+      'index.html must load js/nutrition-db.js directly before js/nutrition.js'
+    );
+    const ndbSrc = readFileSync(join(ROOT, 'js/nutrition-db.js'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(ndbSrc), false, 'js/nutrition-db.js must not use backdrop-filter');
+
+    // Global script coexistence check (no top-level identifier collision with nutrition.js or exercise-db.js)
+    const multiCtx = createFitDashSandbox();
+    loadScripts(multiCtx, ['js/state.js', 'js/nutrition-db.js', 'js/nutrition.js', 'js/anatomy-svg.js', 'js/form-guide.js', 'js/exercise-db.js']);
+    assert.ok(multiCtx.findOfflineFood('basmati rice'));
+  });
+
+  it('parseIngredientMeasureToGrams handles metric, imperial, culinary, fractions, unitGrams, pinch, and ranges', () => {
+    const { ctx } = setupNutritionPipeline();
+    const egg = ctx.findOfflineFood('egg');
+    const garlic = ctx.findOfflineFood('garlic');
+    assert.equal(egg.unitGrams, 50);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('150g'))), { grams: 150, estimated: false, unit: 'g' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('0.5 kg'))), { grams: 500, estimated: false, unit: 'kg' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('250 ml'))), { grams: 250, estimated: true, unit: 'ml' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 l'))), { grams: 1000, estimated: true, unit: 'l' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 cup'))), { grams: 240, estimated: true, unit: 'cup' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1/2 cup'))), { grams: 120, estimated: true, unit: 'cup' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('½ cup'))), { grams: 120, estimated: true, unit: 'cup' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 1/2 tbsp'))), { grams: 22.5, estimated: true, unit: 'tbsp' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1½ tablespoon'))), { grams: 22.5, estimated: true, unit: 'tbsp' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('2 tsp'))), { grams: 10, estimated: true, unit: 'tsp' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('4 oz'))), { grams: 113.4, estimated: false, unit: 'oz' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 lb'))), { grams: 453.6, estimated: false, unit: 'lb' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('2', egg))), { grams: 100, estimated: true, unit: 'unit' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('pinch'))), { grams: 0.5, estimated: true, unit: 'pinch' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1-2 tbsp'))), { grams: 22.5, estimated: true, unit: 'tbsp' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('2-4 cloves', garlic))), { grams: 9, estimated: true, unit: 'clove' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 can (400g)'))), { grams: 400, estimated: false, unit: 'g' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1/4 cup (60 ml)'))), { grams: 60, estimated: true, unit: 'cup' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 handful'))), { grams: 30, estimated: true, unit: 'handful' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('2 slices'))), { grams: 60, estimated: true, unit: 'slice' });
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 bunch'))), { grams: 50, estimated: true, unit: 'bunch' });
+  });
+
+  it('evaluateIngredientsOffline computes accurate total + per-serving macros/micros, coveragePct, unmatchedItems, and needsAIEvaluation', () => {
+    const { ctx } = setupNutritionPipeline();
+
+    // Prep words ignored in findOfflineFood, generic false positives rejected
+    assert.equal(ctx.findOfflineFood('Freshly chopped spinach').id, 'spinach');
+    assert.equal(ctx.findOfflineFood('Diced boneless chicken breast').id, 'chicken-breast');
+    assert.equal(ctx.findOfflineFood('Tok doi').id, 'tok-doi-yogurt');
+    assert.equal(ctx.findOfflineFood('Miso paste'), null);
+    assert.equal(ctx.findOfflineFood('Fish sauce'), null);
+
+    // Search filters by country & category
+    const bdFish = JSON.parse(JSON.stringify(ctx.searchOfflineFoods({ country: 'BD', category: 'fish' })));
+    assert.ok(bdFish.length >= 3);
+    assert.ok(bdFish.every(f => f.country === 'BD' && f.category === 'fish'));
+
+    // Full match (100% coverage -> needsAIEvaluation: false) with mixed object & tuple forms
+    const fullEval = JSON.parse(JSON.stringify(ctx.evaluateIngredientsOffline([
+      { name: 'Fresh diced chicken breast', grams: 200 },
+      ['Basmati rice', 200],
+      { name: 'Large egg', measure: '2' },
+      { name: 'Olive oil', measure: '1 tbsp' },
+    ], { servings: 2 })));
+
+    assert.equal(fullEval.source, 'offline');
+    assert.equal(fullEval.servings, 2);
+    assert.equal(fullEval.totalCount, 4);
+    assert.equal(fullEval.matchedCount, 4);
+    assert.equal(fullEval.coveragePct, 100);
+    assert.equal(fullEval.unmatchedItems.length, 0);
+    assert.equal(fullEval.needsAIEvaluation, false);
+    assert.equal(fullEval.total.grams, 515);
+    assert.equal(fullEval.perServing.grams, 257.5);
+    // 200g chicken (330 kcal, 62P) + 200g basmati (260 kcal, 5.4P) + 100g egg (155 kcal, 13P) + 15g olive oil (132.6 kcal, 0P)
+    assert.equal(fullEval.total.kcal, 877.6);
+    assert.equal(fullEval.total.protein, 80.4);
+    assert.equal(fullEval.perServing.kcal, 438.8);
+    assert.equal(fullEval.perServing.protein, 40.2);
+    for (const mk of EXPECTED_MICRO_KEYS) {
+      assert.equal(typeof fullEval.total.micros[mk], 'number');
+      assert.equal(typeof fullEval.perServing.micros[mk], 'number');
+    }
+    assert.ok(fullEval.total.micros.vitamin_b12_mcg > 1.5, 'Expected combined B12 from chicken + egg');
+    assert.ok(fullEval.total.micros.vitamin_e_mg > 2.5, 'Expected combined vitamin E from olive oil + egg');
+
+    // Partial match -> reports unmatchedItems and sets needsAIEvaluation: true
+    const partialEval = JSON.parse(JSON.stringify(ctx.evaluateIngredientsOffline([
+      { name: 'Masoor dal', grams: 200 },
+      { name: 'Saffron threads', measure: '1 pinch' },
+      { name: 'Dragonfruit syrup', measure: '2 tbsp' },
+    ], { servings: 2 })));
+
+    assert.equal(partialEval.totalCount, 3);
+    assert.equal(partialEval.matchedCount, 1);
+    assert.equal(partialEval.coveragePct, 33);
+    assert.equal(partialEval.unmatchedItems.length, 2);
+    assert.equal(partialEval.needsAIEvaluation, true);
+    assert.equal(partialEval.total.kcal, 232);
+    assert.equal(partialEval.perServing.kcal, 116);
+  });
+
+  it('normalizes Open Food Facts products, caches in IDB, handles barcode lookup, and falls back cleanly offline', async () => {
+    const mockIdb = makeMockNutritionIDB();
+    const { ctx } = setupNutritionPipeline({ indexedDB: mockIdb });
+
+    // Direct unit normalization tests
+    assert.equal(ctx.normalizeOpenFoodFactsProduct({ nutriments: { 'energy-kcal_100g': 100 } }), null, 'Missing name returns null');
+    assert.equal(ctx.normalizeOpenFoodFactsProduct({ product_name: 'Empty Item', nutriments: {} }), null, 'Missing macros returns null');
+
+    const norm = JSON.parse(JSON.stringify(ctx.normalizeOpenFoodFactsProduct({
+      code: '8901234567890',
+      product_name: 'Fortified Oat Crunch',
+      brands: 'Dhaka Oats',
+      countries: 'Bangladesh',
+      serving_quantity: 45,
+      image_front_small_url: 'http://insecure.example/img.jpg',
+      nutriments: {
+        energy_100g: 1673.6, // 400 kcal in kJ
+        proteins_100g: 12.5,
+        carbohydrates_100g: 62.4,
+        fat_100g: 10.2,
+        fiber_100g: 8.5,
+        sodium_100g: 0.25,          // -> 250 mg
+        potassium_100g: 0.42,       // -> 420 mg
+        calcium_100g: 0.15,         // -> 150 mg
+        iron_100g: 0.0045,          // -> 4.5 mg
+        magnesium_100g: 0.11,       // -> 110 mg
+        zinc_100g: 0.0032,          // -> 3.2 mg
+        phosphorus_100g: 0.31,      // -> 310 mg
+        'vitamin-b9_100g': 0.00008, // -> 80 mcg
+        'vitamin-a_100g': 0.00012,  // -> 120 mcg
+        'vitamin-c_100g': 0.015,    // -> 15 mg
+        'vitamin-d_100g': 0.000005, // -> 5 mcg
+        'vitamin-e_100g': 0.0024,   // -> 2.4 mg
+        'vitamin-k_100g': 0.000018, // -> 18 mcg
+        'vitamin-b12_100g': 0.0000012, // -> 1.2 mcg
+      },
+    })));
+
+    assert.equal(norm.id, 'off_8901234567890');
+    assert.equal(norm.country, 'BD');
+    assert.equal(norm.unitGrams, 45);
+    assert.equal(norm.thumb, '', 'Non-HTTPS image URL must be rejected');
+    assert.equal(norm.kcal, 400);
+    assert.equal(norm.protein, 12.5);
+    assert.equal(norm.micros.fiber_g, 8.5);
+    assert.equal(norm.micros.sodium_mg, 250);
+    assert.equal(norm.micros.potassium_mg, 420);
+    assert.equal(norm.micros.calcium_mg, 150);
+    assert.equal(norm.micros.iron_mg, 4.5);
+    assert.equal(norm.micros.magnesium_mg, 110);
+    assert.equal(norm.micros.zinc_mg, 3.2);
+    assert.equal(norm.micros.phosphorus_mg, 310);
+    assert.equal(norm.micros.folate_mcg, 80);
+    assert.equal(norm.micros.vitamin_a_mcg, 120);
+    assert.equal(norm.micros.vitamin_c_mg, 15);
+    assert.equal(norm.micros.vitamin_d_mcg, 5);
+    assert.equal(norm.micros.vitamin_e_mg, 2.4);
+    assert.equal(norm.micros.vitamin_k_mcg, 18);
+    assert.equal(norm.micros.vitamin_b12_mcg, 1.2);
+
+    // searchOpenFoodFacts online fetch + IDB caching
+    let searchCalls = 0;
+    const searchRes = JSON.parse(JSON.stringify(await ctx.searchOpenFoodFacts('Skyr Yogurt', {
+      fetchImpl: async (url) => {
+        searchCalls++;
+        assert.ok(url.startsWith(vm.runInContext('OFF_SEARCH_URL', ctx)));
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              products: [
+                {
+                  code: '5011223344556',
+                  product_name: 'Icelandic Skyr Yogurt',
+                  brands: 'Nordic Dairy',
+                  image_front_small_url: 'https://images.openfoodfacts.org/skyr.jpg',
+                  nutriments: {
+                    'energy-kcal_100g': 64,
+                    proteins_100g: 11,
+                    carbohydrates_100g: 4,
+                    fat_100g: 0.2,
+                    calcium_100g: 0.13,
+                  },
+                },
+                { product_name: 'No Macros Item', nutriments: {} },
+              ],
+            };
+          },
+        };
+      },
+    })));
+
+    assert.equal(searchCalls, 1);
+    assert.equal(searchRes.ok, true);
+    assert.equal(searchRes.fromCache, false);
+    assert.equal(searchRes.items.length, 1);
+    assert.equal(searchRes.items[0].thumb, 'https://images.openfoodfacts.org/skyr.jpg');
+    assert.equal(searchRes.items[0].micros.calcium_mg, 130);
+
+    // Network failure falls back to cached + offline matches without throwing
+    const offlineFallback = JSON.parse(JSON.stringify(await ctx.searchOpenFoodFacts('Skyr', {
+      fetchImpl: async () => { throw new Error('Network down'); },
+    })));
+    assert.equal(offlineFallback.ok, false);
+    assert.equal(offlineFallback.fromCache, true);
+    assert.ok(offlineFallback.items.some(i => i.id === 'off_5011223344556'));
+
+    // Barcode lookup hits cache first without calling fetch, then fetches new barcode
+    let barcodeFetchCount = 0;
+    const cachedBarcodeRes = JSON.parse(JSON.stringify(await ctx.lookupOpenFoodFactsBarcode('5011-2233-44556', {
+      fetchImpl: async () => { barcodeFetchCount++; throw new Error('Should not fetch'); },
+    })));
+    assert.equal(barcodeFetchCount, 0);
+    assert.equal(cachedBarcodeRes.ok, true);
+    assert.equal(cachedBarcodeRes.fromCache, true);
+    assert.equal(cachedBarcodeRes.item.name, 'Icelandic Skyr Yogurt');
+
+    const freshBarcodeRes = JSON.parse(JSON.stringify(await ctx.lookupOpenFoodFactsBarcode('8909876543210', {
+      fetchImpl: async (url) => {
+        barcodeFetchCount++;
+        assert.equal(url, `${vm.runInContext('OFF_PRODUCT_URL', ctx)}/8909876543210.json`);
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              status: 1,
+              product: {
+                code: '8909876543210',
+                product_name: 'Pran Roasted Peanuts',
+                countries: 'Bangladesh',
+                nutriments: {
+                  'energy-kcal_100g': 575,
+                  proteins_100g: 25,
+                  carbohydrates_100g: 18,
+                  fat_100g: 48,
+                },
+              },
+            };
+          },
+        };
+      },
+    })));
+    assert.equal(barcodeFetchCount, 1);
+    assert.equal(freshBarcodeRes.ok, true);
+    assert.equal(freshBarcodeRes.fromCache, false);
+    assert.equal(freshBarcodeRes.item.country, 'BD');
+
+    // Fresh sandbox hydrates cached OFF products from IDB
+    const { ctx: hydratedCtx } = setupNutritionPipeline({ indexedDB: mockIdb });
+    const status = JSON.parse(JSON.stringify(await hydratedCtx.hydrateNutritionDbFromIDB()));
+    assert.equal(status.hydrated, true);
+    assert.equal(status.cachedFoodCount, 2);
+    assert.equal(hydratedCtx.findOfflineFood('Icelandic Skyr Yogurt').id, 'off_5011223344556');
+  });
+
+  it('normalizes TheMealDB recipes, auto-evaluates macros/micros, enforces halalOnly, sanitizes URLs, and caches offline in IDB', async () => {
+    const mockIdb = makeMockNutritionIDB();
+    const { ctx } = setupNutritionPipeline({ indexedDB: mockIdb });
+
+    const halalChickenRaw = {
+      idMeal: '52772',
+      strMeal: 'Lemon Herb Chicken Bowl',
+      strCategory: 'Chicken',
+      strArea: 'Mediterranean',
+      strInstructions: '1. Season chicken breast with olive oil and garlic.\r\n2. Pan sear until golden.\r\n3. Serve over basmati rice with spinach.',
+      strMealThumb: 'https://www.themealdb.com/images/media/meals/chicken.jpg',
+      strYoutube: 'javascript:alert(1)',
+      strIngredient1: 'Chicken Breast', strMeasure1: '300g',
+      strIngredient2: 'Basmati Rice', strMeasure2: '1 cup',
+      strIngredient3: 'Olive Oil', strMeasure3: '1 tbsp',
+      strIngredient4: 'Spinach', strMeasure4: '100g',
+      strIngredient5: 'Red Wine Vinegar', strMeasure5: '1 tsp',
+      strIngredient6: '', strMeasure6: '',
+    };
+
+    const porkWineRaw = {
+      idMeal: '52999',
+      strMeal: 'Braised Pork in Red Wine',
+      strCategory: 'Pork',
+      strArea: 'French',
+      strInstructions: 'Sear bacon and pork belly.\nSimmer in red wine.',
+      strMealThumb: 'http://insecure.example/pork.jpg',
+      strYoutube: 'https://www.youtube.com/watch?v=abc123',
+      strIngredient1: 'Pork Belly', strMeasure1: '400g',
+      strIngredient2: 'Red Wine', strMeasure2: '1 cup',
+    };
+
+    const breakfastRaw = {
+      idMeal: '53001',
+      strMeal: 'Egg & Oats Breakfast',
+      strCategory: 'Breakfast',
+      strArea: 'International',
+      strInstructions: 'Cook oats in coconut milk and top with boiled egg.',
+      strMealThumb: 'https://www.themealdb.com/images/media/meals/oats.jpg',
+      strYoutube: 'https://www.youtube.com/watch?v=oats123',
+      strIngredient1: 'Oats', strMeasure1: '50g',
+      strIngredient2: 'Egg', strMeasure2: '2',
+      strIngredient3: 'Coconut Milk', strMeasure3: '100ml',
+    };
+
+    // normalizeMealDbRecipe checks
+    const normChicken = JSON.parse(JSON.stringify(ctx.normalizeMealDbRecipe(halalChickenRaw)));
+    assert.equal(normChicken.id, 'mealdb_52772');
+    assert.equal(normChicken.servings, 2);
+    assert.equal(normChicken.steps.length, 3);
+    assert.equal(normChicken.ingredients.length, 5);
+    assert.equal(normChicken.thumb, 'https://www.themealdb.com/images/media/meals/chicken.jpg');
+    assert.equal(normChicken.youtube, '', 'Unsafe javascript: URL must be stripped');
+    assert.equal(normChicken.halal, true, 'Red wine vinegar must not falsely flag alcohol');
+    assert.ok(normChicken.contains.includes('meat'));
+    assert.equal(normChicken.contains.includes('alcohol'), false);
+    assert.equal(normChicken.evaluation.coveragePct, 100);
+    assert.equal(normChicken.evaluation.needsAIEvaluation, false);
+    assert.ok(normChicken.evaluation.perServing.protein > 45);
+    assert.ok(normChicken.evaluation.total.micros.vitamin_k_mcg > 400);
+
+    const normPork = JSON.parse(JSON.stringify(ctx.normalizeMealDbRecipe(porkWineRaw)));
+    assert.equal(normPork.halal, false);
+    assert.ok(normPork.contains.includes('pork'));
+    assert.ok(normPork.contains.includes('alcohol'));
+    assert.equal(normPork.thumb, '', 'Non-HTTPS http:// thumb must be stripped');
+    assert.equal(normPork.youtube, 'https://www.youtube.com/watch?v=abc123');
+
+    const normBreakfast = JSON.parse(JSON.stringify(ctx.normalizeMealDbRecipe(breakfastRaw)));
+    assert.equal(normBreakfast.servings, 1, 'Breakfast category defaults to 1 serving');
+    assert.equal(normBreakfast.halal, true);
+    assert.ok(normBreakfast.contains.includes('egg'));
+    assert.equal(normBreakfast.contains.includes('dairy'), false, 'Coconut milk must not falsely flag dairy');
+
+    // searchMealDbRecipes: halalOnly filters out pork/alcohol, caches full recipes in IDB
+    const searchRes = JSON.parse(JSON.stringify(await ctx.searchMealDbRecipes({
+      query: 'Chicken',
+      halalOnly: true,
+      fetchImpl: async (url) => {
+        assert.equal(url, `${vm.runInContext('MEALDB_API_BASE', ctx)}/search.php?s=Chicken`);
+        return {
+          ok: true,
+          status: 200,
+          async json() { return { meals: [halalChickenRaw, porkWineRaw] }; },
+        };
+      },
+    })));
+    assert.equal(searchRes.ok, true);
+    assert.equal(searchRes.fromCache, false);
+    assert.equal(searchRes.items.length, 1);
+    assert.equal(searchRes.items[0].id, 'mealdb_52772');
+
+    // filter.php endpoint returns stub items cleanly and respects halalOnly
+    const filterRes = JSON.parse(JSON.stringify(await ctx.searchMealDbRecipes({
+      ingredient: 'chicken',
+      halalOnly: true,
+      fetchImpl: async (url) => {
+        assert.equal(url, `${vm.runInContext('MEALDB_API_BASE', ctx)}/filter.php?i=chicken`);
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              meals: [
+                { idMeal: '53001', strMeal: 'Egg & Oats Breakfast', strMealThumb: 'https://www.themealdb.com/oats.jpg' },
+                { idMeal: '53002', strMeal: 'Bacon Chicken Wrap', strMealThumb: 'http://bad.example/bacon.jpg' },
+              ],
+            };
+          },
+        };
+      },
+    })));
+    assert.equal(filterRes.ok, true);
+    assert.equal(filterRes.items.length, 1);
+    assert.deepEqual(filterRes.items[0], {
+      id: 'mealdb_53001',
+      idMeal: '53001',
+      name: 'Egg & Oats Breakfast',
+      thumb: 'https://www.themealdb.com/oats.jpg',
+      stub: true,
+    });
+
+    // lookupMealDbRecipeById: hits cache for 52772, fetches & caches 53001
+    let lookupFetches = 0;
+    const cachedLookup = JSON.parse(JSON.stringify(await ctx.lookupMealDbRecipeById('52772', {
+      fetchImpl: async () => { lookupFetches++; throw new Error('Should use cache'); },
+    })));
+    assert.equal(lookupFetches, 0);
+    assert.equal(cachedLookup.ok, true);
+    assert.equal(cachedLookup.fromCache, true);
+    assert.equal(cachedLookup.recipe.id, 'mealdb_52772');
+
+    const freshLookup = JSON.parse(JSON.stringify(await ctx.lookupMealDbRecipeById('53001', {
+      fetchImpl: async (url) => {
+        lookupFetches++;
+        assert.equal(url, `${vm.runInContext('MEALDB_API_BASE', ctx)}/lookup.php?i=53001`);
+        return {
+          ok: true,
+          status: 200,
+          async json() { return { meals: [breakfastRaw] }; },
+        };
+      },
+    })));
+    assert.equal(lookupFetches, 1);
+    assert.equal(freshLookup.ok, true);
+    assert.equal(freshLookup.fromCache, false);
+    assert.equal(freshLookup.recipe.servings, 1);
+    assert.equal(freshLookup.recipe.evaluation.coveragePct, 100);
+
+    // Fresh sandbox hydrates recipes from IDB and serves offline fallback on network error
+    const { ctx: hydratedCtx } = setupNutritionPipeline({ indexedDB: mockIdb });
+    const offlineSearch = JSON.parse(JSON.stringify(await hydratedCtx.searchMealDbRecipes({
+      query: 'Chicken',
+      halalOnly: true,
+      fetchImpl: async () => { throw new Error('Offline'); },
+    })));
+    assert.equal(offlineSearch.ok, false);
+    assert.equal(offlineSearch.fromCache, true);
+    assert.equal(offlineSearch.items.length, 1);
+    assert.equal(offlineSearch.items[0].id, 'mealdb_52772');
+
+    const offlineLookup = JSON.parse(JSON.stringify(await hydratedCtx.lookupMealDbRecipeById('mealdb_53001', {
+      fetchImpl: async () => { throw new Error('Offline'); },
+    })));
+    assert.equal(offlineLookup.ok, true);
+    assert.equal(offlineLookup.fromCache, true);
+    assert.equal(offlineLookup.recipe.name, 'Egg & Oats Breakfast');
+  });
+});
