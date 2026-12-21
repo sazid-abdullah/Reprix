@@ -1204,6 +1204,150 @@ async function generateCustomDish() {
   } catch(err) { status.textContent = `Recipe failed: ${err.message.slice(0,120)}`; status.style.color = 'var(--red)'; }
 }
 
+const _AI_FG_FALLBACK_MUSCLES = [
+  'chest', 'front_delts', 'side_delts', 'rear_delts', 'traps',
+  'lats', 'mid_back', 'lower_back', 'biceps', 'triceps',
+  'forearms', 'abs', 'obliques', 'quads', 'hamstrings',
+  'glutes', 'adductors', 'abductors', 'calves', 'serratus',
+  'neck', 'tibialis',
+];
+const _AI_FG_FALLBACK_PATTERNS = [
+  'squat', 'lunge', 'hinge', 'bridge', 'calf',
+  'hpush', 'vpush', 'hpull', 'vpull', 'pullover',
+  'lateral', 'reardelt', 'curl', 'triceps', 'dip',
+  'core', 'adduction', 'abduction', 'legmachine', 'general',
+];
+const _AI_FG_FALLBACK_MOTIONS = [
+  'pushup', 'bench', 'incline', 'ohp', 'row',
+  'pullup', 'squat', 'hinge', 'lunge', 'curl',
+  'overhead', 'pushdown', 'dip', 'plank', 'crunch',
+  'deadbug', 'hollow', 'bridge', 'calf', 'raise',
+  'legext', 'legcurl',
+];
+
+function parseAIFormGuideJSON(rawText) {
+  if(typeof rawText !== 'string' || !rawText.trim()) return null;
+  const isPlainObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  const trimmed = rawText.trim();
+
+  // If the full reply is already valid JSON, accept only a plain object (reject top-level arrays/primitives).
+  try {
+    const direct = JSON.parse(trimmed);
+    return isPlainObj(direct) ? direct : null;
+  } catch(_) {}
+
+  // Check fenced ```json blocks first; if a fence contains a valid non-object JSON value (e.g. array), skip digging inside it.
+  let sawFencedJson = false;
+  for(const match of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const body = match[1] ? match[1].trim() : '';
+    if(!body) continue;
+    try {
+      const parsed = JSON.parse(body);
+      sawFencedJson = true;
+      if(isPlainObj(parsed)) return parsed;
+    } catch(_) {}
+  }
+  if(sawFencedJson) return null;
+
+  if(typeof extractFitdashPlanJSON === 'function') {
+    const viaPlan = extractFitdashPlanJSON(trimmed);
+    if(isPlainObj(viaPlan)) return viaPlan;
+  }
+
+  // Fallback balanced-brace scan when prose contains extra braces around the JSON object
+  for(let start = trimmed.indexOf('{'); start !== -1; start = trimmed.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    for(let i = start; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if(inStr) {
+        if(escaped) { escaped = false; }
+        else if(ch === '\\') { escaped = true; }
+        else if(ch === '"') { inStr = false; }
+      } else if(ch === '"') {
+        inStr = true;
+      } else if(ch === '{') {
+        depth++;
+      } else if(ch === '}') {
+        depth--;
+        if(depth === 0) {
+          try {
+            const parsed = JSON.parse(trimmed.slice(start, i + 1));
+            if(isPlainObj(parsed)) return parsed;
+          } catch(_) {}
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function generateAIFormGuide(name, opts = {}) {
+  const cleanName = String(name || '').trim();
+  if(!cleanName) throw new Error('Enter an exercise name before generating a form guide.');
+
+  const { muscle = '', tips = '', callAIImpl } = opts || {};
+  const usingCustomCall = typeof callAIImpl === 'function';
+
+  if(!usingCustomCall) {
+    if(aiOfflineBlocked()) {
+      const err = new Error('You are offline. Connect to the internet to generate an AI form guide.');
+      err.name = 'OfflineError';
+      throw err;
+    }
+    const cfg = (typeof aiConfig === 'object' && aiConfig) ? aiConfig : { provider: 'groq', apiKeys: {} };
+    const provider = cfg.provider || 'groq';
+    const hasKey = typeof getProviderApiKey === 'function'
+      ? Boolean(getProviderApiKey(provider))
+      : Boolean((cfg.apiKeys && cfg.apiKeys[provider]) || cfg.apiKey);
+    if(provider !== 'ollama' && !hasKey) {
+      throw new Error('Configure an AI API key in Settings -> AI Coach to generate AI form guides.');
+    }
+  }
+
+  const muscleIds = (typeof MUSCLE_NAMES === 'object' && MUSCLE_NAMES) ? Object.keys(MUSCLE_NAMES) : _AI_FG_FALLBACK_MUSCLES;
+  const patternIds = (typeof FORM_PATTERNS === 'object' && FORM_PATTERNS) ? Object.keys(FORM_PATTERNS) : _AI_FG_FALLBACK_PATTERNS;
+  const motionIds = (typeof MOTION_SPECS === 'object' && MOTION_SPECS) ? Object.keys(MOTION_SPECS) : _AI_FG_FALLBACK_MOTIONS;
+
+  const systemPrompt = [
+    'You are a strength and biomechanics coach. Return ONLY one valid JSON object with no surrounding prose and no image URLs.',
+    `Valid muscle IDs (${muscleIds.length}): ${muscleIds.join(', ')}.`,
+    `Valid pattern IDs (${patternIds.length}): ${patternIds.join(', ')}.`,
+    `Valid motionKey IDs (${motionIds.length}): ${motionIds.join(', ')}.`,
+    'JSON schema: { "primary": [1-4 muscle IDs], "secondary": [0-4 muscle IDs disjoint from primary], "pattern": "<pattern ID>", "motionKey": "<motionKey ID>", "equipment": "bodyweight|dumbbell|barbell|machine|cable|kettlebell|bands|ez-bar|pullup_bar|bench|other", "force": "push|pull|static", "mechanic": "compound|isolation", "level": "beginner|intermediate|expert", "setup": "<setup cue>", "eccentric": "<lowering cue>", "concentric": "<lifting cue>", "mistakes": [["<mistake>","<fix>"]], "instructions": ["<step 1>","<step 2>","<step 3>"], "tips": "<1 concise coaching cue>" }.',
+  ].join('\n');
+
+  const userLines = [`Generate the form guide JSON for exercise: "${cleanName}".`];
+  if(String(muscle || '').trim()) userLines.push(`Target muscles hint: ${String(muscle).trim()}.`);
+  if(String(tips || '').trim()) userLines.push(`Coaching notes hint: ${String(tips).trim()}.`);
+  userLines.push('Return strict JSON only.');
+
+  const aiCaller = usingCustomCall ? callAIImpl : callAI;
+  const rawReply = await aiCaller([
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userLines.join(' ') },
+  ], { temperature: 0.25 });
+
+  const parsed = parseAIFormGuideJSON(rawReply);
+  if(!parsed) throw new Error('AI response did not contain a valid form guide JSON object.');
+
+  const hasExpectedField = ['primary', 'primaryMuscles', 'pattern', 'motionKey', 'setup', 'eccentric', 'concentric', 'instructions', 'tips']
+    .some(k => parsed[k] !== undefined && parsed[k] !== null && parsed[k] !== '');
+  if(!hasExpectedField) throw new Error('AI response was missing form guide fields.');
+
+  if(typeof sanitizeFormGuideData !== 'function') {
+    throw new Error('Exercise database sanitizer is unavailable.');
+  }
+
+  const sanitized = sanitizeFormGuideData({ ...parsed, source: 'ai' }, cleanName, String(muscle || '').trim());
+  if(!sanitized || !Array.isArray(sanitized.primary) || !sanitized.primary.length) {
+    throw new Error('AI form guide could not be validated.');
+  }
+  return sanitized;
+}
+
 function applyAIPlan(planData) {
   aiPlan = { ...planData, createdAt: getLocalDateStr() };
   save('fitdash_ai_plan', aiPlan);

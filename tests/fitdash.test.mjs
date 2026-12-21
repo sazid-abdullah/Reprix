@@ -2363,4 +2363,225 @@ describe('Exercise DB & Form Guide Pipeline', () => {
     ctx.renderExerciseLibraryList();
     assert.ok(elements.get('exlib-results').innerHTML.includes('Push-Up'));
   });
+
+  function setupCustomFormAISandbox(extraGlobals = {}) {
+    const { ctx, elements } = setupExerciseLibraryModalSandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key-123' } },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+      ...extraGlobals,
+    });
+
+    const addBtn = makeElementStub('open-custom-form-btn');
+    addBtn.tagName = 'BUTTON';
+    const formEl = makeElementStub('add-custom-ex-form');
+    formEl.style.display = 'block';
+    formEl.previousElementSibling = addBtn;
+    elements.set('add-custom-ex-form', formEl);
+
+    const mkField = (id, value = '') => {
+      const el = makeElementStub(id);
+      el.value = value;
+      elements.set(id, el);
+      return el;
+    };
+    mkField('cx-name', '');
+    mkField('cx-muscle', '');
+    mkField('cx-tips', '');
+    mkField('cx-motion-key', '');
+    mkField('cx-block', 'A');
+    mkField('cx-ai-status', '');
+    const genBtn = mkField('cx-ai-generate-btn', '');
+    genBtn.textContent = '✨ AI Generate Form & SVG';
+
+    loadScripts(ctx, ['js/ai.js']);
+    return { ctx, elements, addBtn, formEl };
+  }
+
+  it('parseAIFormGuideJSON parses fenced and prose-wrapped JSON objects and rejects arrays or malformed text', () => {
+    const { ctx } = setupCustomFormAISandbox();
+
+    const fenced = ctx.parseAIFormGuideJSON('Here is the guide:\n```json\n{"primary":["lats"],"motionKey":"pullup"}\n```');
+    assert.deepEqual(JSON.parse(JSON.stringify(fenced)), { primary: ['lats'], motionKey: 'pullup' });
+
+    const prose = ctx.parseAIFormGuideJSON('Sure! {note: quick cue} Here is your data: {"primary":["chest"],"motionKey":"bench","setup":"Pin blades."} Hope this helps!');
+    assert.deepEqual(JSON.parse(JSON.stringify(prose)), { primary: ['chest'], motionKey: 'bench', setup: 'Pin blades.' });
+
+    assert.equal(ctx.parseAIFormGuideJSON('[1, 2, 3]'), null);
+    assert.equal(ctx.parseAIFormGuideJSON('[{"primary":["chest"]}]'), null);
+    assert.equal(ctx.parseAIFormGuideJSON('"just a string"'), null);
+    assert.equal(ctx.parseAIFormGuideJSON('{ bad json'), null);
+    assert.equal(ctx.parseAIFormGuideJSON(''), null);
+    assert.equal(ctx.parseAIFormGuideJSON(null), null);
+  });
+
+  it('generateAIFormGuide validates prompts/sanitization with mocked callAIImpl and rejects missing API key, offline state, or bad AI output', async () => {
+    const { ctx } = setupCustomFormAISandbox();
+    let capturedMessages = null;
+    let capturedOpts = null;
+
+    const guide = await ctx.generateAIFormGuide('Nordic Hamstring Curl', {
+      muscle: 'Hamstrings',
+      tips: 'Lower slowly',
+      callAIImpl: async (messages, opts) => {
+        capturedMessages = messages;
+        capturedOpts = opts;
+        return '```json\n' + JSON.stringify({
+          primary: ['hamstrings', 'dragon_wings'],
+          secondary: ['glutes', 'hamstrings', 'fake_muscle'],
+          pattern: 'not_real_pattern',
+          motionKey: 'backflip_9000',
+          equipment: 'body only',
+          force: 'pull',
+          mechanic: 'isolation',
+          level: 'advanced',
+          setup: 'Kneel on a pad with ankles anchored securely.',
+          eccentric: 'Lower torso forward slowly over 3 seconds.',
+          concentric: 'Pull back up using hamstrings or push lightly off hands.',
+          mistakes: [['Hips bending back', 'Keep a straight line from knees to shoulders']],
+          instructions: ['Anchor heels under a pad.', 'Brace glutes and lower slowly.', 'Catch softly and pull back up.'],
+          tips: 'Keep hips extended throughout the lowering phase.',
+          images: ['https://evil.example/nordic.jpg'],
+        }) + '\n```';
+      },
+    });
+
+    assert.equal(capturedOpts.temperature, 0.25);
+    assert.ok(capturedMessages[0].content.includes('tibialis'));
+    assert.ok(capturedMessages[0].content.includes('neck'));
+    assert.ok(capturedMessages[0].content.includes('legcurl'));
+    assert.ok(capturedMessages[0].content.includes('legmachine'));
+
+    assert.equal(guide.source, 'ai');
+    assert.deepEqual(Array.from(guide.primary), ['hamstrings']);
+    assert.deepEqual(Array.from(guide.secondary), ['glutes']);
+    assert.equal('images' in guide, false, 'images must be stripped from AI guide');
+    assert.equal(JSON.stringify(guide).includes('dragon_wings'), false);
+    assert.equal(JSON.stringify(guide).includes('backflip_9000'), false);
+    assert.ok(vm.runInContext(`Boolean(MOTION_SPECS[${JSON.stringify(guide.motionKey)}])`, ctx));
+    assert.equal(guide.equipment, 'bodyweight');
+    assert.equal(guide.level, 'expert');
+
+    // Malformed AI output throws a clear error
+    await assert.rejects(
+      () => ctx.generateAIFormGuide('Nordic Curl', { callAIImpl: async () => 'Sorry, I cannot help.' }),
+      /valid form guide JSON/i
+    );
+    await assert.rejects(
+      () => ctx.generateAIFormGuide('Nordic Curl', { callAIImpl: async () => '{}' }),
+      /missing form guide fields/i
+    );
+
+    // Missing API key for non-Ollama provider rejects cleanly
+    ctx.aiConfig.apiKeys = {};
+    await assert.rejects(
+      () => ctx.generateAIFormGuide('Nordic Curl'),
+      /Settings -> AI Coach/i
+    );
+
+    // Offline guard rejects cleanly
+    ctx.aiConfig.apiKeys = { groq: 'test-key-123' };
+    ctx.navigator.onLine = false;
+    await assert.rejects(
+      () => ctx.generateAIFormGuide('Nordic Curl'),
+      /offline/i
+    );
+  });
+
+  it('handleGenerateCustomExerciseForm, previewCustomExerciseForm, saveCustomExercise, manual rig override, and closeCustomExerciseForm work end-to-end', async () => {
+    const { ctx, elements, addBtn, formEl } = setupCustomFormAISandbox();
+
+    // Mock callAI for AI-generated custom exercise flow
+    ctx.callAI = async () => JSON.stringify({
+      primary: ['front_delts', 'serratus'],
+      secondary: ['triceps', 'abs'],
+      pattern: 'vpush',
+      motionKey: 'incline',
+      equipment: 'barbell',
+      force: 'push',
+      mechanic: 'compound',
+      level: 'intermediate',
+      setup: 'Hold end of barbell at shoulder height in a staggered stance.',
+      eccentric: 'Lower bar smoothly to the front of the shoulder over 2-3 seconds.',
+      concentric: 'Press up and forward along the arc, reaching gently at the top.',
+      mistakes: [['Leaning far back', 'Brace ribs down over hips']],
+      instructions: ['Wedge barbell into a corner or landmine.', 'Press smoothly along the natural arc.', 'Control the descent back to shoulder height.'],
+      tips: 'Reach slightly forward at lockout to engage serratus anterior.',
+      images: ['https://ignored.example/landmine.png'],
+    });
+
+    elements.get('cx-name').value = 'Half-Kneeling Landmine Press';
+    const generated = await ctx.handleGenerateCustomExerciseForm();
+    assert.ok(generated);
+    assert.equal(elements.get('cx-ai-generate-btn').disabled, false);
+    assert.equal(elements.get('cx-muscle').value, 'Front Delts · Serratus Anterior');
+    assert.equal(elements.get('cx-tips').value, 'Reach slightly forward at lockout to engage serratus anterior.');
+    assert.equal(elements.get('cx-motion-key').value, 'incline');
+    assert.match(elements.get('cx-ai-status').textContent, /AI ready:/i);
+
+    // Manual motion rig override updates pending guide
+    elements.get('cx-motion-key').value = 'ohp';
+    ctx.onCustomMotionRigChange();
+
+    // Live SVG preview renders AI badge, instructions, updated rig, and zero undefined
+    assert.equal(ctx.previewCustomExerciseForm(), true);
+    const fgModal = elements.get('form-guide-modal');
+    assert.ok(fgModal);
+    assert.equal(fgModal.style.display, 'flex');
+    assert.ok(fgModal.innerHTML.includes('>AI<'));
+    assert.ok(fgModal.innerHTML.includes('<ol class="fg-steps"'));
+    assert.ok(fgModal.innerHTML.includes('Serratus Anterior'));
+    assert.equal(fgModal.innerHTML.includes('undefined'), false);
+    assert.equal(vm.runInContext('formGuideCtx.motionKey', ctx), 'ohp');
+
+    // Saving persists sanitized AI formGuide without images and resets form/draft state
+    const savedAI = ctx.saveCustomExercise();
+    assert.ok(savedAI);
+    assert.equal(savedAI.formGuide.source, 'ai');
+    assert.equal(savedAI.formGuide.motionKey, 'ohp');
+    assert.equal('images' in savedAI.formGuide, false);
+    assert.equal(vm.runInContext('_pendingCustomFormGuide', ctx), null);
+    assert.equal(elements.get('cx-motion-key').value, '');
+    assert.equal(elements.get('cx-ai-status').textContent, '');
+    assert.equal(formEl.style.display, 'none');
+    assert.equal(addBtn.style.display, 'block');
+
+    // Offline manual rig override saves source: 'custom' without needing AI
+    ctx.navigator.onLine = false;
+    ctx.openCustomExerciseForm();
+    elements.get('cx-name').value = 'Towel Isometric Hang';
+    elements.get('cx-muscle').value = 'Lats · Forearms';
+    elements.get('cx-tips').value = 'Grip towel tight and pack shoulders down.';
+    elements.get('cx-motion-key').value = 'pullup';
+
+    const failedOffline = await ctx.handleGenerateCustomExerciseForm();
+    assert.equal(failedOffline, null);
+    assert.equal(elements.get('cx-ai-generate-btn').disabled, false);
+    assert.match(elements.get('cx-ai-status').textContent, /offline/i);
+
+    const savedManual = ctx.saveCustomExercise();
+    assert.ok(savedManual);
+    assert.equal(savedManual.formGuide.source, 'custom');
+    assert.equal(savedManual.formGuide.motionKey, 'pullup');
+    assert.deepEqual(Array.from(savedManual.formGuide.primary), ['lats', 'forearms']);
+    assert.equal('images' in savedManual.formGuide, false);
+
+    const persisted = JSON.parse(ctx.localStorage.getItem('fitdash_custom_ex'));
+    assert.equal(persisted.length, 2);
+    assert.equal(persisted[0].formGuide.source, 'ai');
+    assert.equal(persisted[1].formGuide.source, 'custom');
+    assert.equal(JSON.stringify(persisted).includes('"images"'), false);
+
+    // closeCustomExerciseForm clears draft state and restores add button
+    ctx.navigator.onLine = true;
+    ctx.openCustomExerciseForm();
+    elements.get('cx-name').value = 'Cancelled Draft Move';
+    await ctx.handleGenerateCustomExerciseForm();
+    assert.ok(vm.runInContext('_pendingCustomFormGuide', ctx));
+    ctx.closeCustomExerciseForm();
+    assert.equal(vm.runInContext('_pendingCustomFormGuide', ctx), null);
+    assert.equal(elements.get('cx-motion-key').value, '');
+    assert.equal(elements.get('cx-ai-status').textContent, '');
+    assert.equal(formEl.style.display, 'none');
+    assert.equal(addBtn.style.display, 'block');
+  });
 });

@@ -1663,12 +1663,37 @@ activateRoutine(activeRoutineId);
 renderTrainingHistory();
 
 // ══ CUSTOM EXERCISES ════════════════════════════════════════
+let _pendingCustomFormGuide = null;
+
+function _ensureCustomMotionRigOptions() {
+  const sel = document.getElementById('cx-motion-key');
+  if(!sel || typeof MOTION_SPECS !== 'object' || !MOTION_SPECS) return;
+  if(sel.dataset && sel.dataset.populated === '1') return;
+  const curVal = sel.value || '';
+  const optionCount = (sel.options && sel.options.length) || 0;
+  if(optionCount <= 1) {
+    sel.innerHTML = '<option value="">Auto-detect SVG motion rig</option>' +
+      Object.keys(MOTION_SPECS)
+        .map(k => `<option value="${escapeHtml(k)}">${escapeHtml(MOTION_SPECS[k].label || k)}</option>`)
+        .join('');
+    if(curVal) sel.value = curVal;
+  }
+  if(sel.dataset) sel.dataset.populated = '1';
+}
+
+function _setCustomAIStatus(msg, colorVar) {
+  const el = document.getElementById('cx-ai-status');
+  if(!el) return;
+  el.textContent = msg == null ? '' : String(msg);
+  if(el.style) el.style.color = colorVar || 'var(--muted)';
+}
 
 function openCustomExerciseForm() {
   const form = document.getElementById('add-custom-ex-form');
   if(!form) return;
+  _ensureCustomMotionRigOptions();
   form.style.display = 'block';
-  if(form.previousElementSibling && form.previousElementSibling.tagName === 'BUTTON') {
+  if(form.previousElementSibling && (!form.previousElementSibling.tagName || form.previousElementSibling.tagName === 'BUTTON')) {
     form.previousElementSibling.style.display = 'none';
   }
   form.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1676,6 +1701,153 @@ function openCustomExerciseForm() {
   if(nameEl && typeof nameEl.focus === 'function') {
     try { nameEl.focus({ preventScroll: true }); } catch(_) {}
   }
+}
+
+function closeCustomExerciseForm() {
+  _pendingCustomFormGuide = null;
+  const motionEl = document.getElementById('cx-motion-key');
+  if(motionEl) motionEl.value = '';
+  const muscleEl = document.getElementById('cx-muscle');
+  if(muscleEl && muscleEl.dataset) muscleEl.dataset.aiFilled = '';
+  const tipsEl = document.getElementById('cx-tips');
+  if(tipsEl && tipsEl.dataset) tipsEl.dataset.aiFilled = '';
+  _setCustomAIStatus('');
+  const form = document.getElementById('add-custom-ex-form');
+  if(form) {
+    form.style.display = 'none';
+    if(form.previousElementSibling && (!form.previousElementSibling.tagName || form.previousElementSibling.tagName === 'BUTTON')) {
+      form.previousElementSibling.style.display = 'block';
+    }
+  }
+}
+
+function onCustomMotionRigChange() {
+  _ensureCustomMotionRigOptions();
+  const sel = document.getElementById('cx-motion-key');
+  const rig = sel ? String(sel.value || '').trim() : '';
+  const validRig = rig && typeof MOTION_SPECS === 'object' && MOTION_SPECS && Boolean(MOTION_SPECS[rig]);
+  if(_pendingCustomFormGuide && validRig) {
+    _pendingCustomFormGuide = { ..._pendingCustomFormGuide, motionKey: rig };
+    const rigLabel = MOTION_SPECS[rig].label || rig;
+    _setCustomAIStatus(`SVG motion rig set to ${rigLabel}.`, 'var(--muted2)');
+  }
+}
+
+function _buildDraftCustomFormGuide(name, muscle, tips) {
+  const motionEl = document.getElementById('cx-motion-key');
+  const selectedRig = motionEl ? String(motionEl.value || '').trim() : '';
+  const validRig = selectedRig && typeof MOTION_SPECS === 'object' && MOTION_SPECS && Boolean(MOTION_SPECS[selectedRig])
+    ? selectedRig
+    : '';
+
+  if(!_pendingCustomFormGuide && !validRig) return null;
+
+  const base = _pendingCustomFormGuide
+    ? {
+        ..._pendingCustomFormGuide,
+        ...(validRig ? { motionKey: validRig } : {}),
+        source: _pendingCustomFormGuide.source === 'ai' ? 'ai' : 'custom',
+      }
+    : {
+        motionKey: validRig,
+        tips: tips || '',
+        source: 'custom',
+      };
+
+  if(typeof sanitizeFormGuideData === 'function') {
+    return sanitizeFormGuideData(base, name, muscle);
+  }
+  const copy = { ...base };
+  delete copy.images;
+  return copy;
+}
+
+async function handleGenerateCustomExerciseForm() {
+  _ensureCustomMotionRigOptions();
+  const nameEl = document.getElementById('cx-name');
+  const muscleEl = document.getElementById('cx-muscle');
+  const tipsEl = document.getElementById('cx-tips');
+  const motionEl = document.getElementById('cx-motion-key');
+  const btn = document.getElementById('cx-ai-generate-btn');
+
+  const name = (nameEl?.value || '').trim();
+  if(!name) {
+    _setCustomAIStatus('Enter an exercise name first, then tap AI Generate.', 'var(--orange)');
+    return null;
+  }
+  if(typeof generateAIFormGuide !== 'function') {
+    _setCustomAIStatus('AI generator unavailable. Manual SVG rig selection and Preview SVG still work offline.', 'var(--orange)');
+    return null;
+  }
+
+  const origLabel = btn ? btn.textContent : '';
+  if(btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Generating...';
+  }
+  _setCustomAIStatus('Generating 22-muscle SVG map and 3-phase cues...', 'var(--muted)');
+
+  try {
+    const guide = await generateAIFormGuide(name, {
+      muscle: (muscleEl?.value || '').trim(),
+      tips: (tipsEl?.value || '').trim(),
+    });
+    _pendingCustomFormGuide = guide;
+
+    const primaryLabel = _exlibPrimaryLabel(guide.primary);
+    if(muscleEl && primaryLabel && (!muscleEl.value.trim() || (muscleEl.dataset && muscleEl.dataset.aiFilled === '1'))) {
+      muscleEl.value = primaryLabel;
+      if(muscleEl.dataset) muscleEl.dataset.aiFilled = '1';
+    }
+    const aiTip = guide.tips || guide.setup || '';
+    if(tipsEl && aiTip && (!tipsEl.value.trim() || (tipsEl.dataset && tipsEl.dataset.aiFilled === '1'))) {
+      tipsEl.value = aiTip;
+      if(tipsEl.dataset) tipsEl.dataset.aiFilled = '1';
+    }
+    if(motionEl && guide.motionKey) {
+      motionEl.value = guide.motionKey;
+    }
+
+    const rigLabel = (typeof MOTION_SPECS === 'object' && MOTION_SPECS && MOTION_SPECS[guide.motionKey]?.label) || guide.motionKey;
+    const stepCount = Array.isArray(guide.instructions) ? guide.instructions.length : 0;
+    _setCustomAIStatus(
+      `AI ready: ${rigLabel} · ${primaryLabel}${stepCount ? ` · ${stepCount} steps` : ''}. Tap Preview SVG or Save.`,
+      'var(--green)'
+    );
+    return guide;
+  } catch(err) {
+    const msg = err && err.message ? String(err.message) : 'Could not generate AI form guide.';
+    _setCustomAIStatus(`${msg} Manual SVG rig selection and Preview SVG still work offline.`, 'var(--orange)');
+    return null;
+  } finally {
+    if(btn) {
+      btn.disabled = false;
+      btn.textContent = origLabel || '✨ AI Generate Form & SVG';
+    }
+  }
+}
+
+function previewCustomExerciseForm() {
+  _ensureCustomMotionRigOptions();
+  const name = (document.getElementById('cx-name')?.value || '').trim();
+  if(!name) {
+    _setCustomAIStatus('Enter an exercise name first to preview its SVG Form Guide.', 'var(--orange)');
+    return false;
+  }
+  if(typeof openFormGuide !== 'function') {
+    _setCustomAIStatus('Form Guide preview is unavailable right now.', 'var(--orange)');
+    return false;
+  }
+  const muscle = (document.getElementById('cx-muscle')?.value || '').trim();
+  const tips = (document.getElementById('cx-tips')?.value || '').trim();
+  const draftGuide = _buildDraftCustomFormGuide(name, muscle, tips);
+  openFormGuide({
+    name,
+    muscle,
+    tips,
+    ...(draftGuide ? { formGuide: draftGuide } : {}),
+  });
+  return true;
 }
 
 function _allocateCustomExerciseCode(block) {
@@ -1710,23 +1882,31 @@ function saveCustomExercise() {
   if(!name || !muscle || !tips) { alert('Name, Muscle, and Tips are required.'); return; }
   
   const { targetBlock, exCode } = _allocateCustomExerciseCode(block);
+  const formGuide = _buildDraftCustomFormGuide(name, muscle, tips);
+  let newId = Date.now();
+  if(customExercises.some(item => item.id === newId)) {
+    newId = Math.max(...customExercises.map(item => Number(item.id) || 0), newId) + 1;
+  }
   
-  const cx = { id: Date.now(), code: exCode, name, muscle, tips, block: targetBlock };
+  const cx = {
+    id: newId,
+    code: exCode,
+    name,
+    muscle,
+    tips,
+    block: targetBlock,
+    ...(formGuide ? { formGuide } : {}),
+  };
   customExercises.push(cx);
   save('fitdash_custom_ex', customExercises);
   _cachedFullPlanDeps = '';
   nameEl.value = '';
   muscleEl.value = '';
   tipsEl.value = '';
-  const form = document.getElementById('add-custom-ex-form');
-  if(form) {
-    form.style.display = 'none';
-    if(form.previousElementSibling && form.previousElementSibling.tagName === 'BUTTON') {
-      form.previousElementSibling.style.display = 'block';
-    }
-  }
+  closeCustomExerciseForm();
   renderCustomExercises();
   if (document.getElementById('training-blocks-container')) renderTrainingBlocks(LEVEL_CONFIG[trainingLevel]);
+  return cx;
 }
 
 function deleteCustomExercise(id) {

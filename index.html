@@ -484,6 +484,11 @@
         <label class="settings-label">Exercise Name</label>
         <input type="text" class="settings-input" id="cx-name" placeholder="e.g. Incline Dumbbell Curl">
       </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">
+        <button type="button" class="btn-secondary" id="cx-ai-generate-btn" style="flex:1 1 180px" onclick="handleGenerateCustomExerciseForm()">✨ AI Generate Form &amp; SVG</button>
+        <button type="button" class="btn-ghost" id="cx-preview-form-btn" onclick="previewCustomExerciseForm()">👁️ Preview SVG</button>
+      </div>
+      <div id="cx-ai-status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-bottom:10px;min-height:16px"></div>
       <div style="margin-bottom:10px">
         <label class="settings-label">Target Muscles</label>
         <input type="text" class="settings-input" id="cx-muscle" placeholder="e.g. Biceps · Forearms">
@@ -491,6 +496,34 @@
       <div style="margin-bottom:10px">
         <label class="settings-label">Form Tips</label>
         <input type="text" class="settings-input" id="cx-tips" placeholder="e.g. Keep elbows pinned to sides">
+      </div>
+      <div style="margin-bottom:10px">
+        <label class="settings-label" for="cx-motion-key">SVG Motion Rig</label>
+        <select class="settings-select" id="cx-motion-key" onchange="onCustomMotionRigChange()">
+          <option value="">Auto-detect SVG motion rig</option>
+          <option value="pushup">Horizontal press · push-up</option>
+          <option value="bench">Horizontal press · bench</option>
+          <option value="incline">Incline / vertical press</option>
+          <option value="ohp">Vertical press · overhead</option>
+          <option value="row">Horizontal row</option>
+          <option value="pullup">Vertical pull · pull-up</option>
+          <option value="squat">Squat</option>
+          <option value="hinge">Hip hinge · RDL</option>
+          <option value="lunge">Lunge / split squat</option>
+          <option value="curl">Elbow flexion · curl</option>
+          <option value="overhead">Elbow extension · overhead</option>
+          <option value="pushdown">Elbow extension · pushdown</option>
+          <option value="dip">Dip</option>
+          <option value="plank">Core · plank brace</option>
+          <option value="crunch">Core · crunch</option>
+          <option value="deadbug">Core · supine anti-extension</option>
+          <option value="hollow">Core · hollow hold</option>
+          <option value="bridge">Hip extension · bridge</option>
+          <option value="calf">Ankle plantarflexion</option>
+          <option value="raise">Shoulder raise</option>
+          <option value="legext">Knee extension</option>
+          <option value="legcurl">Knee flexion</option>
+        </select>
       </div>
       <div style="margin-bottom:14px">
         <label class="settings-label">Block Assignment</label>
@@ -503,7 +536,7 @@
       </div>
       <div style="display:flex;gap:8px">
         <button class="btn-red" style="flex:1" onclick="saveCustomExercise()">Save Exercise</button>
-        <button class="btn-ghost" style="flex:1" onclick="document.getElementById('add-custom-ex-form').style.display='none';this.parentElement.parentElement.previousElementSibling.style.display='block'">Cancel</button>
+        <button type="button" class="btn-ghost" style="flex:1" onclick="closeCustomExerciseForm()">Cancel</button>
       </div>
     </div>
   </div>
