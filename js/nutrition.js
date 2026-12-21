@@ -70,6 +70,7 @@ function renderIngredientBuilder() {
         <button class="btn-ghost" onclick="saveCurrentRecipe()" style="justify-content:center">Save recipe</button>
         <button type="button" class="btn-ghost" onclick="openFoodSearchModal('ingredient')" style="justify-content:center">Search DB</button>
         <button class="btn-ghost" onclick="lookupIngredientMacros(this)" style="justify-content:center">AI macros</button>
+        ${ingredientBuilder.items.length ? '<button type="button" class="btn-ghost" id="ib-ai-eval-btn" onclick="evaluateBuilderDishWithAI()" style="justify-content:center">✨ AI Micros</button>' : ''}
         <button class="btn-red" onclick="addIngredientToDish('custom')" style="justify-content:center">Add ingredient</button>
         <button class="btn-ghost" onclick="createIngredientDish()" style="justify-content:center">Log dish</button>
       </div>
@@ -87,7 +88,8 @@ function renderIngredientBuilder() {
         <div>Total grams: <strong style="color:var(--text)">${Math.round(totals.grams)}g</strong></div>
         <div>Total calories: <strong style="color:var(--text)">${Math.round(totals.calories)} kcal</strong></div>
         <div>Macros: <strong style="color:var(--text)">P ${Math.round(totals.protein)}g C ${Math.round(totals.carbs)}g F ${Math.round(totals.fat)}g</strong></div>
-      </div>` : '<div style="font-size:12px;color:var(--muted)">Add ingredients to build a custom dish.</div>'}
+      </div>
+      <div id="ib-ai-status" aria-live="polite" style="font-size:11px;color:var(--muted);margin-top:6px">${ingredientBuilder.aiMicros ? '✓ AI micronutrients ready for this dish.' : ''}</div>` : '<div style="font-size:12px;color:var(--muted)">Add ingredients to build a custom dish.</div>'}
       ${savedRecipes.length ? `<div style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
           <div style="font-size:12px;font-weight:700;color:var(--text)">Saved recipes</div>
@@ -156,6 +158,7 @@ function addIngredientToDish(mode) {
     fat: Math.max(0, ingredient.fat * factor),
     country: ingredient.country || 'INT'
   });
+  ingredientBuilder.aiMicros = null;
   ingredientBuilder.name = document.getElementById('dish-name')?.value.trim() || ingredientBuilder.name || `${ingredient.name} dish`;
   if(gramsInput) gramsInput.value = '100';
   ['custom-ingredient-name', 'custom-ingredient-kcal', 'custom-ingredient-protein', 'custom-ingredient-carbs', 'custom-ingredient-fat'].forEach(id => {
@@ -167,11 +170,12 @@ function addIngredientToDish(mode) {
 
 function removeIngredientFromDish(index) {
   ingredientBuilder.items.splice(index, 1);
+  ingredientBuilder.aiMicros = null;
   renderIngredientBuilder();
 }
 
 function clearIngredientBuilder() {
-  ingredientBuilder = { name: '', items: [] };
+  ingredientBuilder = { name: '', items: [], aiMicros: null };
   renderIngredientBuilder();
 }
 
@@ -232,13 +236,62 @@ function createIngredientDish() {
     t.calories += item.calories; t.protein += item.protein; t.carbs += item.carbs; t.fat += item.fat; t.grams += item.grams;
     return t;
   }, { calories:0, protein:0, carbs:0, fat:0, grams:0 });
-  const summed = _sumLoggedEntryMicros(ingredientBuilder.items);
+  const aiMicros = (ingredientBuilder.aiMicros && typeof ingredientBuilder.aiMicros === 'object' && !Array.isArray(ingredientBuilder.aiMicros))
+    ? _scaleMicros(ingredientBuilder.aiMicros, 1)
+    : null;
+  const summed = aiMicros ? { micros: aiMicros, count: 1 } : _sumLoggedEntryMicros(ingredientBuilder.items);
   if(summed.count > 0 && summed.micros) {
     addFoodEntry(dishName, Math.round(totals.grams), Math.round(totals.calories), Math.round(totals.protein), Math.round(totals.carbs), Math.round(totals.fat), 'dish', '', { micros: summed.micros });
   } else {
     addFoodEntry(dishName, Math.round(totals.grams), Math.round(totals.calories), Math.round(totals.protein), Math.round(totals.carbs), Math.round(totals.fat), 'dish');
   }
   clearIngredientBuilder();
+}
+
+async function evaluateBuilderDishWithAI() {
+  const statusEl = document.getElementById('ib-ai-status');
+  const btn = document.getElementById('ib-ai-eval-btn');
+  if(!ingredientBuilder.items.length) {
+    if(statusEl) {
+      statusEl.textContent = 'Add at least one ingredient before running AI evaluation.';
+      statusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  }
+  if(typeof evaluateNutritionWithAI !== 'function') {
+    if(statusEl) {
+      statusEl.textContent = 'AI nutrition evaluator is unavailable right now.';
+      statusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  }
+
+  const dishName = document.getElementById('dish-name')?.value.trim() || ingredientBuilder.name || 'Custom dish';
+  if(btn) btn.disabled = true;
+  if(statusEl) {
+    statusEl.textContent = '✨ Evaluating all 15 micronutrients with AI...';
+    statusEl.style.color = 'var(--muted)';
+  }
+  try {
+    const aiEval = await evaluateNutritionWithAI(dishName, ingredientBuilder.items, { servings: 1 });
+    ingredientBuilder.aiMicros = _scaleMicros(aiEval.total && aiEval.total.micros, 1);
+    if(statusEl) {
+      statusEl.textContent = `✓ AI evaluated all 15 micronutrients${aiEval.note ? ' — ' + aiEval.note : ''}. Tap Log dish to save.`;
+      statusEl.style.color = 'var(--green)';
+    }
+    return aiEval;
+  } catch(err) {
+    const msg = typeof friendlyAIError === 'function'
+      ? friendlyAIError(err)
+      : (err && err.message ? String(err.message) : 'AI evaluation failed');
+    if(statusEl) {
+      statusEl.textContent = `AI evaluation unavailable (${msg}). Offline per-item micros remain active.`;
+      statusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  } finally {
+    if(btn) btn.disabled = false;
+  }
 }
 
 function saveCurrentRecipe() {
@@ -1578,6 +1631,7 @@ function addFoodFromSearchToBuilder(foodId) {
   };
 
   ingredientBuilder.items.push(builderItem);
+  ingredientBuilder.aiMicros = null;
   renderIngredientBuilder();
 
   const statusEl = document.getElementById('ndb-food-status');
@@ -1913,12 +1967,7 @@ async function openMealDbRecipeDetail(idMeal) {
     pills.push(`<a class="ndb-pill ndb-yt-link" href="${escapeHtml(safeYoutube)}" target="_blank" rel="noopener noreferrer">▶ YouTube</a>`);
   }
 
-  const unmatchedNames = (ev.unmatchedItems || []).map(u => escapeHtml(u.name)).filter(Boolean);
-  const coverageHtml = `
-    <div class="ndb-coverage">
-      <strong>Offline Evaluation:</strong> ${ev.matchedCount}/${ev.totalCount} ingredients matched (${Math.round(ev.coveragePct || 0)}% offline).
-      ${unmatchedNames.length ? `<div class="ndb-coverage-miss">Unmatched: ${unmatchedNames.join(', ')}</div>` : ''}
-    </div>`;
+  const coverageHtml = `<div id="ndb-detail-coverage" class="ndb-coverage">${_renderMealDbCoverageInner(ev)}</div>`;
 
   const matchedRows = (ev.matchedItems || []).map(m => `
     <li>
@@ -1961,10 +2010,13 @@ async function openMealDbRecipeDetail(idMeal) {
       <div class="ndb-actions">
         <button type="button" class="btn-primary" id="ndb-detail-log-btn" onclick="logMealDbRecipe()"${halalBlocked ? ' disabled' : ''}>➕ Log Serving</button>
         <button type="button" class="btn-ghost" id="ndb-detail-save-btn" onclick="saveMealDbRecipeAsDish()"${halalBlocked ? ' disabled' : ''}>💾 Save to Dishes</button>
+        <button type="button" class="btn-secondary" id="ndb-detail-ai-btn" onclick="evaluateMealDbRecipeWithAI()">${ev.needsAIEvaluation ? '✨ AI Live Evaluate (Recommended)' : '✨ AI Live Evaluate'}</button>
       </div>
     </div>`;
 
   detailModal.style.display = 'flex';
+  const covEl = document.getElementById('ndb-detail-coverage');
+  if (covEl) covEl.innerHTML = _renderMealDbCoverageInner(ev);
   _applyMealDbDetailHalalGuard(recipe);
   updateMealDbDetailTotals();
   return recipe;
@@ -2117,4 +2169,70 @@ function saveMealDbRecipeAsDish() {
   const btn = document.getElementById('ndb-detail-save-btn');
   if (btn) btn.textContent = '✓ Saved to Dishes';
   return dish;
+}
+
+function _renderMealDbCoverageInner(ev) {
+  if (ev && ev.source === 'ai') {
+    const noteHtml = ev.note ? `<div class="ndb-coverage-note">${escapeHtml(ev.note)}</div>` : '';
+    return `<strong>✨ AI Live Evaluation:</strong> ${ev.matchedCount}/${ev.totalCount} ingredients evaluated (100% live AI).${noteHtml}`;
+  }
+  const unmatchedNames = (ev && Array.isArray(ev.unmatchedItems) ? ev.unmatchedItems : [])
+    .map(u => escapeHtml(u.name))
+    .filter(Boolean);
+  return `<strong>Offline Evaluation:</strong> ${ev ? ev.matchedCount : 0}/${ev ? ev.totalCount : 0} ingredients matched (${Math.round((ev && ev.coveragePct) || 0)}% offline).${unmatchedNames.length ? `<div class="ndb-coverage-miss">Unmatched: ${unmatchedNames.join(', ')}</div>` : ''}`;
+}
+
+async function evaluateMealDbRecipeWithAI() {
+  const recipe = _mealDbActiveRecipe;
+  if (!recipe) return null;
+
+  const statusEl = document.getElementById('ndb-detail-status');
+  const btn = document.getElementById('ndb-detail-ai-btn');
+  if (typeof evaluateNutritionWithAI !== 'function') {
+    if (statusEl) {
+      statusEl.textContent = 'AI live evaluator is unavailable. Offline evaluation remains active.';
+      statusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  }
+
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = '✨ Running AI live macro & 15-micronutrient evaluation...';
+    statusEl.style.color = 'var(--muted2)';
+  }
+
+  const prevEval = recipe.evaluation || null;
+  try {
+    const aiEval = await evaluateNutritionWithAI(recipe.name, recipe.ingredients || [], { servings: recipe.servings || 1 });
+    const mergedEval = {
+      ...aiEval,
+      matchedItems: (prevEval && Array.isArray(prevEval.matchedItems)) ? prevEval.matchedItems : [],
+      unmatchedItems: [],
+    };
+    recipe.evaluation = mergedEval;
+    if (recipe.idMeal) _mealDbItems.set(String(recipe.idMeal), recipe);
+
+    const covEl = document.getElementById('ndb-detail-coverage');
+    if (covEl) covEl.innerHTML = _renderMealDbCoverageInner(mergedEval);
+    updateMealDbDetailTotals();
+
+    if (statusEl) {
+      statusEl.textContent = '✓ AI live evaluation applied — macros and all 15 micronutrients updated.';
+      statusEl.style.color = 'var(--green)';
+    }
+    if (btn) btn.textContent = '✨ AI Live Evaluate';
+    return mergedEval;
+  } catch (err) {
+    const msg = typeof friendlyAIError === 'function'
+      ? friendlyAIError(err)
+      : (err && err.message ? String(err.message) : 'AI evaluation failed');
+    if (statusEl) {
+      statusEl.textContent = `AI evaluation unavailable (${msg}). Offline evaluation remains active.`;
+      statusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }

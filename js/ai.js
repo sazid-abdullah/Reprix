@@ -1348,6 +1348,169 @@ async function generateAIFormGuide(name, opts = {}) {
   return sanitized;
 }
 
+const _AI_NUTRITION_FALLBACK_MICRO_KEYS = [
+  'fiber_g', 'sodium_mg', 'potassium_mg', 'calcium_mg', 'iron_mg',
+  'magnesium_mg', 'zinc_mg', 'phosphorus_mg', 'folate_mcg', 'vitamin_a_mcg',
+  'vitamin_c_mg', 'vitamin_d_mcg', 'vitamin_e_mg', 'vitamin_k_mcg', 'vitamin_b12_mcg',
+];
+
+function _aiSanitizeNutritionFallback(raw) {
+  const keys = (typeof NUTRITION_MICRO_KEYS !== 'undefined' && Array.isArray(NUTRITION_MICRO_KEYS))
+    ? NUTRITION_MICRO_KEYS
+    : _AI_NUTRITION_FALLBACK_MICRO_KEYS;
+  const cleanNum = (v, dp) => {
+    if(v === null || v === undefined || v === '' || typeof v === 'boolean') return 0;
+    const n = Number(v);
+    if(!Number.isFinite(n) || n < 0) return 0;
+    const f = Math.pow(10, dp);
+    const r = Math.round((n + Number.EPSILON) * f) / f;
+    return r === 0 ? 0 : r;
+  };
+  const micros = {};
+  const srcM = (raw && raw.micros && typeof raw.micros === 'object' && !Array.isArray(raw.micros)) ? raw.micros : null;
+  for(const k of keys) micros[k] = cleanNum(srcM ? srcM[k] : (raw ? raw[k] : 0), 2);
+  const kcalRaw = raw && raw.kcal !== undefined ? raw.kcal : (raw ? raw.calories : 0);
+  return {
+    grams: cleanNum(raw && raw.grams, 1),
+    kcal: cleanNum(kcalRaw, 1),
+    protein: cleanNum(raw && raw.protein, 1),
+    carbs: cleanNum(raw && raw.carbs, 1),
+    fat: cleanNum(raw && raw.fat, 1),
+    micros,
+  };
+}
+
+async function evaluateNutritionWithAI(name, ingredients, opts = {}) {
+  const list = Array.isArray(ingredients) ? ingredients : [];
+  const formattedLines = [];
+  for(const item of list) {
+    if(typeof item === 'string') {
+      const s = item.trim();
+      if(s) formattedLines.push(s);
+    } else if(Array.isArray(item)) {
+      const ingName = String(item[0] || '').trim();
+      if(!ingName) continue;
+      const amt = item[1];
+      if(typeof amt === 'number' && Number.isFinite(amt) && amt > 0) {
+        formattedLines.push(`${ingName}: ${Math.round(amt * 10) / 10}g`);
+      } else if(amt != null && String(amt).trim()) {
+        formattedLines.push(`${String(amt).trim()} ${ingName}`);
+      } else {
+        formattedLines.push(ingName);
+      }
+    } else if(item && typeof item === 'object') {
+      const ingName = String(item.name || item.ingredient || '').trim();
+      if(!ingName) continue;
+      const g = Number(item.grams);
+      const measure = item.measure != null ? String(item.measure).trim() : '';
+      if(item.grams !== undefined && item.grams !== null && item.grams !== '' && typeof item.grams !== 'boolean' && Number.isFinite(g) && g > 0) {
+        formattedLines.push(`${ingName}: ${Math.round(g * 10) / 10}g${measure ? ` (${measure})` : ''}`);
+      } else if(measure) {
+        formattedLines.push(`${measure} ${ingName}`);
+      } else {
+        formattedLines.push(ingName);
+      }
+    }
+  }
+  if(!formattedLines.length) {
+    throw new Error('Provide at least one ingredient to evaluate with AI.');
+  }
+
+  const { servings = 1, callAIImpl } = opts || {};
+  const rawServings = Number(servings);
+  const cleanServings = (Number.isFinite(rawServings) && rawServings > 0) ? rawServings : 1;
+  const usingCustomCall = typeof callAIImpl === 'function';
+
+  if(!usingCustomCall) {
+    if(aiOfflineBlocked()) {
+      const err = new Error('You are offline. Connect to the internet to run AI live nutrition evaluation.');
+      err.name = 'OfflineError';
+      throw err;
+    }
+    const cfg = (typeof aiConfig === 'object' && aiConfig) ? aiConfig : { provider: 'groq', apiKeys: {} };
+    const provider = cfg.provider || 'groq';
+    const hasKey = typeof getProviderApiKey === 'function'
+      ? Boolean(getProviderApiKey(provider))
+      : Boolean((cfg.apiKeys && cfg.apiKeys[provider]) || cfg.apiKey);
+    if(provider !== 'ollama' && !hasKey) {
+      throw new Error('Configure an AI API key in Settings -> AI Coach to run AI nutrition evaluation.');
+    }
+  }
+
+  const microKeys = (typeof NUTRITION_MICRO_KEYS !== 'undefined' && Array.isArray(NUTRITION_MICRO_KEYS))
+    ? NUTRITION_MICRO_KEYS
+    : _AI_NUTRITION_FALLBACK_MICRO_KEYS;
+  const microSchema = microKeys.map(k => `"${k}": number`).join(', ');
+  const cleanName = String(name || 'Recipe').trim() || 'Recipe';
+
+  const systemPrompt = [
+    'You are a registered dietitian and food composition analyst. Return ONLY one strict JSON object with no markdown or extra prose.',
+    'Estimate TOTAL recipe nutrition summed across all listed ingredients (not per-serving).',
+    `Required JSON schema: { "grams": number, "kcal": number, "protein": number, "carbs": number, "fat": number, "micros": { ${microSchema} }, "note": "short 1-line nutrition note" }.`,
+    'All numeric values must be non-negative numbers in the exact units implied by each key (g, mg, mcg).',
+  ].join('\n');
+
+  const userPrompt = [
+    `Recipe / Dish: "${cleanName}" (yields ${cleanServings} serving${cleanServings === 1 ? '' : 's'}).`,
+    'Ingredients:',
+    ...formattedLines.map(line => `- ${line}`),
+    'Return strict JSON only.',
+  ].join('\n');
+
+  const aiCaller = usingCustomCall ? callAIImpl : callAI;
+  const rawReply = await aiCaller([
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userPrompt },
+  ], { temperature: 0.2 });
+
+  const parsed = parseAIFormGuideJSON(rawReply);
+  if(!parsed) throw new Error('AI response did not contain a valid nutrition JSON object.');
+
+  const hasMacro = ['kcal', 'calories', 'protein', 'carbs', 'fat'].some(k => {
+    const v = parsed[k];
+    return v !== undefined && v !== null && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v));
+  });
+  if(!hasMacro) throw new Error('AI response was missing macro nutrition fields.');
+
+  const sanitizer = typeof sanitizeNutritionTotals === 'function' ? sanitizeNutritionTotals : _aiSanitizeNutritionFallback;
+  const mappedTotalInput = {
+    ...parsed,
+    kcal: parsed.kcal !== undefined ? parsed.kcal : parsed.calories,
+  };
+  const total = sanitizer(mappedTotalInput);
+
+  const perServingMicros = {};
+  for(const k of microKeys) {
+    perServingMicros[k] = (total.micros[k] || 0) / cleanServings;
+  }
+  const perServing = sanitizer({
+    grams: total.grams / cleanServings,
+    kcal: total.kcal / cleanServings,
+    protein: total.protein / cleanServings,
+    carbs: total.carbs / cleanServings,
+    fat: total.fat / cleanServings,
+    micros: perServingMicros,
+  });
+
+  const note = typeof parsed.note === 'string'
+    ? parsed.note.replace(/\s+/g, ' ').trim().slice(0, 200)
+    : '';
+
+  return {
+    total,
+    perServing,
+    servings: cleanServings,
+    matchedCount: formattedLines.length,
+    totalCount: formattedLines.length,
+    coveragePct: 100,
+    matchedItems: [],
+    unmatchedItems: [],
+    needsAIEvaluation: false,
+    note,
+    source: 'ai',
+  };
+}
+
 function applyAIPlan(planData) {
   aiPlan = { ...planData, createdAt: getLocalDateStr() };
   save('fitdash_ai_plan', aiPlan);

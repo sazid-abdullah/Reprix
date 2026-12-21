@@ -3183,7 +3183,7 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(offlineLookup.recipe.name, 'Egg & Oats Breakfast');
   });
 
-  function setupNutritionUISandbox(extraGlobals = {}) {
+  function setupNutritionUISandbox(extraGlobals = {}, { withAI = false } = {}) {
     const elements = new Map();
     const keydownListeners = [];
     const toasts = [];
@@ -3244,10 +3244,14 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
       elements.set(staticId, makeTrackedEl(staticId));
     }
 
-    loadScripts(ctx, ['js/data.js', 'js/state.js', 'js/nutrition-db.js', 'js/nutrition.js']);
-    vm.runInContext(`
-      let customDishes = safeLoad('fitdash_custom_dishes', []);
-    `, ctx);
+    loadScripts(ctx, withAI
+      ? ['js/data.js', 'js/state.js', 'js/nutrition-db.js', 'js/nutrition.js', 'js/ai.js']
+      : ['js/data.js', 'js/state.js', 'js/nutrition-db.js', 'js/nutrition.js']);
+    if (!withAI) {
+      vm.runInContext(`
+        let customDishes = safeLoad('fitdash_custom_dishes', []);
+      `, ctx);
+    }
 
     const dispatchEscape = () => {
       let stopped = false;
@@ -3602,5 +3606,228 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     const persistedDishes = JSON.parse(ctx.localStorage.getItem('fitdash_custom_dishes'));
     assert.equal(persistedDishes.length, 1);
     assert.equal(persistedDishes[0].mealdbId, '52772');
+  });
+
+  it('evaluateNutritionWithAI sanitizes AI totals/perServing micros, maps calories->kcal, and rejects offline/missing key/malformed JSON', async () => {
+    const { ctx } = setupNutritionUISandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key-ai' } },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+    }, { withAI: true });
+
+    let capturedOpts = null;
+    let capturedMessages = null;
+    const aiRes = JSON.parse(JSON.stringify(await ctx.evaluateNutritionWithAI('Saffron Chicken Pilaf', [
+      { name: 'Chicken Breast', measure: '300g', grams: 300 },
+      ['Basmati Rice', 200],
+      '1 pinch Saffron Threads',
+    ], {
+      servings: 2,
+      callAIImpl: async (messages, opts) => {
+        capturedMessages = messages;
+        capturedOpts = opts;
+        return 'Sure! Here is the breakdown:\n```json\n' + JSON.stringify({
+          grams: 510,
+          calories: 820.46,
+          protein: 98.2,
+          carbs: -15,
+          fat: '14.44',
+          micros: {
+            fiber_g: 3.4,
+            sodium_mg: 420,
+            potassium_mg: 980,
+            calcium_mg: 65,
+            iron_mg: 4.2,
+            magnesium_mg: 112,
+            zinc_mg: 4.1,
+            phosphorus_mg: 760,
+            folate_mcg: 38,
+            vitamin_a_mcg: -20,
+            vitamin_c_mg: 6.5,
+            vitamin_d_mcg: 0.4,
+            vitamin_e_mg: 2.2,
+            vitamin_k_mcg: 12.6,
+            vitamin_b12_mcg: '1.12',
+          },
+          note: 'High protein saffron rice dish.',
+        }) + '\n```';
+      },
+    })));
+
+    assert.equal(capturedOpts.temperature, 0.2);
+    assert.ok(capturedMessages[0].content.includes('vitamin_b12_mcg'));
+    assert.equal(aiRes.source, 'ai');
+    assert.equal(aiRes.servings, 2);
+    assert.equal(aiRes.matchedCount, 3);
+    assert.equal(aiRes.totalCount, 3);
+    assert.equal(aiRes.coveragePct, 100);
+    assert.equal(aiRes.needsAIEvaluation, false);
+    assert.equal(aiRes.note, 'High protein saffron rice dish.');
+    assert.equal(aiRes.total.kcal, 820.5, 'calories must map to kcal and round to 1dp');
+    assert.equal(aiRes.total.carbs, 0, 'Negative carbs must clamp to 0');
+    assert.equal(aiRes.total.micros.vitamin_a_mcg, 0, 'Negative micro must clamp to 0');
+    assert.equal(aiRes.total.micros.vitamin_b12_mcg, 1.12);
+    assert.equal(aiRes.perServing.kcal, 410.3);
+    assert.equal(aiRes.perServing.protein, 49.1);
+    assert.equal(aiRes.perServing.micros.vitamin_b12_mcg, 0.56);
+    assert.equal(Object.keys(aiRes.perServing.micros).length, 15);
+
+    // Rejects empty ingredients, malformed JSON, and missing macros
+    await assert.rejects(() => ctx.evaluateNutritionWithAI('Empty', [], { callAIImpl: async () => '{}' }), /ingredient/i);
+    await assert.rejects(() => ctx.evaluateNutritionWithAI('Bad', ['Egg'], { callAIImpl: async () => 'Not JSON' }), /valid nutrition JSON/i);
+    await assert.rejects(() => ctx.evaluateNutritionWithAI('NoMacro', ['Egg'], { callAIImpl: async () => '{"note":"only note"}' }), /missing macro/i);
+
+    // Rejects missing API key when no callAIImpl override
+    ctx.aiConfig.apiKeys = {};
+    await assert.rejects(() => ctx.evaluateNutritionWithAI('Rice', ['Basmati rice']), /Settings -> AI Coach/i);
+
+    // Rejects offline state when no callAIImpl override
+    ctx.aiConfig.apiKeys = { groq: 'test-key-ai' };
+    ctx.navigator.onLine = false;
+    await assert.rejects(() => ctx.evaluateNutritionWithAI('Rice', ['Basmati rice']), /offline/i);
+  });
+
+  it('evaluateMealDbRecipeWithAI upgrades detail modal + logs AI micros, and preserves offline evaluation on error', async () => {
+    const recipeRaw = {
+      idMeal: '52790',
+      strMeal: 'Saffron Salmon Curry',
+      strCategory: 'Seafood',
+      strArea: 'South Asian',
+      strInstructions: 'Simmer salmon with spinach and saffron.',
+      strMealThumb: 'https://www.themealdb.com/images/curry.jpg',
+      strIngredient1: 'Salmon', strMeasure1: '200g',
+      strIngredient2: 'Spinach', strMeasure2: '100g',
+      strIngredient3: 'Saffron Threads', strMeasure3: '1 pinch',
+    };
+
+    const { ctx, elements } = setupNutritionUISandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key-ai' } },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+      fetch: async () => ({ ok: true, status: 200, async json() { return { meals: [recipeRaw] }; } }),
+    }, { withAI: true });
+
+    ctx.openMealDbExplorerModal();
+    await ctx.openMealDbRecipeDetail('52790');
+
+    const covEl = elements.get('ndb-detail-coverage');
+    assert.ok(covEl.innerHTML.includes('Offline Evaluation'));
+    assert.ok(elements.get('ndb-detail-ai-btn'), 'Expected #ndb-detail-ai-btn in detail modal');
+
+    const beforeOfflineKcal = vm.runInContext('_mealDbActiveRecipe.evaluation.perServing.kcal', ctx);
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.source', ctx), 'offline');
+
+    // Error path: preserves offline evaluation without throwing
+    ctx.callAI = async () => { throw new Error('Provider rate limited'); };
+    const failedRes = await ctx.evaluateMealDbRecipeWithAI();
+    assert.equal(failedRes, null);
+    assert.equal(elements.get('ndb-detail-ai-btn').disabled, false);
+    assert.match(elements.get('ndb-detail-status').textContent, /offline evaluation remains active/i);
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.source', ctx), 'offline');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.perServing.kcal', ctx), beforeOfflineKcal);
+
+    // Success path: upgrades evaluation to AI live + updates coverage + logs scaled AI micros
+    ctx.callAI = async () => JSON.stringify({
+      grams: 320,
+      kcal: 540,
+      protein: 46,
+      carbs: 10,
+      fat: 32,
+      micros: {
+        fiber_g: 4.0, sodium_mg: 260, potassium_mg: 1240, calcium_mg: 140, iron_mg: 4.4,
+        magnesium_mg: 150, zinc_mg: 1.8, phosphorus_mg: 560, folate_mcg: 240, vitamin_a_mcg: 580,
+        vitamin_c_mg: 30, vitamin_d_mcg: 24.0, vitamin_e_mg: 5.0, vitamin_k_mcg: 500, vitamin_b12_mcg: 7.0,
+      },
+      note: 'Rich in omega-3, vitamin D, and vitamin K.',
+    });
+
+    const upgraded = JSON.parse(JSON.stringify(await ctx.evaluateMealDbRecipeWithAI()));
+    assert.ok(upgraded);
+    assert.equal(upgraded.source, 'ai');
+    assert.equal(upgraded.perServing.kcal, 270);
+    assert.equal(upgraded.perServing.micros.vitamin_d_mcg, 12);
+    assert.equal(elements.get('ndb-detail-ai-btn').disabled, false);
+    assert.ok(covEl.innerHTML.includes('AI Live Evaluation'));
+    assert.ok(covEl.innerHTML.includes('Rich in omega-3'));
+    assert.ok(elements.get('ndb-detail-macros').innerHTML.includes('270'));
+
+    const logged = JSON.parse(JSON.stringify(ctx.logMealDbRecipe()));
+    assert.equal(logged.entry.calories, 270);
+    assert.equal(logged.entry.micros.vitamin_d_mcg, 12);
+    assert.equal(logged.entry.micros.vitamin_b12_mcg, 3.5);
+  });
+
+  it('evaluateBuilderDishWithAI attaches AI-evaluated 15 micros in createIngredientDish and clears aiMicros on reset/change', async () => {
+    const { ctx, elements } = setupNutritionUISandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key-ai' } },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+    }, { withAI: true });
+
+    // Empty builder hides #ib-ai-eval-btn
+    ctx.renderIngredientBuilder();
+    assert.equal(elements.get('ingredient-builder').innerHTML.includes('id="ib-ai-eval-btn"'), false);
+
+    // Seed custom builder items (without offline micros)
+    vm.runInContext(`
+      ingredientBuilder = {
+        name: 'Custom Khichuri',
+        items: [
+          { name: 'Chinigura Rice', grams: 120, calories: 160, protein: 3, carbs: 35, fat: 0.5 },
+          { name: 'Roasted Moong Dal', grams: 80, calories: 90, protein: 6, carbs: 16, fat: 0.4 },
+        ],
+        aiMicros: null,
+      };
+    `, ctx);
+    ctx.renderIngredientBuilder();
+    assert.ok(elements.get('ingredient-builder').innerHTML.includes('id="ib-ai-eval-btn"'));
+    assert.ok(elements.get('ingredient-builder').innerHTML.includes('id="ib-ai-status"'));
+
+    // Error path does not throw and leaves aiMicros null
+    ctx.callAI = async () => { throw new Error('Timeout'); };
+    assert.equal(await ctx.evaluateBuilderDishWithAI(), null);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
+    assert.equal(elements.get('ib-ai-eval-btn').disabled, false);
+    assert.match(elements.get('ib-ai-status').textContent, /unavailable|remain active/i);
+
+    // Success path stores AI 15 micros and createIngredientDish persists them onto logged dish
+    ctx.callAI = async () => JSON.stringify({
+      grams: 200,
+      kcal: 250,
+      protein: 9,
+      carbs: 51,
+      fat: 0.9,
+      micros: {
+        fiber_g: 6.5, sodium_mg: 18, potassium_mg: 310, calcium_mg: 34, iron_mg: 2.4,
+        magnesium_mg: 58, zinc_mg: 1.5, phosphorus_mg: 145, folate_mcg: 132, vitamin_a_mcg: 4,
+        vitamin_c_mg: 1.2, vitamin_d_mcg: 0, vitamin_e_mg: 0.3, vitamin_k_mcg: 2.5, vitamin_b12_mcg: 0,
+      },
+      note: 'Balanced lentil-rice amino profile.',
+    });
+
+    const evalRes = await ctx.evaluateBuilderDishWithAI();
+    assert.ok(evalRes);
+    assert.equal(elements.get('ib-ai-eval-btn').disabled, false);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros.folate_mcg', ctx), 132);
+    assert.match(elements.get('ib-ai-status').textContent, /15 micronutrients/i);
+
+    elements.get('dish-name').value = 'Custom Khichuri';
+    ctx.createIngredientDish();
+
+    const todayEntries = JSON.parse(JSON.stringify(vm.runInContext('calorieLog[getLocalDateStr()]', ctx)));
+    assert.equal(todayEntries.length, 1);
+    assert.equal(todayEntries[0].name, 'Custom Khichuri');
+    assert.equal(todayEntries[0].micros.folate_mcg, 132);
+    assert.equal(todayEntries[0].micros.fiber_g, 6.5);
+    assert.equal(Object.keys(todayEntries[0].micros).length, 15);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null, 'clearIngredientBuilder must clear aiMicros');
+
+    // Removing an item also invalidates stale aiMicros
+    vm.runInContext(`
+      ingredientBuilder = {
+        name: 'Test',
+        items: [{ name: 'A', grams: 100, calories: 100, protein: 5, carbs: 10, fat: 2 }],
+        aiMicros: { fiber_g: 5 },
+      };
+    `, ctx);
+    ctx.removeIngredientFromDish(0);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 });
