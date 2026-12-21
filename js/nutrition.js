@@ -668,8 +668,19 @@ function toggleLabelForm() {
 }
 
 function openAIPlanChat() {
+  if(!isNutritionAIReady()) {
+    const msg = 'AI meal plan generation needs an AI key. Built-in high-volume recipes work offline — add a free AI key in Settings to generate a custom plan.';
+    const planContainer = document.getElementById('plan-ai-content');
+    const statusEl = (planContainer && typeof planContainer.querySelector === 'function' && planContainer.querySelector('#plan-ai-status')) || planContainer;
+    if(!renderNutritionMissingKeyNotice(statusEl, 'AI meal plan generation', msg)) {
+      alert(msg);
+    } else if(typeof statusEl.scrollIntoView === 'function') {
+      statusEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    return;
+  }
   const panel = document.getElementById('ai-chat-panel');
-  if(!panel.classList.contains('open')) toggleChat();
+  if(panel && panel.classList && !panel.classList.contains('open')) toggleChat();
   if(typeof setChatHistoryView === 'function') setChatHistoryView(false);
   const cuisinePref = (userGoals.cuisinePref || 'both').toLowerCase();
   const preferenceHint = cuisinePref === 'bangladeshi' || cuisinePref === 'bd'
@@ -681,8 +692,10 @@ function openAIPlanChat() {
     ? `I have logged these recently: ${recentFoods.slice(0,4).map(f => f.name).join(', ')}.`
     : '';
   const input = document.getElementById('chat-input');
-  input.value = `Create a personalized meal plan based on my current goals, profile, and cuisine preference. ${preferenceHint} ${recentHint} Include breakfast, lunch, dinner, and snacks with calories and macros for each item.`;
-  input.focus();
+  if(input) {
+    input.value = `Create a personalized daily meal plan based on my current goals, profile, and cuisine preference. ${preferenceHint} ${recentHint} Include breakfast, lunch, dinner, and snacks with calories, macros, ingredients, and concise cooking steps for each item. Include the structured |||FITDASH_PLAN|||{"dailyCal":2000,"meals":{"breakfast":[{"name":"...","emoji":"🍳","kcal":500,"desc":"25g P · 55g C · 15g F","recipe":"ingredients with grams","steps":["step 1"]}],"lunch":[...],"dinner":[...],"snacks":[...]}}|||END_PLAN||| JSON block so I can apply and save the plan directly.`;
+    if(typeof input.focus === 'function') input.focus();
+  }
   setTimeout(() => sendChatMessage(), 600);
 }
 

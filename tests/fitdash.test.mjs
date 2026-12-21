@@ -2870,7 +2870,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4606,9 +4606,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v27 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v28 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -5860,7 +5860,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v27', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v28', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -5959,9 +5959,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v27
+    // 5. service-worker.js at fitdash-shell-v28
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
   });
 });
 
@@ -6417,7 +6417,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v27, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v28, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6503,12 +6503,265 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v27
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v28
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
+  });
+});
+
+describe('AI Meal Plan Generation, Resilient Parsing, Applying & Saving', () => {
+  function setupMealPlanSandbox(extraGlobals = {}) {
+    const els = new Map();
+    const makeBtnHost = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      const attrs = new Map();
+      const children = [];
+      el.children = children;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.setAttribute = (k, v) => { attrs.set(String(k), String(v)); };
+      el.getAttribute = (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null);
+      el.appendChild = (child) => { children.push(child); return child; };
+      el.querySelector = (sel) => {
+        const m = /^\[data-ai-action="([^"]+)"\]$/.exec(sel);
+        if (m) return children.find(c => c.dataset && c.dataset.aiAction === m[1]) || null;
+        return null;
+      };
+      el.querySelectorAll = () => [];
+      return el;
+    };
+    const getEl = (id) => {
+      if (!els.has(id)) els.set(id, makeBtnHost(id));
+      return els.get(id);
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isFavoriteFood() { return false; },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+      ...extraGlobals,
+    });
+    ctx.document.getElementById = getEl;
+    ctx.document.createElement = (tag) => makeBtnHost(tag);
+    ctx.document.querySelector = () => makeBtnHost();
+    ctx.document.querySelectorAll = () => [];
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/nutrition-db.js',
+      'js/nutrition.js',
+      'js/ai.js',
+    ]);
+    return { ctx, getEl, makeBtnHost };
+  }
+
+  it('parses malformed Flash-Lite FITDASH_FOOD text block into Apply + Save buttons, strips raw wrappers in formatAIResponse, and populates aiPlan, #plan-ai-content, and savedAIPlans', () => {
+    const { ctx, getEl, makeBtnHost } = setupMealPlanSandbox();
+    const malformedReply = [
+      'Here is your Bangladeshi high-protein daily meal plan:',
+      '|||FITDASH_FOOD',
+      'Calories: 2440 kcal',
+      'Breakfast: Dim Vaja with 2 Atta Ruti (540 kcal, 25P)',
+      'Lunch: Rui Fish Curry with Steamed Rice & Salad (720 kcal, 45P, 85C, 18F)',
+      'Dinner: Grilled Chicken Bhuna with Lau Shak (680 kcal, 52P)',
+      'Snacks: Roasted Chola & Boiled Egg (500 kcal, 24P)',
+      'END_FOOD|||',
+    ].join('\n');
+
+    // 1. formatAIResponse strips raw wrappers while keeping readable meal lines
+    const renderedChat = ctx.formatAIResponse(malformedReply);
+    assert.equal(renderedChat.includes('FITDASH_FOOD'), false, 'formatAIResponse must strip |||FITDASH_FOOD');
+    assert.equal(renderedChat.includes('END_FOOD'), false, 'formatAIResponse must strip END_FOOD|||');
+    assert.equal(renderedChat.includes('|||'), false, 'formatAIResponse must strip raw ||| delimiters');
+    assert.ok(renderedChat.includes('Dim Vaja with 2 Atta Ruti'), 'Readable breakfast line must be preserved in chat');
+    assert.ok(renderedChat.includes('Rui Fish Curry with Steamed Rice &amp; Salad'), 'Readable lunch line must be escaped and preserved');
+    assert.ok(renderedChat.includes('Roasted Chola &amp; Boiled Egg'), 'Readable snacks line must be preserved');
+
+    // 2. attachAIActions attaches BOTH Apply and Save buttons
+    const host = makeBtnHost('msg');
+    ctx.attachAIActions(host, malformedReply);
+    const applyBtn = host.querySelector('[data-ai-action="meal-plan"]');
+    const saveBtn = host.querySelector('[data-ai-action="meal-library"]');
+    assert.ok(applyBtn, 'Expected Apply meal plan button');
+    assert.equal(applyBtn.textContent, '✅ Apply this meal plan');
+    assert.ok(saveBtn, 'Expected Save to AI Plans library button');
+    assert.equal(saveBtn.textContent, '💾 Save to AI Plans library');
+
+    // 3. Clicking Apply populates aiPlan, #plan-ai-content, and chat confirmation
+    applyBtn.onclick();
+    const applied = JSON.parse(vm.runInContext('JSON.stringify(aiPlan)', ctx));
+    assert.equal(applied.dailyCal, 2440);
+    assert.equal(applied.meals.breakfast[0].name, 'Dim Vaja with 2 Atta Ruti');
+    assert.equal(applied.meals.breakfast[0].kcal, 540);
+    assert.equal(applied.meals.breakfast[0].desc, '25P');
+    assert.equal(applied.meals.lunch[0].kcal, 720);
+    assert.equal(applied.meals.dinner[0].kcal, 680);
+    assert.equal(applied.meals.snacks[0].kcal, 500);
+
+    const planHtml = getEl('plan-ai-content').innerHTML;
+    assert.ok(planHtml.includes('2440 cal/day'));
+    assert.ok(planHtml.includes('Dim Vaja with 2 Atta Ruti'));
+    assert.ok(planHtml.includes('Roasted Chola &amp; Boiled Egg'));
+    assert.ok(planHtml.includes("saveAIPlanToLibrary('meal', aiPlan, this)"));
+
+    const chatHistory = JSON.parse(vm.runInContext('JSON.stringify(chatHistory)', ctx));
+    const confirmMsg = chatHistory[chatHistory.length - 1];
+    assert.ok(confirmMsg.content.includes('Nutrition → Recipes & Plans → 🤖 My AI Meal Plan'));
+
+    // 4. Clicking Save populates savedAIPlans and deduplicates repeat saves
+    saveBtn.onclick();
+    const saved = JSON.parse(vm.runInContext('JSON.stringify(savedAIPlans)', ctx));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].type, 'meal');
+    assert.equal(saved[0].data.dailyCal, 2440);
+
+    const dupBtn = makeBtnHost('dup');
+    const dupRes = ctx.saveAIPlanToLibrary('meal', vm.runInContext('aiPlan', ctx), dupBtn);
+    assert.equal(dupRes, null, 'Saving applied copy of identical plan should deduplicate');
+    assert.equal(dupBtn.disabled, true);
+  });
+
+  it('handles strict FITDASH_PLAN JSON, renders direct Save button & card empty-state, and loadSavedAIPlan opens Nutrition -> recipes tab + ai plan view', () => {
+    const { ctx, getEl, makeBtnHost } = setupMealPlanSandbox();
+
+    // Empty state uses card class + wallpaper-safe card tokens
+    vm.runInContext('aiPlan = null;', ctx);
+    ctx.renderAIPlan();
+    const emptyHtml = getEl('plan-ai-content').innerHTML;
+    assert.ok(emptyHtml.includes('class="card"'), 'Empty state must use class="card"');
+    assert.ok(emptyHtml.includes('background:var(--card)'), 'Empty state must use background:var(--card)');
+    assert.ok(emptyHtml.includes('border:1px solid var(--card-border)'), 'Empty state must use var(--card-border)');
+
+    const strictPlan = {
+      dailyCal: 2200,
+      meals: {
+        breakfast: [{ name: 'Oats & Scrambled Eggs', emoji: '🍳', kcal: 550, desc: '32g P · 60g C · 16g F', recipe: '60g oats, 2 eggs', steps: ['Cook oats', 'Scramble eggs'] }],
+        lunch: [{ name: 'Grilled Chicken & Rice', emoji: '🍛', kcal: 700, desc: '52g P · 75g C · 14g F', recipe: '180g chicken, 200g rice', steps: ['Grill chicken', 'Serve with rice'] }],
+        dinner: [{ name: 'Baked Rui & Mixed Veg', emoji: '🍽️', kcal: 600, desc: '46g P · 45g C · 20g F' }],
+        snacks: [{ name: 'Strained Doi & Apple', emoji: '🍎', kcal: 350, desc: '18g P · 45g C · 8g F' }],
+      },
+    };
+    const strictReply = `Here is your 2200 cal plan!\n|||FITDASH_PLAN|||${JSON.stringify(strictPlan)}|||END_PLAN|||`;
+
+    // formatAIResponse strips strict JSON markers completely
+    const cleanHtml = ctx.formatAIResponse(strictReply);
+    assert.ok(cleanHtml.includes('Here is your 2200 cal plan!'));
+    assert.equal(cleanHtml.includes('FITDASH_PLAN'), false);
+    assert.equal(cleanHtml.includes('END_PLAN'), false);
+    assert.equal(cleanHtml.includes('"dailyCal"'), false);
+
+    // attachAIActions attaches Apply + Save and applies cleanly
+    const host = makeBtnHost('strict');
+    ctx.attachAIActions(host, strictReply);
+    const applyBtn = host.querySelector('[data-ai-action="meal-plan"]');
+    const saveBtn = host.querySelector('[data-ai-action="meal-library"]');
+    assert.ok(applyBtn && saveBtn);
+
+    applyBtn.onclick();
+    const rendered = getEl('plan-ai-content').innerHTML;
+    assert.ok(rendered.includes('2200 cal/day'));
+    assert.ok(rendered.includes('Oats &amp; Scrambled Eggs'));
+    assert.ok(rendered.includes('💾 Save to AI Plans library'));
+    assert.ok(rendered.includes("saveAIPlanToLibrary('meal', aiPlan, this)"));
+
+    saveBtn.onclick();
+    const savedId = vm.runInContext('savedAIPlans[0].id', ctx);
+    assert.ok(Number.isFinite(savedId));
+
+    // Switch away to dashboard + nutrition log tab + hv plan, then call loadSavedAIPlan(savedId)
+    ctx.showPage('dashboard');
+    ctx.switchNutritionTab('log');
+    ctx.switchPlan('hv');
+    assert.equal(vm.runInContext('activePageId', ctx), 'dashboard');
+    assert.equal(vm.runInContext('activeNutritionTab', ctx), 'log');
+    assert.equal(vm.runInContext('activePlan', ctx), 'hv');
+
+    ctx.loadSavedAIPlan(savedId);
+    assert.equal(vm.runInContext('activePageId', ctx), 'nutrition', 'loadSavedAIPlan must open nutrition page');
+    assert.equal(vm.runInContext('activeNutritionTab', ctx), 'recipes', 'loadSavedAIPlan must switch to recipes sub-tab');
+    assert.equal(getEl('nut-tab-recipes').hidden, false, '#nut-tab-recipes must be visible');
+    assert.equal(vm.runInContext('activePlan', ctx), 'ai', 'loadSavedAIPlan must activate ai plan view');
+  });
+
+  it('documents FITDASH_PLAN daily meal-plan schema in buildSystemPrompt, guards openAIPlanChat when key is missing, and handles normalization & full-reply fallback edge cases', () => {
+    const { ctx, getEl, makeBtnHost } = setupMealPlanSandbox();
+
+    // 1. buildSystemPrompt documents FITDASH_PLAN daily meal-plan schema & warns against FITDASH_FOOD
+    const sysPrompt = ctx.buildSystemPrompt();
+    assert.ok(sysPrompt.includes('For a daily meal plan (breakfast, lunch, dinner, snacks), output |||FITDASH_PLAN|||'), 'System prompt must document daily meal plan schema');
+    assert.ok(sysPrompt.includes('Never put meal plans inside FITDASH_FOOD.'), 'System prompt must warn against putting meal plans in FITDASH_FOOD');
+    assert.ok(sysPrompt.includes('already-eaten food entries'), 'System prompt must clarify FITDASH_FOOD is only for already-eaten food entries');
+
+    // 2. normalizeAIMealPlan edge cases
+    assert.equal(ctx.normalizeAIMealPlan(null), null);
+    assert.equal(ctx.normalizeAIMealPlan([]), null);
+    assert.equal(ctx.normalizeAIMealPlan({ kind: 'recipe', name: 'Bowl', kcal: 400 }), null);
+    assert.equal(ctx.normalizeAIMealPlan({ kind: 'workout', name: 'Push', blocks: [] }), null);
+    assert.equal(ctx.normalizeAIMealPlan({ meals: { breakfast: [], lunch: [], dinner: [], snacks: [] } }), null);
+
+    const flatNorm = JSON.parse(JSON.stringify(ctx.normalizeAIMealPlan({
+      Breakfast: { name: 'Egg Bhuna', calories: 420, protein: 24, carbs: 10, fat: 28 },
+      Lunch: 'Rui Fish Curry & Rice (680 cal, 42P)',
+      Dinner: [{ name: 'Chicken Salad', cal: 500 }],
+      Snack: 'Apple & Almonds (200 kcal)',
+    })));
+    assert.equal(flatNorm.dailyCal, 1800);
+    assert.equal(flatNorm.meals.breakfast[0].kcal, 420);
+    assert.equal(flatNorm.meals.lunch[0].kcal, 680);
+    assert.equal(flatNorm.meals.dinner[0].kcal, 500);
+    assert.equal(flatNorm.meals.snacks[0].kcal, 200);
+
+    // 3. Full-reply plain-text meal plan fallback requires >= 2 slots with explicit kcal/cal
+    const casualHost = makeBtnHost('casual');
+    ctx.attachAIActions(casualHost, 'Breakfast: prioritize protein.\nLunch: add leafy greens.');
+    assert.equal(casualHost.children.length, 0, 'Casual text without kcal values must not attach meal plan buttons');
+
+    const plainMealHost = makeBtnHost('plain-plan');
+    ctx.attachAIActions(plainMealHost, [
+      '- **Breakfast:** Oats & Whey (450 kcal, 35P)',
+      '- **Lunch:** Chicken & Rice (700 cal, 50P)',
+      '- **Dinner:** Grilled Fish (550 kcal, 44P)',
+    ].join('\n'));
+    assert.ok(plainMealHost.querySelector('[data-ai-action="meal-plan"]'));
+    assert.ok(plainMealHost.querySelector('[data-ai-action="meal-library"]'));
+
+    // 4. openAIPlanChat guards missing key and appends structured FITDASH_PLAN prompt when ready
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} };", ctx);
+    ctx.openAIPlanChat();
+    assert.equal(getEl('ai-chat-panel').classList.contains('open'), false, 'openAIPlanChat must not open chat when key is missing');
+    assert.ok(getEl('plan-ai-content').innerHTML.includes('openAISettings()'), 'Missing-key notice must include openAISettings() CTA');
+
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'gsk_valid_key' } };", ctx);
+    ctx.openAIPlanChat();
+    assert.ok(getEl('chat-input').value.includes('|||FITDASH_PLAN|||'), 'openAIPlanChat prompt must instruct FITDASH_PLAN JSON block');
+    assert.ok(getEl('chat-input').value.includes('|||END_PLAN|||'), 'openAIPlanChat prompt must include END_PLAN delimiter');
   });
 });

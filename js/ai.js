@@ -619,9 +619,36 @@ function renderChatMessages() {
   el.scrollTop = el.scrollHeight;
 }
 
+function _stripAIMarkersForDisplay(text) {
+  const str = String(text || '');
+  let hadMarker = false;
+  const markerRe = /\|\|\|FITDASH_(PLAN|CAL|FOOD|GOALS|EXERCISE|GROCERY|TEMPLATE)(?:\|\|\||\s+)([\s\S]*?)(?:\|\|\|)?END_\1\|\|\|/g;
+  let cleaned = str.replace(markerRe, (_full, kind, inner) => {
+    hadMarker = true;
+    const trimmedInner = String(inner || '').trim();
+    if((kind === 'FOOD' || kind === 'PLAN') && trimmedInner) {
+      const fenced = trimmedInner.match(/^```(?:json)?\s*([\s\S]*?)```$/);
+      const jsonCandidate = fenced ? fenced[1].trim() : trimmedInner;
+      let isJson = false;
+      try {
+        JSON.parse(jsonCandidate);
+        isJson = true;
+      } catch(_) {}
+      if(!isJson && parseMealPlanFromTextBlock(trimmedInner)) {
+        return '\n' + trimmedInner + '\n';
+      }
+    }
+    return '';
+  });
+  if(hadMarker) {
+    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim();
+  }
+  return cleaned;
+}
+
 function formatAIResponse(text) {
-  // Convert markdown-style formatting to HTML
-  let html = escapeHtml(text);
+  // Convert markdown-style formatting to HTML after stripping raw Reprix marker blocks
+  let html = escapeHtml(_stripAIMarkersForDisplay(text));
   // Bold
   html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
   // Links (http/https only)
@@ -771,6 +798,8 @@ INSTRUCTIONS:
 - When the user asks to personalize app data, propose changes using approval markers only. Never claim a change was applied until the user presses Apply.
 - For goal edits, output |||FITDASH_GOALS|||JSON|||END_GOALS||| with only requested fields: calTarget, proteinTarget, carbTarget, fatTarget, waterTarget, goalType.
 - Nutrition follows Reprix's High-Volume Satiety Principle: lean protein, lots of low-calorie vegetables, measured starch, minimal oil.
+- For a daily meal plan (breakfast, lunch, dinner, snacks), output |||FITDASH_PLAN|||{"dailyCal":2000,"meals":{"breakfast":[{"name":"...","emoji":"🍳","kcal":500,"desc":"25g P · 55g C · 15g F","recipe":"ingredients with grams","steps":["step 1"]}],"lunch":[...],"dinner":[...],"snacks":[...]}}|||END_PLAN||| as strict valid JSON. Never put meal plans inside FITDASH_FOOD.
+- Use |||FITDASH_FOOD|||JSON|||END_FOOD||| only for logging already-eaten food entries as a JSON array of {"name","grams","calories","protein","carbs","fat"} objects.
 - For a single recipe, output |||FITDASH_PLAN|||{"kind":"recipe",name,kcal,protein,carbs,fat,costEstimate,ingredients:[{item,grams}],steps,volumeSwap}|||END_PLAN|||. For a one-off workout, output |||FITDASH_PLAN|||{"kind":"workout",name,blocks:[{name,type,exercises:[{name,muscle,reps,tips}]}]}|||END_PLAN||| with at most 3 blocks of 2, 3 and 6 exercises.
 - For a custom exercise, output |||FITDASH_EXERCISE|||JSON|||END_EXERCISE||| with name, muscle, tips, and block.
 - For a grocery list, output |||FITDASH_GROCERY|||JSON array|||END_GROCERY|||. For a workout template, output |||FITDASH_TEMPLATE|||JSON|||END_TEMPLATE|||.
@@ -1111,12 +1140,319 @@ function formatSourcesMarkdown(sources) {
   return '\n\nSources:\n' + sources.map(src => `- [${(src.title || src.url).replace(/[\[\]]/g, '')}](${src.url})`).join('\n');
 }
 
+const AI_MEAL_SLOT_EMOJIS = {
+  breakfast: '🍳',
+  lunch: '🍛',
+  dinner: '🍽️',
+  snacks: '🍎',
+};
+
+function _parseMealKcal(val) {
+  if(val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  if(typeof val === 'number') return Number.isFinite(val) && val >= 0 ? Math.round(val) : null;
+  const m = String(val).match(/(\d[\d,]*(?:\.\d+)?)/);
+  if(!m) return null;
+  const n = Number(m[1].replace(/,/g, ''));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+}
+
+function _parseMealLineText(rawLine, fallbackKcal = null, defaultEmoji = '🍽️') {
+  if(typeof rawLine !== 'string') return null;
+  const text = rawLine
+    .trim()
+    .replace(/^(?:[-*•]+\s+|\d+[.)]\s+)/, '')
+    .replace(/\*\*|__|`/g, '')
+    .trim();
+  if(!text) return null;
+
+  let name = text;
+  let kcal = fallbackKcal;
+  const descParts = [];
+
+  const cleanSep = s => String(s || '')
+    .replace(/^[\s,;:|\-–—·/]+|[\s,;:|\-–—·/]+$/g, '')
+    .trim();
+
+  const unwrapParens = s => {
+    const t = cleanSep(s);
+    if(t.startsWith('(') && t.endsWith(')') && !t.slice(1, -1).includes('(')) {
+      return cleanSep(t.slice(1, -1));
+    }
+    return t;
+  };
+
+  const calParenMatch = /\(([^()]*\b\d[\d,]*(?:\.\d+)?\s*(?:k?cal|calories)\b[^()]*)\)/i.exec(text);
+  if(calParenMatch) {
+    const inner = calParenMatch[1];
+    const tok = /(?:~|approx\.?\s*)?(\d[\d,]*(?:\.\d+)?)\s*(?:k?cal|calories)\b/i.exec(inner);
+    if(tok) {
+      const parsed = Number(tok[1].replace(/,/g, ''));
+      if(Number.isFinite(parsed) && parsed >= 0) kcal = Math.round(parsed);
+    }
+    const innerRem = cleanSep(
+      inner
+        .replace(/(?:~|approx\.?\s*)?\d[\d,]*(?:\.\d+)?\s*(?:k?cal|calories)\b/i, '')
+        .replace(/\s*[,;]\s*[,;]\s*/g, ', ')
+    );
+    if(innerRem) descParts.push(innerRem);
+
+    const before = text.slice(0, calParenMatch.index).trim();
+    const after = text.slice(calParenMatch.index + calParenMatch[0].length).trim();
+    if(after && /^[\-–—:|,;/(]/.test(after) && !/\b(?:k?cal|calories)\b/i.test(after)) {
+      const afterNote = unwrapParens(after);
+      if(afterNote) descParts.push(afterNote);
+      name = before;
+    } else {
+      name = [before, after].filter(Boolean).join(' ').trim();
+    }
+  } else {
+    const bareCalMatch = /(?:[\s\-–—:|•·,]+)?(?:~|approx\.?\s*)?(\d[\d,]*(?:\.\d+)?)\s*(?:k?cal|calories)\b(.*)$/i.exec(text);
+    if(bareCalMatch) {
+      const parsed = Number(bareCalMatch[1].replace(/,/g, ''));
+      if(Number.isFinite(parsed) && parsed >= 0) kcal = Math.round(parsed);
+      const before = text.slice(0, bareCalMatch.index).trim();
+      const after = bareCalMatch[2] || '';
+      if(before) {
+        name = before;
+        const afterNote = unwrapParens(after);
+        if(afterNote) descParts.push(afterNote);
+      } else {
+        name = cleanSep(after);
+      }
+    } else {
+      const macroParen = /\(([^()]*\b\d+\s*g?\s*(?:p|protein|c|carbs?|f|fat)\b[^()]*)\)\s*$/i.exec(text);
+      if(macroParen) {
+        const note = cleanSep(macroParen[1]);
+        if(note) descParts.push(note);
+        name = text.slice(0, macroParen.index).trim();
+      }
+    }
+  }
+
+  name = name.replace(/[\s\-–—:|,]+$/, '').replace(/\s+/g, ' ').trim();
+  if(!name || name.length < 2) return null;
+  if(/^(?:total|daily\s+total|calories|macros|note|tip)\s*[:\-–—]?$/i.test(name)) return null;
+
+  const item = {
+    name: name.slice(0, 140),
+    emoji: defaultEmoji || '🍽️',
+    desc: descParts.filter(Boolean).join(' · '),
+  };
+  if(kcal !== null && Number.isFinite(kcal)) item.kcal = kcal;
+  return item;
+}
+
+function normalizeAIMealPlan(raw) {
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kind = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : '';
+  if(kind === 'recipe' || kind === 'workout') return null;
+
+  let slotSource = raw;
+  for(const key of Object.keys(raw)) {
+    if(key.toLowerCase() === 'meals' && raw[key] && typeof raw[key] === 'object' && !Array.isArray(raw[key])) {
+      slotSource = raw[key];
+      break;
+    }
+  }
+
+  const rawSlots = { breakfast: [], lunch: [], dinner: [], snacks: [] };
+  const slotAliasMap = {
+    breakfast: 'breakfast',
+    lunch: 'lunch',
+    dinner: 'dinner',
+    snack: 'snacks',
+    snacks: 'snacks',
+  };
+  for(const key of Object.keys(slotSource)) {
+    const canonical = slotAliasMap[key.trim().toLowerCase()];
+    if(!canonical) continue;
+    const val = slotSource[key];
+    if(Array.isArray(val)) rawSlots[canonical].push(...val);
+    else if(val !== null && val !== undefined && val !== false) rawSlots[canonical].push(val);
+  }
+
+  const normalizeItem = (entry, slotKey) => {
+    const defaultEmoji = AI_MEAL_SLOT_EMOJIS[slotKey] || '🍽️';
+    if(typeof entry === 'string') {
+      return _parseMealLineText(entry, null, defaultEmoji);
+    }
+    if(!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+
+    const rawName = entry.name ?? entry.title ?? entry.meal ?? entry.dish ?? entry.Name ?? '';
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    if(!name) return null;
+
+    const kcal = _parseMealKcal(
+      entry.kcal ?? entry.calories ?? entry.cal ?? entry.Kcal ?? entry.Calories ?? entry.Cal
+    );
+    const emoji = (typeof entry.emoji === 'string' && entry.emoji.trim())
+      ? entry.emoji.trim()
+      : defaultEmoji;
+
+    let desc = '';
+    if(typeof entry.desc === 'string' && entry.desc.trim()) desc = entry.desc.trim();
+    else if(typeof entry.description === 'string' && entry.description.trim()) desc = entry.description.trim();
+    else if(typeof entry.macros === 'string' && entry.macros.trim()) desc = entry.macros.trim();
+    else {
+      const macroBits = [];
+      const pVal = _parseMealKcal(entry.protein ?? entry.P);
+      const cVal = _parseMealKcal(entry.carbs ?? entry.C);
+      const fVal = _parseMealKcal(entry.fat ?? entry.F);
+      if(pVal !== null) macroBits.push(`${pVal}g P`);
+      if(cVal !== null) macroBits.push(`${cVal}g C`);
+      if(fVal !== null) macroBits.push(`${fVal}g F`);
+      if(macroBits.length) desc = macroBits.join(' · ');
+    }
+
+    const out = { name: name.slice(0, 140), emoji, desc };
+    if(kcal !== null) out.kcal = kcal;
+    const recipe = entry.recipe ?? entry.ingredients;
+    if(recipe !== undefined && recipe !== null && recipe !== '') out.recipe = recipe;
+    const steps = entry.steps ?? entry.cookingSteps ?? entry.instructions;
+    if(steps !== undefined && steps !== null && steps !== '') out.steps = steps;
+    return out;
+  };
+
+  const meals = {
+    breakfast: rawSlots.breakfast.map(x => normalizeItem(x, 'breakfast')).filter(Boolean),
+    lunch: rawSlots.lunch.map(x => normalizeItem(x, 'lunch')).filter(Boolean),
+    dinner: rawSlots.dinner.map(x => normalizeItem(x, 'dinner')).filter(Boolean),
+    snacks: rawSlots.snacks.map(x => normalizeItem(x, 'snacks')).filter(Boolean),
+  };
+
+  const allMeals = [...meals.breakfast, ...meals.lunch, ...meals.dinner, ...meals.snacks];
+  if(allMeals.length === 0) return null;
+
+  const rawDaily = _parseMealKcal(
+    raw.dailyCal ?? raw.dailyCalories ?? raw.totalCalories ?? raw.totalCal ?? raw.calories ?? raw.cal ?? raw.DailyCal ?? raw.Calories
+  );
+  const summedKcal = allMeals.reduce((sum, item) => sum + (Number.isFinite(item.kcal) ? item.kcal : 0), 0);
+  const dailyCal = (rawDaily !== null && rawDaily > 0)
+    ? rawDaily
+    : (summedKcal > 0 ? Math.round(summedKcal) : null);
+
+  const plan = { dailyCal, meals };
+  if(typeof raw.name === 'string' && raw.name.trim()) plan.name = raw.name.trim().slice(0, 80);
+  return plan;
+}
+
+function parseMealPlanFromTextBlock(text) {
+  if(!text || typeof text !== 'string') return null;
+  const lines = text.split(/\r?\n/);
+  const slots = { breakfast: [], lunch: [], dinner: [], snacks: [] };
+  let currentSlot = null;
+  let currentSlotKcal = null;
+  let dailyCal = null;
+
+  for(const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if(!trimmed) {
+      if(currentSlot && slots[currentSlot].length > 0) {
+        currentSlot = null;
+        currentSlotKcal = null;
+      }
+      continue;
+    }
+    if(/^\|\|\|FITDASH_/i.test(trimmed) || /^END_[A-Z]+\|\|\|$/i.test(trimmed) || /^```/.test(trimmed)) {
+      continue;
+    }
+
+    const isBullet = /^(?:[-*•]+|\d+[.)])\s+/.test(trimmed);
+    const stripped = trimmed
+      .replace(/^(?:[-*•]+\s+|#+\s*|>\s*|\d+[.)]\s+)/, '')
+      .replace(/\*\*|__|`/g, '')
+      .replace(/^[\u{1F300}-\u{1FAFF}\u2600-\u27BF\uFE0F\s]+/u, '')
+      .trim();
+    if(!stripped) continue;
+
+    const calLineMatch = /^(?:daily\s+)?(?:total\s+)?(?:target\s+)?(?:calories|kcal|cal(?:\s+total)?)\s*[:\-–—]\s*(?:~|approx\.?\s*)?(\d[\d,]*(?:\.\d+)?)\s*(?:k?cal|calories)?\b/i.exec(stripped)
+      || /^(?:daily\s+)?(?:total|target)\s*[:\-–—]\s*(?:~|approx\.?\s*)?(\d[\d,]*(?:\.\d+)?)\s*(?:k?cal|calories)\b/i.exec(stripped);
+    if(calLineMatch) {
+      const n = Number(calLineMatch[1].replace(/,/g, ''));
+      if(Number.isFinite(n) && n >= 200 && n <= 20000) {
+        dailyCal = Math.round(n);
+      }
+      currentSlot = null;
+      currentSlotKcal = null;
+      continue;
+    }
+
+    const slotMatch = /^(breakfast|lunch|dinner|snacks?)\b(?:\s*\(([^)]*)\))?\s*(?::|[-–—](?=\s)|$)(.*)$/i.exec(stripped);
+    if(slotMatch) {
+      const rawSlot = slotMatch[1].toLowerCase();
+      const slotKey = rawSlot.startsWith('snack') ? 'snacks' : rawSlot;
+      const headerParen = slotMatch[2] || '';
+      const headerKcal = /\b(?:k?cal|calories)\b/i.test(headerParen) ? _parseMealKcal(headerParen) : null;
+      const rest = (slotMatch[3] || '').trim();
+      if(rest) {
+        const meal = _parseMealLineText(rest, headerKcal, AI_MEAL_SLOT_EMOJIS[slotKey]);
+        if(meal) slots[slotKey].push(meal);
+        currentSlot = slotKey;
+        currentSlotKcal = null;
+      } else {
+        currentSlot = slotKey;
+        currentSlotKcal = headerKcal;
+      }
+      continue;
+    }
+
+    if(!currentSlot) continue;
+
+    const detailMatch = /^(ingredients?|recipe|steps?|cooking\s+steps?|instructions?|macros?)\s*[:\-–—]\s*(.+)$/i.exec(stripped);
+    if(detailMatch && slots[currentSlot].length > 0) {
+      const lastMeal = slots[currentSlot][slots[currentSlot].length - 1];
+      const kindKey = detailMatch[1].toLowerCase();
+      const val = detailMatch[2].trim();
+      if(kindKey.startsWith('ingredient') || kindKey === 'recipe') {
+        lastMeal.recipe = lastMeal.recipe ? `${lastMeal.recipe}; ${val}` : val;
+      } else if(kindKey.startsWith('step') || kindKey.startsWith('cooking') || kindKey.startsWith('instruction')) {
+        if(Array.isArray(lastMeal.steps)) lastMeal.steps.push(val);
+        else lastMeal.steps = [val];
+      } else if(kindKey.startsWith('macro')) {
+        lastMeal.desc = lastMeal.desc ? `${lastMeal.desc} · ${val}` : val;
+      }
+      continue;
+    }
+
+    if(isBullet) {
+      const hasCalToken = /\b\d[\d,]*(?:\.\d+)?\s*(?:k?cal|calories)\b/i.test(stripped);
+      if(slots[currentSlot].length === 0 || hasCalToken) {
+        const meal = _parseMealLineText(stripped, currentSlotKcal, AI_MEAL_SLOT_EMOJIS[currentSlot]);
+        if(meal) {
+          slots[currentSlot].push(meal);
+          currentSlotKcal = null;
+        }
+      }
+    } else if(slots[currentSlot].length === 0) {
+      const meal = _parseMealLineText(stripped, currentSlotKcal, AI_MEAL_SLOT_EMOJIS[currentSlot]);
+      if(meal) {
+        slots[currentSlot].push(meal);
+        currentSlotKcal = null;
+      }
+    } else {
+      currentSlot = null;
+      currentSlotKcal = null;
+    }
+  }
+
+  const distinctSlots = ['breakfast', 'lunch', 'dinner', 'snacks'].filter(k => slots[k].length > 0).length;
+  if(distinctSlots < 2) return null;
+  return normalizeAIMealPlan({ dailyCal, meals: slots });
+}
+
 // Pulls the JSON payload out of an AI reply: FITDASH_PLAN markers first, then a ```json fence, then the first {...}.
 function extractFitdashPlanJSON(text) {
   const str = String(text || '');
   const candidates = [];
-  const marker = str.match(/\|\|\|FITDASH_PLAN\|\|\|([\s\S]*?)(?:\|\|\|END_PLAN\|\|\||$)/);
-  if(marker) candidates.push(marker[1]);
+  const marker = str.match(/\|\|\|FITDASH_PLAN(?:\|\|\||\s+)([\s\S]*?)(?:(?:\|\|\|)?END_PLAN\|\|\||$)/);
+  if(marker) {
+    const inner = marker[1].trim();
+    candidates.push(inner);
+    const innerFence = inner.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if(innerFence) candidates.push(innerFence[1]);
+    const innerFirst = inner.indexOf('{'), innerLast = inner.lastIndexOf('}');
+    if(innerFirst !== -1 && innerLast > innerFirst) candidates.push(inner.slice(innerFirst, innerLast + 1));
+  }
   const fence = str.match(/```(?:json)?\s*([\s\S]*?)```/);
   if(fence) candidates.push(fence[1]);
   const first = str.indexOf('{'), last = str.lastIndexOf('}');
@@ -1137,30 +1473,48 @@ function attachAIActionButton(msgEl, label, action, actionKey) {
   msgEl.appendChild(btn);
 }
 
+function _attachMealPlanButtons(msgEl, planData) {
+  if(!msgEl || !planData) return false;
+  attachAIActionButton(msgEl, '✅ Apply this meal plan', () => applyAIPlan(planData), 'meal-plan');
+  if(!msgEl.querySelector('[data-ai-action="meal-library"]')) {
+    msgEl.appendChild(createSavePlanButton('meal', planData));
+  }
+  return true;
+}
+
 function attachAIActions(msgEl, content) {
   if(!msgEl || !content || typeof content !== 'string') return;
 
+  let attachedMealPlan = false;
+  let attachedRecipeOrWorkout = false;
+  let attachedFoodLog = false;
+
   // Check for meal plan, recipe, or workout
-  const planMatch = content.match(/\|\|\|FITDASH_PLAN\|\|\|([\s\S]*?)\|\|\|END_PLAN\|\|\|/);
-  let planKind = null;
-  try { planKind = planMatch ? (JSON.parse(planMatch[1]) || {}).kind : null; } catch(_) {}
-  if(planMatch && planKind === 'recipe') {
-    const recipe = normalizeAIRecipe(extractFitdashPlanJSON(content));
-    if(recipe) attachAIActionButton(msgEl, "➕ Log to Today's Calories", btn => logAIRecipe(recipe, btn), 'recipe-log');
-  } else if(planMatch && planKind === 'workout') {
-    const workout = typeof normalizeAIWorkout === 'function' ? normalizeAIWorkout(extractFitdashPlanJSON(content)) : null;
-    if(workout) {
-      attachAIActionButton(msgEl, '▶ Start This Workout Now', () => { toggleChat(); startGeneratedWorkout(workout); }, 'workout-start');
-      attachAIActionButton(msgEl, '💾 Save to My Routines', btn => saveGeneratedWorkoutAsRoutine(workout, btn), 'workout-save');
-    }
-  } else if(planMatch) {
-    try {
-      const planData = JSON.parse(planMatch[1]);
-      attachAIActionButton(msgEl, '✅ Apply this meal plan', () => applyAIPlan(planData), 'meal-plan');
-      if(!msgEl.querySelector('[data-ai-action="meal-library"]')) {
-        msgEl.appendChild(createSavePlanButton('meal', planData));
+  const planMatch = content.match(/\|\|\|FITDASH_PLAN(?:\|\|\||\s+)([\s\S]*?)(?:\|\|\|)?END_PLAN\|\|\|/);
+  if(planMatch) {
+    const parsedPlan = extractFitdashPlanJSON(planMatch[0]);
+    const planKind = parsedPlan && typeof parsedPlan === 'object' ? parsedPlan.kind : null;
+    if(planKind === 'recipe') {
+      const recipe = normalizeAIRecipe(parsedPlan);
+      if(recipe) {
+        attachAIActionButton(msgEl, "➕ Log to Today's Calories", btn => logAIRecipe(recipe, btn), 'recipe-log');
+        attachedRecipeOrWorkout = true;
       }
-    } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse AI plan:', e); }
+    } else if(planKind === 'workout') {
+      const workout = typeof normalizeAIWorkout === 'function' ? normalizeAIWorkout(parsedPlan) : null;
+      if(workout) {
+        attachAIActionButton(msgEl, '▶ Start This Workout Now', () => { toggleChat(); startGeneratedWorkout(workout); }, 'workout-start');
+        attachAIActionButton(msgEl, '💾 Save to My Routines', btn => saveGeneratedWorkoutAsRoutine(workout, btn), 'workout-save');
+        attachedRecipeOrWorkout = true;
+      }
+    } else {
+      const planData = normalizeAIMealPlan(parsedPlan) || parseMealPlanFromTextBlock(planMatch[1]);
+      if(planData) {
+        attachedMealPlan = _attachMealPlanButtons(msgEl, planData);
+      } else if(FITDASH_DEBUG) {
+        console.warn('Failed to parse AI plan block');
+      }
+    }
   }
 
   // Check for calorie target
@@ -1184,11 +1538,15 @@ function attachAIActions(msgEl, content) {
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse calorie data:', e); }
   }
 
-  // Check for food logging
-  const foodMatch = content.match(/\|\|\|FITDASH_FOOD\|\|\|([\s\S]*?)\|\|\|END_FOOD\|\|\|/);
+  // Check for food logging (with resilient meal-plan fallback for malformed FITDASH_FOOD text blocks)
+  const foodMatch = content.match(/\|\|\|FITDASH_FOOD(?:\|\|\||\s+)([\s\S]*?)(?:\|\|\|)?END_FOOD\|\|\|/);
   if(foodMatch) {
+    let handledAsFood = false;
+    const rawFoodBlock = foodMatch[1].trim();
+    const foodFence = rawFoodBlock.match(/```(?:json)?\s*([\s\S]*?)```/);
+    const foodJsonCandidate = foodFence ? foodFence[1].trim() : rawFoodBlock;
     try {
-      const foods = JSON.parse(foodMatch[1]);
+      const foods = JSON.parse(foodJsonCandidate);
       if(Array.isArray(foods)) {
         const validFoods = foods.filter(f => f && typeof f === 'object' && typeof f.name === 'string' && f.name.trim());
         if(validFoods.length) {
@@ -1200,9 +1558,24 @@ function attachAIActions(msgEl, content) {
             btn.disabled = true;
             renderCalorieTracker();
           }, 'food-log');
+          handledAsFood = true;
+          attachedFoodLog = true;
+        }
+      } else if(!attachedMealPlan) {
+        const mealFromFoodJson = normalizeAIMealPlan(foods);
+        if(mealFromFoodJson) {
+          attachedMealPlan = _attachMealPlanButtons(msgEl, mealFromFoodJson);
+          handledAsFood = true;
         }
       }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse food data:', e); }
+
+    if(!handledAsFood && !attachedMealPlan) {
+      const mealFromFoodText = parseMealPlanFromTextBlock(foodMatch[1]);
+      if(mealFromFoodText) {
+        attachedMealPlan = _attachMealPlanButtons(msgEl, mealFromFoodText);
+      }
+    }
   }
 
   const goalsMatch = content.match(/\|\|\|FITDASH_GOALS\|\|\|([\s\S]*?)\|\|\|END_GOALS\|\|\|/);
@@ -1275,6 +1648,19 @@ function attachAIActions(msgEl, content) {
         attachAIActionButton(msgEl, '💾 Save to AI Plans library', btn => saveAIPlanToLibrary('workout', template, btn), 'template-library');
       }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse template data:', e); }
+  }
+
+  // Fallback: detect full-reply plain-text meal plans with >= 2 slots carrying explicit kcal/cal values
+  if(!attachedMealPlan && !attachedRecipeOrWorkout && !attachedFoodLog) {
+    const inferredPlan = parseMealPlanFromTextBlock(content);
+    if(inferredPlan && inferredPlan.meals) {
+      const slotsWithKcal = ['breakfast', 'lunch', 'dinner', 'snacks'].filter(slot =>
+        Array.isArray(inferredPlan.meals[slot]) && inferredPlan.meals[slot].some(m => Number.isFinite(m.kcal) && m.kcal > 0)
+      ).length;
+      if(slotsWithKcal >= 2) {
+        _attachMealPlanButtons(msgEl, inferredPlan);
+      }
+    }
   }
 }
 
@@ -1936,12 +2322,14 @@ async function generateHealthierRecipeWithAI(recipe, opts = {}) {
 }
 
 function applyAIPlan(planData) {
-  aiPlan = { ...planData, createdAt: getLocalDateStr() };
+  const normalized = normalizeAIMealPlan(planData) || planData;
+  if(!normalized || typeof normalized !== 'object') return;
+  aiPlan = { ...normalized, createdAt: getLocalDateStr() };
   save('fitdash_ai_plan', aiPlan);
   renderAIPlan();
-  switchPlan('ai');
+  if(typeof switchPlan === 'function') switchPlan('ai');
   // Notify in chat
-  chatHistory.push({ role:'assistant', content:'✅ Your personalized meal plan has been applied! Check the **Nutrition** tab → **🤖 My Plan** to see it.', ts: Date.now() });
+  chatHistory.push({ role:'assistant', content:'✅ Your personalized meal plan has been applied! Check **Nutrition → Recipes & Plans → 🤖 My AI Meal Plan** to see it.', ts: Date.now() });
   save('fitdash_chat', chatHistory.slice(-20));
   saveChatThreadToDb().catch(() => {});
   renderChatMessages();
@@ -1952,18 +2340,20 @@ function renderAIPlan() {
   if(!el) return;
 
   if(!aiPlan || !aiPlan.meals) {
-    el.innerHTML = `<div style="padding:20px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card2);text-align:center;">
+    el.innerHTML = `<div class="card" style="padding:20px;border:1px solid var(--card-border);border-radius:var(--radius);background:var(--card);text-align:center;">
       <div style="font-size:15px;font-weight:700;margin-bottom:8px">No AI meal plan generated yet</div>
       <div style="color:var(--muted);margin-bottom:16px">Use the AI Coach to create a plan tailored to your goals, cuisine preference, and food budget.</div>
       <button class="btn-red" onclick="openAIPlanChat()" style="max-width:240px;margin:0 auto">Generate AI Meal Plan</button>
+      <div id="plan-ai-status" aria-live="polite" style="font-size:12px;color:var(--muted);margin-top:10px"></div>
     </div>`;
     return;
   }
 
   const m = aiPlan.meals;
   let html = `<div style="margin-bottom:16px">
-    <div style="font-size:12px;color:var(--muted);background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 14px">
-      🤖 <strong style="color:var(--text)">AI-Generated · ${escapeHtml(aiPlan.dailyCal != null && aiPlan.dailyCal !== '' ? String(aiPlan.dailyCal) : '?')} cal/day</strong>&nbsp;·&nbsp;Created ${escapeHtml(aiPlan.createdAt || '')}
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted);background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius-sm);padding:10px 14px">
+      <div>🤖 <strong style="color:var(--text)">AI-Generated · ${escapeHtml(aiPlan.dailyCal != null && aiPlan.dailyCal !== '' ? String(aiPlan.dailyCal) : '?')} cal/day</strong>&nbsp;·&nbsp;Created ${escapeHtml(aiPlan.createdAt || '')}</div>
+      <button type="button" class="btn-ghost" onclick="saveAIPlanToLibrary('meal', aiPlan, this)" style="font-size:11px;padding:5px 10px">💾 Save to AI Plans library</button>
     </div>
   </div>`;
 
@@ -2040,9 +2430,18 @@ function createSavePlanButton(type, data) {
   return btn;
 }
 
+function _savedPlanSignature(type, data) {
+  if(type === 'meal' && data && typeof data === 'object') {
+    const norm = normalizeAIMealPlan(data);
+    if(norm) return JSON.stringify(norm);
+  }
+  return JSON.stringify(data);
+}
+
 function saveAIPlanToLibrary(type, data, btn) {
-  const json = JSON.stringify(data);
-  if(savedAIPlans.some(p => p.type === type && JSON.stringify(p.data) === json)) {
+  const cleanData = (type === 'meal') ? (normalizeAIMealPlan(data) || data) : data;
+  const sig = _savedPlanSignature(type, cleanData);
+  if(savedAIPlans.some(p => p.type === type && _savedPlanSignature(type, p.data) === sig)) {
     if(btn) { btn.textContent = '✓ Already in your library'; btn.disabled = true; }
     return null;
   }
@@ -2050,7 +2449,7 @@ function saveAIPlanToLibrary(type, data, btn) {
   if(savedAIPlans.some(p => p.id === newId)) {
     newId = Math.max(...savedAIPlans.map(p => Number(p.id) || 0), newId) + 1;
   }
-  const entry = { id: newId, type, name: aiPlanDefaultName(type, data), data, favorite: false, savedAt: getLocalDateStr() };
+  const entry = { id: newId, type, name: aiPlanDefaultName(type, cleanData), data: cleanData, favorite: false, savedAt: getLocalDateStr() };
   // Favorites are never evicted by the size cap.
   const favs = savedAIPlans.filter(p => p.favorite);
   const rest = [entry, ...savedAIPlans.filter(p => !p.favorite)].slice(0, Math.max(0, SAVED_AI_PLANS_LIMIT - favs.length));
@@ -2066,9 +2465,11 @@ function loadSavedAIPlan(id) {
   if(!p) return;
   if(p.type === 'meal') {
     applyAIPlan(p.data);
-    showPage('nutrition');
+    if(typeof openNutritionTab === 'function') openNutritionTab('recipes');
+    else if(typeof showPage === 'function') showPage('nutrition');
+    if(typeof switchPlan === 'function') switchPlan('ai');
     const el = document.getElementById('plan-ai');
-    if(el) setTimeout(() => el.scrollIntoView({ block:'start', behavior:'smooth' }), 60);
+    if(el && typeof el.scrollIntoView === 'function') setTimeout(() => el.scrollIntoView({ block:'start', behavior:'smooth' }), 60);
     return;
   }
   const r = saveTemplateAsRoutine(p.data);
