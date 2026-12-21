@@ -1375,7 +1375,10 @@ function openFoodSearchModal(mode = 'log') {
       <div class="swap-dialog ndb-dialog" role="dialog" aria-modal="true" aria-labelledby="ndb-food-title">
         <button type="button" class="swap-close" onclick="closeFoodSearchModal()" aria-label="Close">×</button>
         <div class="ndb-head">
-          <h3 id="ndb-food-title" style="margin:0">🔎 Food Search &amp; Barcode</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-right:36px">
+            <h3 id="ndb-food-title" style="margin:0">🔎 Food Search &amp; Barcode</h3>
+            <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about foods">✨ Ask AI</button>
+          </div>
           <div id="ndb-food-db-meta" class="exlib-count-meta"></div>
         </div>
         <div class="ndb-filters">
@@ -1435,11 +1438,13 @@ function openFoodSearchModal(mode = 'log') {
   if (queryEl && typeof queryEl.focus === 'function') {
     try { queryEl.focus({ preventScroll: true }); } catch (_) {}
   }
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function closeFoodSearchModal() {
   const modal = document.getElementById('food-search-modal');
   if (modal) modal.style.display = 'none';
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function _getFoodSearchGrams() {
@@ -1720,7 +1725,71 @@ let _mealDbItems = new Map();
 let _mealDbActiveRecipe = null;
 let _mealDbDetailSeq = 0;
 let _mealDbAiEvalSeq = 0;
+let _mealDbMakeoverSeq = 0;
 let _ndbEscBound = false;
+let _mealDbDraftState = { swaps: {}, excluded: new Set(), makeover: null, aiOverride: null };
+
+function _resetMealDbDraftState() {
+  _mealDbMakeoverSeq++;
+  _mealDbDraftState = { swaps: {}, excluded: new Set(), makeover: null, aiOverride: null };
+}
+
+function _hasMealDbDraftEdits() {
+  if (!_mealDbDraftState) return false;
+  const swapCount = _mealDbDraftState.swaps ? Object.keys(_mealDbDraftState.swaps).length : 0;
+  const exclCount = _mealDbDraftState.excluded ? _mealDbDraftState.excluded.size : 0;
+  return swapCount > 0 || exclCount > 0;
+}
+
+function _buildActiveMealDbIngredients(recipe) {
+  const base = Array.isArray(recipe && recipe.ingredients) ? recipe.ingredients : [];
+  const swaps = (_mealDbDraftState && _mealDbDraftState.swaps) || {};
+  const excluded = (_mealDbDraftState && _mealDbDraftState.excluded) || new Set();
+  const out = [];
+  for (let idx = 0; idx < base.length; idx++) {
+    if (excluded.has(idx)) continue;
+    const orig = base[idx];
+    if (!orig || typeof orig !== 'object') continue;
+    const sw = swaps[idx];
+    if (sw) {
+      const item = {
+        ingredientIndex: idx,
+        name: sw.name || orig.name,
+        measure: sw.measure || '',
+        ...(sw.foodId ? { foodId: sw.foodId } : {}),
+        ...(Number.isFinite(Number(sw.grams)) && Number(sw.grams) > 0 ? { grams: Number(sw.grams) } : {}),
+      };
+      out.push(item);
+    } else {
+      out.push({
+        ingredientIndex: idx,
+        name: orig.name,
+        measure: orig.measure || '',
+        ...(Number.isFinite(Number(orig.grams)) && Number(orig.grams) > 0 ? { grams: Number(orig.grams) } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+function getActiveMealDbEvaluation() {
+  const recipe = _mealDbActiveRecipe;
+  if (!recipe) return null;
+  if (!_hasMealDbDraftEdits()) {
+    return recipe.evaluation || null;
+  }
+  if (_mealDbDraftState && _mealDbDraftState.aiOverride) {
+    return _mealDbDraftState.aiOverride;
+  }
+  if (typeof evaluateIngredientsOffline !== 'function') {
+    return recipe.evaluation || null;
+  }
+  const activeIngs = _buildActiveMealDbIngredients(recipe);
+  return evaluateIngredientsOffline(activeIngs, {
+    servings: recipe.servings || 1,
+    recipeContext: recipe,
+  });
+}
 
 function _bindMealDbEscapeOnce() {
   if (_ndbEscBound) return;
@@ -1774,7 +1843,10 @@ function openMealDbExplorerModal() {
       <div class="swap-dialog ndb-dialog" role="dialog" aria-modal="true" aria-labelledby="ndb-recipe-title">
         <button type="button" class="swap-close" onclick="closeMealDbExplorerModal()" aria-label="Close">×</button>
         <div class="ndb-head">
-          <h3 id="ndb-recipe-title" style="margin:0">🌍 Recipe Explorer</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-right:36px">
+            <h3 id="ndb-recipe-title" style="margin:0">🌍 Recipe Explorer</h3>
+            <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about recipes">✨ Ask AI</button>
+          </div>
           <div id="ndb-recipe-db-meta" class="exlib-count-meta"></div>
         </div>
         <div class="ndb-filters">
@@ -1830,17 +1902,21 @@ function openMealDbExplorerModal() {
   if (queryEl && typeof queryEl.focus === 'function') {
     try { queryEl.focus({ preventScroll: true }); } catch (_) {}
   }
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function closeMealDbExplorerModal() {
   const modal = document.getElementById('mealdb-explorer-modal');
   if (modal) modal.style.display = 'none';
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function closeMealDbRecipeDetail() {
   _mealDbDetailSeq++;
+  _mealDbMakeoverSeq++;
   const modal = document.getElementById('ndb-recipe-detail-modal');
   if (modal) modal.style.display = 'none';
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function onMealDbHalalFilterChange() {
@@ -1970,6 +2046,446 @@ function renderMealDbResults(items) {
   }).join('');
 }
 
+function _getMealDbIngredientSwapOptions(recipe, idx, baseSuggestions) {
+  const rawOpts = (baseSuggestions && Array.isArray(baseSuggestions[idx])) ? baseSuggestions[idx].slice() : [];
+  if (!rawOpts.length) return [];
+  const hasHalf = rawOpts.some(o => /half/i.test(String((o && o.name) || '')));
+  const ing = Array.isArray(recipe && recipe.ingredients) ? recipe.ingredients[idx] : null;
+  if (!hasHalf && ing && typeof findOfflineFood === 'function') {
+    const food = findOfflineFood(ing.name);
+    if (food && (food.kcal >= 150 || (food.micros && food.micros.sodium_mg >= 400))) {
+      const baseMatched = recipe.evaluation && Array.isArray(recipe.evaluation.matchedItems)
+        ? recipe.evaluation.matchedItems.find(m => m && m.ingredientIndex === idx)
+        : null;
+      const origG = baseMatched
+        ? Number(baseMatched.grams)
+        : (typeof parseIngredientMeasureToGrams === 'function' ? parseIngredientMeasureToGrams(ing.measure, food).grams : 0);
+      if (origG >= 10) {
+        const halfG = _nuiRound1(origG * 0.5);
+        rawOpts.push({
+          name: `${food.name} (Half Portion)`,
+          foodId: food.id,
+          grams: halfG,
+          measure: `${halfG}g`,
+          reason: 'Cuts calories and fat/sodium from this ingredient in half',
+        });
+      }
+    }
+  }
+  return rawOpts;
+}
+
+function _renderMealDbHealthBannerHtml(recipe, activeEv) {
+  if (!recipe || typeof assessRecipeHealth !== 'function') return '';
+  const activeIngs = _hasMealDbDraftEdits() ? _buildActiveMealDbIngredients(recipe) : recipe.ingredients;
+  const assessment = assessRecipeHealth({ ...recipe, ingredients: activeIngs, evaluation: activeEv });
+  const grade = assessment.grade === 'heavy' ? 'heavy' : (assessment.grade === 'moderate' ? 'moderate' : 'balanced');
+  const titleMap = {
+    heavy: '⚠️ Heavy / Indulgent Profile',
+    moderate: '⚖️ Moderate Profile',
+    balanced: '✓ Balanced & Satiety-Friendly',
+  };
+  const flagsHtml = Array.isArray(assessment.flags) && assessment.flags.length
+    ? `<div class="ndb-pill-row" style="margin-top:6px">${assessment.flags.map(f => `<span class="ndb-pill${f.severity === 'high' ? ' ndb-pill-warn' : ''}">${escapeHtml(f.label)}</span>`).join('')}</div>`
+    : '<div style="font-size:12px;color:var(--muted2);margin-top:4px">Strong macro balance with reasonable fat and sodium per serving.</div>';
+  const oilNote = activeEv && activeEv.oilAbsorptionApplied
+    ? '<div style="font-size:11px;color:var(--muted2);margin-top:6px">🛢️ Deep-frying oil modeled as realistic absorbed oil (~8–12% absorbed vs. full frying vat).</div>'
+    : '';
+  const swapCount = (_mealDbDraftState && _mealDbDraftState.swaps) ? Object.keys(_mealDbDraftState.swaps).length : 0;
+  const exclCount = (_mealDbDraftState && _mealDbDraftState.excluded) ? _mealDbDraftState.excluded.size : 0;
+  const editNote = (swapCount > 0 || exclCount > 0)
+    ? `<div style="font-size:11px;color:var(--green);margin-top:6px">✓ Live swaps active (${swapCount} swapped, ${exclCount} excluded) — macros, micros &amp; logging updated.</div>`
+    : '';
+  return `
+    <div class="ndb-health-banner is-${grade}">
+      <div style="font-size:13px;font-weight:700">${titleMap[grade]}</div>
+      ${flagsHtml}
+      ${oilNote}
+      ${editNote}
+    </div>`;
+}
+
+function _renderMealDbIngredientsHtml(recipe, activeEv) {
+  const ingredients = Array.isArray(recipe && recipe.ingredients) ? recipe.ingredients : [];
+  const matchedList = Array.isArray(activeEv && activeEv.matchedItems) ? activeEv.matchedItems : [];
+  const unmatchedList = Array.isArray(activeEv && activeEv.unmatchedItems) ? activeEv.unmatchedItems : [];
+
+  if (!ingredients.length) {
+    const mRows = matchedList.map(m => `
+      <li class="ndb-ing-row">
+        <span>✓ ${escapeHtml(m.name)}${m.measure ? ` <small class="ndb-ing-measure">(${escapeHtml(m.measure)})</small>` : ''}</span>
+        <strong>${_nuiRound1(m.grams)}g</strong>
+      </li>`);
+    const uRows = unmatchedList.map(u => `
+      <li class="ndb-ing-row ndb-ing-miss">
+        <span>? ${escapeHtml(u.name)}${u.measure ? ` <small class="ndb-ing-measure">(${escapeHtml(u.measure)})</small>` : ''} <em>(unmatched)</em></span>
+        <strong>${_nuiRound1(u.grams)}g</strong>
+      </li>`);
+    return mRows.join('') + uRows.join('');
+  }
+
+  const matchedByIdx = new Map();
+  const unmatchedByIdx = new Map();
+  for (const m of matchedList) {
+    if (m && Number.isInteger(m.ingredientIndex)) matchedByIdx.set(m.ingredientIndex, m);
+  }
+  for (const u of unmatchedList) {
+    if (u && Number.isInteger(u.ingredientIndex)) unmatchedByIdx.set(u.ingredientIndex, u);
+  }
+
+  const baseSuggestions = typeof assessRecipeHealth === 'function'
+    ? (assessRecipeHealth(recipe).swapSuggestions || {})
+    : {};
+  const swaps = (_mealDbDraftState && _mealDbDraftState.swaps) || {};
+  const excluded = (_mealDbDraftState && _mealDbDraftState.excluded) || new Set();
+
+  return ingredients.map((ing, idx) => {
+    const ingName = (ing && ing.name) ? String(ing.name) : '';
+    const ingMeasure = (ing && ing.measure) ? String(ing.measure) : '';
+    const isExcluded = excluded.has(idx);
+    const activeSwap = swaps[idx] || null;
+    const matched = matchedByIdx.get(idx) || null;
+    const unmatched = unmatchedByIdx.get(idx) || null;
+    const swapOpts = _getMealDbIngredientSwapOptions(recipe, idx, baseSuggestions);
+
+    let weightHtml = '—';
+    if (isExcluded) {
+      weightHtml = '0g';
+    } else if (matched && matched.absorbed && matched.rawGrams) {
+      weightHtml = `${_nuiRound1(matched.grams)}g absorbed <small class="ndb-ing-measure">(from ${_nuiRound1(matched.rawGrams)}g)</small>`;
+    } else if (matched) {
+      weightHtml = `${_nuiRound1(matched.grams)}g`;
+    } else if (unmatched) {
+      weightHtml = `${_nuiRound1(unmatched.grams)}g`;
+    }
+
+    let labelHtml;
+    if (activeSwap && !isExcluded) {
+      labelHtml = `⇄ <strong>${escapeHtml(activeSwap.name)}</strong>${activeSwap.measure ? ` <small class="ndb-ing-measure">(${escapeHtml(activeSwap.measure)})</small>` : ''} <small class="ndb-ing-measure">was ${escapeHtml(ingName)}</small>`;
+    } else if (unmatched && !isExcluded) {
+      labelHtml = `? ${escapeHtml(ingName)}${ingMeasure ? ` <small class="ndb-ing-measure">(${escapeHtml(ingMeasure)})</small>` : ''} <em>(unmatched)</em>`;
+    } else {
+      labelHtml = `${isExcluded ? '✕' : '✓'} ${escapeHtml(ingName)}${ingMeasure ? ` <small class="ndb-ing-measure">(${escapeHtml(ingMeasure)})</small>` : ''}`;
+    }
+
+    let swapSelectHtml = '';
+    if (swapOpts.length && !isExcluded) {
+      let selectedIdx = -1;
+      if (activeSwap) {
+        if (Number.isInteger(activeSwap._optIdx) && swapOpts[activeSwap._optIdx]) {
+          selectedIdx = activeSwap._optIdx;
+        } else {
+          selectedIdx = swapOpts.findIndex(o => o.foodId === activeSwap.foodId && o.name === activeSwap.name);
+        }
+      }
+      const optionsHtml = [
+        `<option value="">Original: ${escapeHtml(ingName)}</option>`,
+        ...swapOpts.map((opt, oIdx) => {
+          const amtText = opt.measure || `${_nuiRound1(opt.grams)}g`;
+          return `<option value="${oIdx}"${selectedIdx === oIdx ? ' selected' : ''}>↻ ${escapeHtml(opt.name)} (${escapeHtml(String(amtText))})</option>`;
+        }),
+      ].join('');
+      swapSelectHtml = `<select class="ndb-swap-select" data-ing-idx="${idx}" onchange="swapMealDbIngredient(Number(this.dataset.ingIdx), this.value)" aria-label="Healthier swap for ${escapeHtml(ingName)}">${optionsHtml}</select>`;
+    }
+
+    const rowCls = `ndb-ing-row${isExcluded ? ' ndb-ing-excluded' : ''}${(!isExcluded && !activeSwap && unmatched) ? ' ndb-ing-miss' : ''}`;
+    return `
+      <li class="${rowCls}">
+        <div class="ndb-ing-main">
+          <span>${labelHtml}</span>
+          <strong>${weightHtml}</strong>
+        </div>
+        <div class="ndb-ing-controls">
+          ${swapSelectHtml}
+          <button type="button" class="btn-ghost" data-ing-idx="${idx}" onclick="toggleMealDbIngredient(Number(this.dataset.ingIdx))">${isExcluded ? 'Restore' : 'Exclude'}</button>
+        </div>
+      </li>`;
+  }).join('');
+}
+
+function _renderMealDbMakeoverCardHtml(beforeEv, makeover) {
+  if (!makeover || !makeover.evaluation || !makeover.evaluation.perServing) return '';
+  const bPs = (beforeEv && beforeEv.perServing) || { kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros() };
+  const aPs = makeover.evaluation.perServing;
+  const bSod = Math.round((bPs.micros && bPs.micros.sodium_mg) || 0);
+  const aSod = Math.round((aPs.micros && aPs.micros.sodium_mg) || 0);
+
+  const deltaFmt = (after, before, unit, lowerBetter) => {
+    const diff = Math.round((after - before) * 10) / 10;
+    if (Math.abs(diff) < 0.1) return `<small style="color:var(--muted2)">0${unit}</small>`;
+    const improved = lowerBetter ? diff < 0 : diff > 0;
+    const sign = diff > 0 ? '+' : '';
+    const valStr = Number.isInteger(diff) ? String(diff) : String(diff.toFixed(1));
+    return `<small style="color:${improved ? 'var(--green)' : 'var(--orange)'}">${sign}${escapeHtml(valStr)}${escapeHtml(unit)}</small>`;
+  };
+
+  const highlightsHtml = Array.isArray(makeover.swapHighlights) && makeover.swapHighlights.length
+    ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:12px;color:var(--muted2)">${makeover.swapHighlights.map(h => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
+    : '';
+
+  const stepsPreviewHtml = Array.isArray(makeover.steps) && makeover.steps.length
+    ? `<details style="margin-top:8px"><summary style="font-size:12px;font-weight:700;cursor:pointer">Preview Healthier Steps (${makeover.steps.length})</summary><ol class="hv-steps" style="margin-top:6px">${makeover.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol></details>`
+    : '';
+
+  return `
+    <div class="ndb-makeover-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong style="font-size:14px">🥗 ${escapeHtml(makeover.name)}</strong>
+        <span class="ndb-pill ndb-pill-ok">AI Healthier Makeover</span>
+      </div>
+      ${makeover.summary ? `<div style="font-size:12px;color:var(--muted2);margin-top:6px">${escapeHtml(makeover.summary)}</div>` : ''}
+      <div class="ndb-diff-grid">
+        <div><span>Calories</span><strong>${Math.round(bPs.kcal || 0)} → ${Math.round(aPs.kcal || 0)} kcal</strong>${deltaFmt(Math.round(aPs.kcal || 0), Math.round(bPs.kcal || 0), ' kcal', true)}</div>
+        <div><span>Protein</span><strong>${_nuiRound1(bPs.protein)} → ${_nuiRound1(aPs.protein)}g</strong>${deltaFmt(_nuiRound1(aPs.protein), _nuiRound1(bPs.protein), 'g', false)}</div>
+        <div><span>Fat</span><strong>${_nuiRound1(bPs.fat)} → ${_nuiRound1(aPs.fat)}g</strong>${deltaFmt(_nuiRound1(aPs.fat), _nuiRound1(bPs.fat), 'g', true)}</div>
+        <div><span>Sodium</span><strong>${bSod} → ${aSod} mg</strong>${deltaFmt(aSod, bSod, ' mg', true)}</div>
+      </div>
+      ${highlightsHtml}
+      ${stepsPreviewHtml}
+      <div class="ndb-actions" style="margin-top:10px">
+        <button type="button" class="btn-primary" id="ndb-apply-makeover-btn" onclick="applyMealDbHealthierMakeover()">✓ Apply Healthier Version</button>
+      </div>
+    </div>`;
+}
+
+function _refreshMealDbDetailLive() {
+  const recipe = _mealDbActiveRecipe;
+  if (!recipe) return null;
+  const activeEv = getActiveMealDbEvaluation() || recipe.evaluation || {
+    total: { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros() },
+    perServing: { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros() },
+    matchedCount: 0,
+    totalCount: 0,
+    coveragePct: 0,
+    matchedItems: [],
+    unmatchedItems: [],
+  };
+
+  const healthEl = document.getElementById('ndb-detail-health');
+  if (healthEl) healthEl.innerHTML = _renderMealDbHealthBannerHtml(recipe, activeEv);
+
+  const covEl = document.getElementById('ndb-detail-coverage');
+  if (covEl) covEl.innerHTML = _renderMealDbCoverageInner(activeEv);
+
+  const ingEl = document.getElementById('ndb-detail-ingredients');
+  if (ingEl) ingEl.innerHTML = _renderMealDbIngredientsHtml(recipe, activeEv);
+
+  const resetWrap = document.getElementById('ndb-detail-reset-wrap');
+  if (resetWrap) {
+    resetWrap.innerHTML = _hasMealDbDraftEdits()
+      ? '<button type="button" class="btn-ghost" id="ndb-reset-swaps-btn" onclick="resetMealDbIngredientSwaps()">↺ Reset Swaps</button>'
+      : '';
+  }
+
+  const totals = updateMealDbDetailTotals();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
+  return { evaluation: activeEv, totals };
+}
+
+function swapMealDbIngredient(idx, val) {
+  const recipe = _mealDbActiveRecipe;
+  const index = Number(idx);
+  if (!recipe || !Array.isArray(recipe.ingredients) || !Number.isInteger(index) || index < 0 || index >= recipe.ingredients.length) {
+    return null;
+  }
+  if (!_mealDbDraftState) _resetMealDbDraftState();
+  _mealDbDraftState.aiOverride = null;
+
+  if (val === '' || val === null || val === undefined || val === 'original') {
+    delete _mealDbDraftState.swaps[index];
+  } else if (typeof val === 'object') {
+    _mealDbDraftState.excluded.delete(index);
+    _mealDbDraftState.swaps[index] = {
+      name: String(val.name || val.foodId || 'Swap'),
+      foodId: val.foodId ? String(val.foodId) : '',
+      grams: Number(val.grams) > 0 ? _nuiRound1(Number(val.grams)) : undefined,
+      measure: val.measure != null ? String(val.measure) : '',
+      reason: val.reason != null ? String(val.reason) : '',
+    };
+  } else {
+    const strVal = String(val).trim();
+    const baseSuggestions = typeof assessRecipeHealth === 'function'
+      ? (assessRecipeHealth(recipe).swapSuggestions || {})
+      : {};
+    const opts = _getMealDbIngredientSwapOptions(recipe, index, baseSuggestions);
+    let chosen = null;
+    if (/^\d+$/.test(strVal) && opts[Number(strVal)]) {
+      chosen = { ...opts[Number(strVal)], _optIdx: Number(strVal) };
+    } else {
+      const byIdIdx = opts.findIndex(o => o && o.foodId === strVal);
+      if (byIdIdx >= 0) {
+        chosen = { ...opts[byIdIdx], _optIdx: byIdIdx };
+      } else if (typeof _ndbAllFoods === 'function') {
+        const food = _ndbAllFoods().find(f => f.id === strVal) || (typeof findOfflineFood === 'function' ? findOfflineFood(strVal) : null);
+        if (food) {
+          const origIng = recipe.ingredients[index];
+          const origMatched = recipe.evaluation && Array.isArray(recipe.evaluation.matchedItems)
+            ? recipe.evaluation.matchedItems.find(m => m && m.ingredientIndex === index)
+            : null;
+          const origG = origMatched
+            ? Number(origMatched.grams)
+            : (typeof parseIngredientMeasureToGrams === 'function' ? parseIngredientMeasureToGrams(origIng.measure, food).grams : (food.unitGrams || 100));
+          const resolvedG = _nuiRound1(origG > 0 ? origG : (food.unitGrams || 100));
+          chosen = {
+            name: food.name,
+            foodId: food.id,
+            grams: resolvedG,
+            measure: `${resolvedG}g`,
+            reason: 'Healthier ingredient swap',
+          };
+        }
+      }
+    }
+    if (!chosen) return null;
+    _mealDbDraftState.excluded.delete(index);
+    _mealDbDraftState.swaps[index] = chosen;
+  }
+
+  return _refreshMealDbDetailLive();
+}
+
+function toggleMealDbIngredient(idx) {
+  const recipe = _mealDbActiveRecipe;
+  const index = Number(idx);
+  if (!recipe || !Array.isArray(recipe.ingredients) || !Number.isInteger(index) || index < 0 || index >= recipe.ingredients.length) {
+    return null;
+  }
+  if (!_mealDbDraftState) _resetMealDbDraftState();
+  _mealDbDraftState.aiOverride = null;
+  if (_mealDbDraftState.excluded.has(index)) {
+    _mealDbDraftState.excluded.delete(index);
+  } else {
+    _mealDbDraftState.excluded.add(index);
+  }
+  return _refreshMealDbDetailLive();
+}
+
+function resetMealDbIngredientSwaps() {
+  if (!_mealDbActiveRecipe) return null;
+  if (!_mealDbDraftState) _resetMealDbDraftState();
+  _mealDbDraftState.swaps = {};
+  _mealDbDraftState.excluded = new Set();
+  _mealDbDraftState.aiOverride = null;
+  return _refreshMealDbDetailLive();
+}
+
+async function makeMealDbRecipeHealthierWithAI() {
+  const recipe = _mealDbActiveRecipe;
+  if (!recipe) return null;
+
+  const statusEl = document.getElementById('ndb-detail-status');
+  const btn = document.getElementById('ndb-detail-healthier-btn');
+  if (typeof generateHealthierRecipeWithAI !== 'function') {
+    if (statusEl) {
+      statusEl.textContent = 'AI healthier recipe makeover is unavailable. Instant offline swaps remain active.';
+      statusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  }
+
+  const reqSeq = ++_mealDbMakeoverSeq;
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = '🥗 Creating a healthier high-protein, lower-oil version with AI...';
+    statusEl.style.color = 'var(--muted2)';
+  }
+
+  const beforeEv = getActiveMealDbEvaluation() || recipe.evaluation || null;
+  try {
+    const makeover = await generateHealthierRecipeWithAI(recipe, { activeEvaluation: beforeEv });
+    if (reqSeq !== _mealDbMakeoverSeq || _mealDbActiveRecipe !== recipe) return null;
+
+    if (!_mealDbDraftState) _resetMealDbDraftState();
+    _mealDbDraftState.makeover = makeover;
+
+    const makeoverEl = document.getElementById('ndb-detail-makeover');
+    if (makeoverEl) {
+      makeoverEl.innerHTML = _renderMealDbMakeoverCardHtml(beforeEv, makeover);
+    }
+
+    const liveStatusEl = document.getElementById('ndb-detail-status') || statusEl;
+    if (liveStatusEl) {
+      liveStatusEl.textContent = '✓ Healthier AI makeover ready! Review the comparison above and tap Apply Healthier Version.';
+      liveStatusEl.style.color = 'var(--green)';
+    }
+    if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
+    return makeover;
+  } catch (err) {
+    if (_mealDbActiveRecipe !== recipe || reqSeq !== _mealDbMakeoverSeq) return null;
+    const msg = typeof friendlyAIError === 'function'
+      ? friendlyAIError(err)
+      : (err && err.message ? String(err.message) : 'AI makeover failed');
+    const liveStatusEl = document.getElementById('ndb-detail-status') || statusEl;
+    if (liveStatusEl) {
+      liveStatusEl.textContent = `AI makeover unavailable (${msg}). Offline nutrition & swaps remain active.`;
+      liveStatusEl.style.color = 'var(--orange)';
+    }
+    return null;
+  } finally {
+    if (_mealDbActiveRecipe === recipe && reqSeq === _mealDbMakeoverSeq) {
+      if (btn) btn.disabled = false;
+      const liveBtn = document.getElementById('ndb-detail-healthier-btn');
+      if (liveBtn) liveBtn.disabled = false;
+    }
+  }
+}
+
+function applyMealDbHealthierMakeover() {
+  const recipe = _mealDbActiveRecipe;
+  const mk = _mealDbDraftState && _mealDbDraftState.makeover;
+  if (!recipe || !mk) return null;
+
+  const updatedIngredients = Array.isArray(mk.ingredients)
+    ? mk.ingredients.map(i => ({
+        name: String(i.name || ''),
+        measure: String(i.measure || ''),
+        ...(Number.isFinite(Number(i.grams)) && Number(i.grams) > 0 ? { grams: Number(i.grams) } : {}),
+      })).filter(i => i.name)
+    : (recipe.ingredients || []);
+  const updatedSteps = Array.isArray(mk.steps) && mk.steps.length ? mk.steps.slice() : (recipe.steps || []);
+  const updatedName = mk.name ? String(mk.name) : recipe.name;
+
+  const contains = typeof _ndbDetectDietaryContains === 'function'
+    ? _ndbDetectDietaryContains(updatedName, recipe.category || '', '', updatedIngredients)
+    : (recipe.contains || []);
+  const halal = !contains.includes('pork') && !contains.includes('alcohol');
+
+  const updatedRecipe = {
+    ...recipe,
+    name: updatedName,
+    ingredients: updatedIngredients,
+    steps: updatedSteps,
+    contains,
+    halal,
+    evaluation: mk.evaluation,
+  };
+
+  _mealDbActiveRecipe = updatedRecipe;
+  if (updatedRecipe.idMeal) _mealDbItems.set(String(updatedRecipe.idMeal), updatedRecipe);
+  _mealDbDraftState = { swaps: {}, excluded: new Set(), makeover: null, aiOverride: null };
+
+  const titleEl = document.getElementById('ndb-detail-title');
+  if (titleEl) titleEl.textContent = updatedRecipe.name;
+  const makeoverEl = document.getElementById('ndb-detail-makeover');
+  if (makeoverEl) makeoverEl.innerHTML = '';
+  const stepsWrap = document.getElementById('ndb-detail-steps');
+  if (stepsWrap) {
+    stepsWrap.innerHTML = updatedSteps.length
+      ? `<div class="hv-section-title">Instructions</div><ol class="hv-steps">${updatedSteps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>`
+      : '';
+  }
+
+  _applyMealDbDetailHalalGuard(updatedRecipe);
+  _refreshMealDbDetailLive();
+
+  const statusEl = document.getElementById('ndb-detail-status');
+  if (statusEl) {
+    statusEl.textContent = `✓ Applied healthier version "${updatedRecipe.name}" — ready to log or save!`;
+    statusEl.style.color = 'var(--green)';
+  }
+  return updatedRecipe;
+}
+
 async function openMealDbRecipeDetail(idMeal) {
   const cleanId = String(idMeal || '').replace(/^mealdb_/i, '').trim();
   if (!cleanId) return null;
@@ -2008,6 +2524,7 @@ async function openMealDbRecipeDetail(idMeal) {
   }
 
   _mealDbActiveRecipe = recipe;
+  _resetMealDbDraftState();
   _bindMealDbEscapeOnce();
 
   let detailModal = document.getElementById('ndb-recipe-detail-modal');
@@ -2025,7 +2542,7 @@ async function openMealDbRecipeDetail(idMeal) {
   const flaggedNonHalal = containsList.filter(c => c === 'pork' || c === 'alcohol');
   const halalBlocked = _isMealDbHalalOnly() && recipe.halal === false;
 
-  const ev = recipe.evaluation || {
+  const ev = getActiveMealDbEvaluation() || {
     total: { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros() },
     perServing: { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros() },
     matchedCount: 0,
@@ -2046,18 +2563,10 @@ async function openMealDbRecipeDetail(idMeal) {
     pills.push(`<a class="ndb-pill ndb-yt-link" href="${escapeHtml(safeYoutube)}" target="_blank" rel="noopener noreferrer">▶ YouTube</a>`);
   }
 
-  const coverageHtml = `<div id="ndb-detail-coverage" class="ndb-coverage">${_renderMealDbCoverageInner(ev)}</div>`;
-
-  const matchedRows = (ev.matchedItems || []).map(m => `
-    <li>
-      <span>✓ ${escapeHtml(m.name)}${m.measure ? ` <small class="ndb-ing-measure">(${escapeHtml(m.measure)})</small>` : ''}</span>
-      <strong>${_nuiRound1(m.grams)}g</strong>
-    </li>`);
-  const unmatchedRows = (ev.unmatchedItems || []).map(u => `
-    <li class="ndb-ing-miss">
-      <span>? ${escapeHtml(u.name)}${u.measure ? ` <small class="ndb-ing-measure">(${escapeHtml(u.measure)})</small>` : ''} <em>(unmatched)</em></span>
-      <strong>${_nuiRound1(u.grams)}g</strong>
-    </li>`);
+  const coverageInner = _renderMealDbCoverageInner(ev);
+  const coverageHtml = `<div id="ndb-detail-coverage" class="ndb-coverage">${coverageInner}</div>`;
+  const healthBannerHtml = _renderMealDbHealthBannerHtml(recipe, ev);
+  const ingredientsInner = _renderMealDbIngredientsHtml(recipe, ev);
 
   const stepsHtml = Array.isArray(recipe.steps) && recipe.steps.length
     ? `<div class="hv-section-title">Instructions</div><ol class="hv-steps">${recipe.steps.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>`
@@ -2067,7 +2576,10 @@ async function openMealDbRecipeDetail(idMeal) {
     <div class="swap-dialog ndb-dialog" role="dialog" aria-modal="true" aria-labelledby="ndb-detail-title">
       <button type="button" class="swap-close" onclick="closeMealDbRecipeDetail()" aria-label="Close">×</button>
       <div class="ndb-head">
-        <h3 id="ndb-detail-title" style="margin:0">${escapeHtml(recipe.name)}</h3>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-right:36px">
+          <h3 id="ndb-detail-title" style="margin:0">${escapeHtml(recipe.name)}</h3>
+          <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about ${escapeHtml(recipe.name)}">✨ Ask AI</button>
+        </div>
         <div class="ndb-pill-row">${pills.join('')}</div>
       </div>
       ${safeThumb ? `<img class="ndb-thumb ndb-detail-thumb" src="${escapeHtml(safeThumb)}" alt="${escapeHtml(recipe.name)}" loading="lazy">` : ''}
@@ -2079,25 +2591,36 @@ async function openMealDbRecipeDetail(idMeal) {
         <input type="number" id="ndb-detail-servings" class="settings-input" min="0.5" step="0.5" value="1" oninput="updateMealDbDetailTotals()" aria-label="Servings to log">
       </div>
       <div id="ndb-detail-macros" class="ndb-macro-summary"></div>
+      <div id="ndb-detail-health">${healthBannerHtml}</div>
+      <div id="ndb-detail-makeover"></div>
       ${coverageHtml}
       <div class="hv-section-title">Micronutrients (scaled)</div>
       <div id="ndb-detail-micros" class="ndb-micro-grid"></div>
-      <div class="hv-section-title">Ingredients</div>
-      <ul class="ndb-ing-list">${matchedRows.join('')}${unmatchedRows.join('')}</ul>
-      ${stepsHtml}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div class="hv-section-title" style="margin:0">Ingredients</div>
+        <div id="ndb-detail-reset-wrap"></div>
+      </div>
+      <ul id="ndb-detail-ingredients" class="ndb-ing-list">${ingredientsInner}</ul>
+      <div id="ndb-detail-steps">${stepsHtml}</div>
       <div id="ndb-detail-status" class="ndb-status" aria-live="polite"></div>
       <div class="ndb-actions">
         <button type="button" class="btn-primary" id="ndb-detail-log-btn" onclick="logMealDbRecipe()"${halalBlocked ? ' disabled' : ''}>➕ Log Serving</button>
         <button type="button" class="btn-ghost" id="ndb-detail-save-btn" onclick="saveMealDbRecipeAsDish()"${halalBlocked ? ' disabled' : ''}>💾 Save to Dishes</button>
+        <button type="button" class="btn-secondary" id="ndb-detail-healthier-btn" onclick="makeMealDbRecipeHealthierWithAI()">🥗 Make Healthier with AI</button>
         <button type="button" class="btn-secondary" id="ndb-detail-ai-btn" onclick="evaluateMealDbRecipeWithAI()">${ev.needsAIEvaluation ? '✨ AI Live Evaluate (Recommended)' : '✨ AI Live Evaluate'}</button>
       </div>
     </div>`;
 
   detailModal.style.display = 'flex';
   const covEl = document.getElementById('ndb-detail-coverage');
-  if (covEl) covEl.innerHTML = _renderMealDbCoverageInner(ev);
+  if (covEl) covEl.innerHTML = coverageInner;
+  const healthEl = document.getElementById('ndb-detail-health');
+  if (healthEl) healthEl.innerHTML = healthBannerHtml;
+  const ingEl = document.getElementById('ndb-detail-ingredients');
+  if (ingEl) ingEl.innerHTML = ingredientsInner;
   _applyMealDbDetailHalalGuard(recipe);
   updateMealDbDetailTotals();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
   return recipe;
 }
 
@@ -2107,7 +2630,8 @@ function updateMealDbDetailTotals() {
 
   const rawServings = Number(document.getElementById('ndb-detail-servings')?.value);
   const factor = (Number.isFinite(rawServings) && rawServings > 0) ? rawServings : 1;
-  const ps = (recipe.evaluation && recipe.evaluation.perServing) || {
+  const activeEv = getActiveMealDbEvaluation();
+  const ps = (activeEv && activeEv.perServing) || {
     grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros(),
   };
 
@@ -2150,7 +2674,8 @@ function logMealDbRecipe() {
 
   const rawServings = Number(document.getElementById('ndb-detail-servings')?.value);
   const factor = (Number.isFinite(rawServings) && rawServings > 0) ? rawServings : 1;
-  const ps = (recipe.evaluation && recipe.evaluation.perServing) || {
+  const activeEv = getActiveMealDbEvaluation();
+  const ps = (activeEv && activeEv.perServing) || {
     grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros(),
   };
 
@@ -2160,7 +2685,8 @@ function logMealDbRecipe() {
   const carbs = (ps.carbs || 0) * factor;
   const fat = (ps.fat || 0) * factor;
   const micros = _scaleMicros(ps.micros, factor);
-  const label = factor === 1 ? recipe.name : `${recipe.name} (×${factor})`;
+  const baseLabel = _hasMealDbDraftEdits() ? `${recipe.name} (Swapped)` : recipe.name;
+  const label = factor === 1 ? baseLabel : `${baseLabel} (×${factor})`;
 
   const result = addFoodEntry(
     label,
@@ -2211,14 +2737,18 @@ function saveMealDbRecipeAsDish() {
     return null;
   }
 
-  const ps = (recipe.evaluation && recipe.evaluation.perServing) || {
+  const activeEv = getActiveMealDbEvaluation();
+  const ps = (activeEv && activeEv.perServing) || {
     grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, micros: _nuiEmptyMicros(),
   };
+  const activeIngs = _hasMealDbDraftEdits()
+    ? _buildActiveMealDbIngredients(recipe)
+    : (recipe.ingredients || []);
 
   const dish = {
     name: recipe.name,
     servings: recipe.servings || 1,
-    ingredients: (recipe.ingredients || []).map(i => i.measure ? `${i.measure} ${i.name}`.trim() : i.name),
+    ingredients: activeIngs.map(i => i.measure ? `${i.measure} ${i.name}`.trim() : i.name),
     steps: Array.isArray(recipe.steps) ? recipe.steps.slice() : [],
     calories: Math.round(ps.kcal || 0),
     protein: Math.round(ps.protein || 0),
@@ -2255,6 +2785,10 @@ function _renderMealDbCoverageInner(ev) {
     const noteHtml = ev.note ? `<div class="ndb-coverage-note">${escapeHtml(ev.note)}</div>` : '';
     return `<strong>✨ AI Live Evaluation:</strong> ${ev.matchedCount}/${ev.totalCount} ingredients evaluated (100% live AI).${noteHtml}`;
   }
+  if (ev && ev.source === 'ai-healthier') {
+    const noteHtml = ev.note ? `<div class="ndb-coverage-note">${escapeHtml(ev.note)}</div>` : '';
+    return `<strong>🥗 Healthier AI Makeover:</strong> ${ev.matchedCount}/${ev.totalCount} ingredients evaluated (${Math.round((ev && ev.coveragePct) || 100)}%).${noteHtml}`;
+  }
   const unmatchedNames = (ev && Array.isArray(ev.unmatchedItems) ? ev.unmatchedItems : [])
     .map(u => escapeHtml(u.name))
     .filter(Boolean);
@@ -2282,23 +2816,32 @@ async function evaluateMealDbRecipeWithAI() {
     statusEl.style.color = 'var(--muted2)';
   }
 
-  const prevEval = recipe.evaluation || null;
+  const hasDraftEdits = _hasMealDbDraftEdits();
+  const prevEval = getActiveMealDbEvaluation() || recipe.evaluation || null;
+  const evalIngredients = hasDraftEdits ? _buildActiveMealDbIngredients(recipe) : (recipe.ingredients || []);
   try {
-    const aiEval = await evaluateNutritionWithAI(recipe.name, recipe.ingredients || [], { servings: recipe.servings || 1 });
+    const aiEval = await evaluateNutritionWithAI(recipe.name, evalIngredients, { servings: recipe.servings || 1 });
     if (reqSeq !== _mealDbAiEvalSeq) return null;
     const mergedEval = {
       ...aiEval,
       matchedItems: (prevEval && Array.isArray(prevEval.matchedItems)) ? prevEval.matchedItems : [],
       unmatchedItems: [],
     };
-    recipe.evaluation = mergedEval;
-    if (recipe.idMeal) _mealDbItems.set(String(recipe.idMeal), recipe);
+    if (hasDraftEdits && _mealDbDraftState) {
+      _mealDbDraftState.aiOverride = mergedEval;
+    } else {
+      recipe.evaluation = mergedEval;
+      if (recipe.idMeal) _mealDbItems.set(String(recipe.idMeal), recipe);
+    }
 
     if (_mealDbActiveRecipe !== recipe) return mergedEval;
 
     const covEl = document.getElementById('ndb-detail-coverage');
     if (covEl) covEl.innerHTML = _renderMealDbCoverageInner(mergedEval);
+    const healthEl = document.getElementById('ndb-detail-health');
+    if (healthEl) healthEl.innerHTML = _renderMealDbHealthBannerHtml(recipe, mergedEval);
     updateMealDbDetailTotals();
+    if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 
     const liveStatusEl = document.getElementById('ndb-detail-status') || statusEl;
     if (liveStatusEl) {

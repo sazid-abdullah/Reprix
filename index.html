@@ -22,7 +22,7 @@
 
 <!-- ══ LEFT NAVIGATION DRAWER ═════════════════════════════════ -->
 <div id="left-nav-backdrop" onclick="closeLeftDrawer()"></div>
-<div id="left-nav-drawer">
+<div id="left-nav-drawer" role="navigation" aria-label="Main menu">
   <div class="drawer-header">
     <div class="drawer-profile" onclick="openAuthModal(); closeLeftDrawer();">
       <div class="drawer-avatar">👤</div>
@@ -84,8 +84,13 @@
 <div id="page-dashboard" class="page active" role="main" aria-label="Dashboard">
 
   <div class="dash-hero">
-    <div class="dash-greeting" id="greeting">Good morning 👋</div>
-    <div class="dash-date" id="today-date"></div>
+    <div class="dash-hero-top">
+      <div>
+        <div class="dash-greeting" id="greeting">Good morning 👋</div>
+        <div class="dash-date" id="today-date"></div>
+      </div>
+      <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Dashboard">✨ Ask AI</button>
+    </div>
     <div style="margin-top:18px">
       <button class="btn-red" id="dash-hero-btn" onclick="showPage('training')" style="max-width:280px">
         ▶ &nbsp;Start Today's Workout
@@ -331,9 +336,12 @@
 
 <!-- ══ NUTRITION ══════════════════════════════════════════════ -->
 <div id="page-nutrition" class="page" role="main" aria-label="Nutrition">
-  <div style="margin-bottom:4px">
-    <div style="font-size:24px;font-weight:800;letter-spacing:-0.5px;margin-bottom:4px">Nutrition</div>
-    <div style="font-size:13px;color:var(--muted)">Reprix High-Volume Satiety Principle: more food, fibre and protein per calorie</div>
+  <div class="page-head-row" style="margin-bottom:4px">
+    <div class="page-head-text">
+      <div class="page-head-title" style="margin-bottom:4px">Nutrition</div>
+      <div style="font-size:13px;color:var(--muted)">Reprix High-Volume Satiety Principle: more food, fibre and protein per calorie</div>
+    </div>
+    <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Nutrition">✨ Ask AI</button>
   </div>
 
   <div class="card hv-filter-card" id="hv-filters" role="group" aria-label="Diet personalization filters"></div>
@@ -431,13 +439,14 @@
       <div class="tmeta" id="tmeta-duration">⏱ ~55–70 min</div>
       <div class="tmeta" id="tmeta-sets">🔋 3 Sets per Block</div>
     </div>
-    <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+    <div style="margin-top:18px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;align-items:center">
       <button class="btn-red" onclick="openPreWorkout()" style="max-width:260px">
         ▶ &nbsp;Start Training
       </button>
       <button class="btn-ghost" onclick="openLogModal()" style="font-size:13px">
         📋 Log Manual
       </button>
+      <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Training">✨ Ask AI</button>
     </div>
   </div>
   <div id="training-reminder" style="margin:0 auto 16px;max-width:760px"></div>
@@ -478,7 +487,7 @@
       <!-- Injected by JS -->
     </div>
     
-    <button class="btn-ghost" style="width:100%;margin-top:8px" onclick="document.getElementById('add-custom-ex-form').style.display='block';this.style.display='none'">➕ Add Custom Exercise</button>
+    <button type="button" class="btn-ghost" style="width:100%;margin-top:8px" onclick="openCustomExerciseForm()">➕ Add Custom Exercise</button>
     
     <div class="card" id="add-custom-ex-form" style="display:none;padding:16px;margin-top:12px">
       <div style="font-size:14px;font-weight:700;margin-bottom:12px">New Exercise</div>
@@ -563,7 +572,10 @@
 <!-- ══ PROGRESS ═══════════════════════════════════════════════ -->
 <div id="page-progress" class="page" role="main" aria-label="Progress">
 
-  <div style="font-size:24px;font-weight:800;letter-spacing:-0.5px;margin-bottom:20px">Progress</div>
+  <div class="page-head-row" style="margin-bottom:20px">
+    <div class="page-head-title">Progress</div>
+    <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Progress">✨ Ask AI</button>
+  </div>
 
   <!-- Stats -->
   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px">
@@ -781,7 +793,10 @@
 
 <!-- ══ SETTINGS PAGE ═══════════════════════════════════════════ -->
 <div id="page-settings" class="page" role="main" aria-label="Settings">
-  <div style="font-size:24px;font-weight:800;letter-spacing:-0.5px;margin-bottom:20px">Settings</div>
+  <div class="page-head-row" style="margin-bottom:20px">
+    <div class="page-head-title">Settings</div>
+    <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Settings">✨ Ask AI</button>
+  </div>
 
   <!-- Account & Cloud Sync -->
   <div class="settings-section" id="s-account">
@@ -1136,20 +1151,21 @@
 
 
 <!-- ══ AI COACH CHAT ══════════════════════════════════════════ -->
-<button id="ai-chat-bubble" onclick="toggleChat()" title="AI Coach">💬</button>
-<div id="ai-chat-panel">
+<button id="ai-chat-bubble" onclick="toggleChat()" title="AI Coach" aria-label="Open AI Coach">💬</button>
+<div id="ai-chat-panel" role="dialog" aria-modal="true" aria-label="AI Coach">
   <div class="chat-header">
     <div class="chat-header-title">🤖 AI Coach</div>
     <button type="button" class="chat-header-btn" id="chat-history-btn" onclick="toggleChatHistory()" aria-pressed="false" title="Chat history">History</button>
     <button type="button" class="chat-header-btn" id="chat-new-btn" onclick="startNewChat()" title="Start a new chat">New chat</button>
     <select class="chat-header-model" id="chat-model-label" onchange="onChatModelChange(this.value)" aria-label="AI model"></select>
-    <button class="chat-close-btn" onclick="toggleChat()">✕</button>
+    <button type="button" class="chat-close-btn" onclick="toggleChat()" aria-label="Close AI Coach">✕</button>
   </div>
+  <div id="chat-context-bar" class="chat-context-bar" aria-live="polite"></div>
   <div id="chat-history-panel" class="chat-history-panel" hidden></div>
   <div class="chat-messages" id="chat-messages">
     <div class="chat-msg system">👋 Hi! I'm your AI fitness coach. Ask me anything about nutrition, training, or your progress. Set up your API key in Settings first!</div>
   </div>
-  <div class="chat-chips">
+  <div id="chat-chips" class="chat-chips">
     <button class="chat-chip" onclick="handleQuickChip('count')">🍽️ Count calories</button>
     <button class="chat-chip" onclick="handleQuickChip('plan')">📋 Create meal plan</button>
     <button class="chat-chip" onclick="handleQuickChip('progress')">📊 Analyze progress</button>
@@ -1157,7 +1173,7 @@
   </div>
   <div class="chat-input-wrap">
     <textarea class="chat-input" id="chat-input" placeholder="Ask your AI coach..." rows="1" oninput="this.style.height='';this.style.height=this.scrollHeight+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChatMessage()}"></textarea>
-    <button class="chat-send-btn" id="chat-send-btn" onclick="sendChatMessage()">➤</button>
+    <button type="button" class="chat-send-btn" id="chat-send-btn" onclick="sendChatMessage()" aria-label="Send message">➤</button>
   </div>
 </div>
 
@@ -1169,9 +1185,9 @@
 </div>
 
 <!-- ══ PRE-WORKOUT SETUP MODAL ════════════════════════════════ -->
-<div id="preworkout-modal" class="modal-backdrop">
+<div id="preworkout-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="preworkout-title">
   <div class="modal">
-    <div class="modal-title">⚡ Start Training</div>
+    <div class="modal-title" id="preworkout-title">⚡ Start Training</div>
     <p style="font-size:13px;color:var(--muted);margin-bottom:18px">Fill in your details for an accurate calorie estimate. All fields are saved for next time.</p>
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -1401,7 +1417,7 @@
 <div id="reminder-banner" class="reminder-banner" role="alert" hidden></div>
 
 <!-- Undo Toast -->
-<div id="undo-toast" style="position:fixed;bottom:-100px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 24px;display:flex;align-items:center;gap:16px;box-shadow:0 10px 25px rgba(0,0,0,0.5);z-index:99999;transition:bottom 0.3s ease;">
+<div id="undo-toast" role="status" aria-live="polite" style="position:fixed;bottom:-100px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:16px 24px;display:flex;align-items:center;gap:16px;box-shadow:0 10px 25px rgba(0,0,0,0.5);z-index:99999;transition:bottom 0.3s ease;">
   <span id="undo-text" style="font-size:14px;color:var(--text)">Item deleted.</span>
   <button id="undo-btn" class="btn-primary" style="padding:6px 12px;font-size:13px">Undo</button>
 </div>

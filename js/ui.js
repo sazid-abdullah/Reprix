@@ -11,26 +11,63 @@ function showUndoToast(msg, onUndo) {
     toast.style.bottom = '-100px';
     onUndo();
   };
-  toast.style.bottom = '20px';
+  toast.style.bottom = 'max(20px, calc(env(safe-area-inset-bottom, 0px) + 16px))';
   clearTimeout(undoTimeout);
   undoTimeout = setTimeout(() => { toast.style.bottom = '-100px'; }, 5000);
 }
 // ══ LEFT DRAWER ════════════════════════════════════════════════
+const _MAIN_PAGES = ['dashboard', 'training', 'nutrition', 'progress', 'settings'];
+
+function _syncAIBubbleVisibility(pageId) {
+  const aiBubble = document.getElementById('ai-chat-bubble');
+  if (!aiBubble) return;
+  const id = pageId !== undefined ? pageId : (typeof activePageId !== 'undefined' ? activePageId : 'dashboard');
+  const woOverlay = document.getElementById('workout-overlay');
+  const drawer = document.getElementById('left-nav-drawer');
+  const aiPanel = document.getElementById('ai-chat-panel');
+  const woOpen = _isShown(woOverlay);
+  const drawerOpen = Boolean(drawer && drawer.classList && drawer.classList.contains('open'));
+  const chatOpen = Boolean(aiPanel && aiPanel.classList && aiPanel.classList.contains('open'));
+  if (_MAIN_PAGES.includes(id) && !woOpen && !drawerOpen && !chatOpen) {
+    aiBubble.style.display = 'flex';
+  } else if (woOpen || drawerOpen || !_MAIN_PAGES.includes(id)) {
+    aiBubble.style.display = 'none';
+  } else if (chatOpen) {
+    aiBubble.style.display = '';
+  }
+}
+
 function openLeftDrawer() {
   document.getElementById('left-nav-backdrop').classList.add('open');
   document.getElementById('left-nav-drawer').classList.add('open');
   const aiBubble = document.getElementById('ai-chat-bubble');
   if (aiBubble) aiBubble.style.display = 'none';
+  notifyAppContextChange();
 }
 
 function closeLeftDrawer() {
   document.getElementById('left-nav-backdrop').classList.remove('open');
   document.getElementById('left-nav-drawer').classList.remove('open');
-  if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
-    const aiBubble = document.getElementById('ai-chat-bubble');
-    if (aiBubble) aiBubble.style.display = 'flex';
-  }
+  _syncAIBubbleVisibility();
+  notifyAppContextChange();
 }
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const chat = document.getElementById('ai-chat-panel');
+  if (chat && chat.classList && chat.classList.contains('open')) {
+    e.stopImmediatePropagation();
+    if (typeof toggleChat === 'function') {
+      toggleChat();
+    } else {
+      chat.classList.remove('open');
+      const aiBubble = document.getElementById('ai-chat-bubble');
+      if (aiBubble && aiBubble.classList) aiBubble.classList.remove('hidden');
+    }
+    _syncAIBubbleVisibility();
+    notifyAppContextChange();
+  }
+}, { capture: true });
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeLeftDrawer();
@@ -39,51 +76,66 @@ document.addEventListener('keydown', (e) => {
 // ══ ANDROID HARDWARE BACK ══════════════════════════════════════
 function _isShown(el) {
   if (!el) return false;
-  if (el.classList.contains('open')) return true;
-  return el.style.display === 'flex' || el.style.display === 'block';
+  if (el.classList && typeof el.classList.contains === 'function' && el.classList.contains('open')) return true;
+  return Boolean(el.style && (el.style.display === 'flex' || el.style.display === 'block'));
+}
+function _hideFallbackModal(el) {
+  if (!el) return;
+  if (el.classList && typeof el.classList.remove === 'function') el.classList.remove('open');
+  if (el.style) el.style.display = 'none';
 }
 const _backModals = [
-  ['form-guide-modal', () => closeFormGuide()],
-  ['swap-modal',       () => closeSwapModal()],
-  ['move-modal',       el => { el.style.display = 'none'; }],
-  ['share-modal',      () => closeShareCard()],
-  ['auth-modal',       () => closeAuthModal()],
-  ['privacy-modal',    () => closePrivacyModal()],
-  ['recovery-modal',   () => closeRecoveryModal()],
-  ['preworkout-modal', () => closePreWorkout()],
-  ['modal',            () => closeModal()],
-  ['guide-modal',      el => { el.style.display = 'none'; }],
+  ['ndb-recipe-detail-modal', el => { if (typeof closeMealDbRecipeDetail === 'function') closeMealDbRecipeDetail(); else _hideFallbackModal(el); }],
+  ['form-guide-modal',        el => { if (typeof closeFormGuide === 'function') closeFormGuide(); else _hideFallbackModal(el); }],
+  ['mealdb-explorer-modal',   el => { if (typeof closeMealDbExplorerModal === 'function') closeMealDbExplorerModal(); else _hideFallbackModal(el); }],
+  ['food-search-modal',       el => { if (typeof closeFoodSearchModal === 'function') closeFoodSearchModal(); else _hideFallbackModal(el); }],
+  ['exercise-library-modal',  el => { if (typeof closeExerciseLibraryModal === 'function') closeExerciseLibraryModal(); else _hideFallbackModal(el); }],
+  ['swap-modal',              el => { if (typeof closeSwapModal === 'function') closeSwapModal(); else _hideFallbackModal(el); }],
+  ['move-modal',              el => { el.style.display = 'none'; }],
+  ['share-modal',             el => { if (typeof closeShareCard === 'function') closeShareCard(); else _hideFallbackModal(el); }],
+  ['auth-modal',              el => { if (typeof closeAuthModal === 'function') closeAuthModal(); else _hideFallbackModal(el); }],
+  ['privacy-modal',           el => { if (typeof closePrivacyModal === 'function') closePrivacyModal(); else _hideFallbackModal(el); }],
+  ['recovery-modal',          el => { if (typeof closeRecoveryModal === 'function') closeRecoveryModal(); else _hideFallbackModal(el); }],
+  ['preworkout-modal',        el => { if (typeof closePreWorkout === 'function') closePreWorkout(); else _hideFallbackModal(el); }],
+  ['modal',                   el => { if (typeof closeModal === 'function') closeModal(); else _hideFallbackModal(el); }],
+  ['guide-modal',             el => { el.style.display = 'none'; }],
 ];
 function handleAppBack() {
   if (_isShown(document.getElementById('onboarding-modal'))) return true; // required setup: swallow Back
   const drawer = document.getElementById('left-nav-drawer');
   if (drawer && drawer.classList.contains('open')) { closeLeftDrawer(); return true; }
+  const chat = document.getElementById('ai-chat-panel');
+  if (chat && chat.classList.contains('open')) {
+    if (typeof toggleChat === 'function') {
+      toggleChat();
+    } else {
+      chat.classList.remove('open');
+      const aiBubble = document.getElementById('ai-chat-bubble');
+      if (aiBubble && aiBubble.classList) aiBubble.classList.remove('hidden');
+    }
+    _syncAIBubbleVisibility();
+    notifyAppContextChange();
+    return true;
+  }
   for (const [id, close] of _backModals) {
     const el = document.getElementById(id);
     if (_isShown(el)) {
-      try { close(el); } catch (e) { el.classList.remove('open'); el.style.display = 'none'; }
-
-      // Ensure AI bubble gets correctly shown when a modal is closed by a back button (or generic loop).
-      if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
-        const woOverlay = document.getElementById('workout-overlay');
-        const aiPanel = document.getElementById('ai-chat-panel');
-        if (!_isShown(woOverlay) && !(aiPanel && aiPanel.classList.contains('open'))) {
-          const aiBubble = document.getElementById('ai-chat-bubble');
-          if (aiBubble) aiBubble.style.display = 'flex';
-        }
-      }
+      try { close(el); } catch (e) { _hideFallbackModal(el); }
+      _syncAIBubbleVisibility();
+      notifyAppContextChange();
       return true;
     }
   }
   if (_isShown(document.getElementById('postworkout-modal')) && typeof discardWorkout === 'function') {
     discardWorkout(); // confirms before dropping unsaved results
+    _syncAIBubbleVisibility();
+    notifyAppContextChange();
     return true;
   }
-  const chat = document.getElementById('ai-chat-panel');
-  if (chat && chat.classList.contains('open') && typeof toggleChat === 'function') { toggleChat(); return true; }
   const woOverlay = document.getElementById('workout-overlay');
   if (woOverlay && woOverlay.style.display === 'block' && typeof toggleExitPanel === 'function') {
     toggleExitPanel(); // opens the Save / Discard confirmation, or cancels it on a second press
+    notifyAppContextChange();
     return true;
   }
   if (activePageId !== 'dashboard') { showPage('dashboard'); return true; }
@@ -123,7 +175,8 @@ function showPage(id) {
   _cachedPages.forEach(p => p.classList.remove('active'));
   _cachedTabs.forEach(t => t.classList.remove('active'));
   _cachedDrawerTabs.forEach(t => t.classList.remove('active'));
-  document.getElementById('page-'+id).classList.add('active');
+  const pageEl = document.getElementById('page-'+id);
+  if (pageEl) pageEl.classList.add('active');
 
   if(_cachedTabs[_tabMap[id]]) {
     _cachedTabs[_tabMap[id]].classList.add('active');
@@ -147,24 +200,543 @@ function showPage(id) {
   });
   activePageId = id;
   if(id === 'progress') { renderProgress(); renderBodyComp(); }
-  if(id === 'training') { renderTrainingHistory(); renderTrainingReminder(); }
+  if(id === 'training') {
+    if(typeof renderTrainingHistory === 'function') renderTrainingHistory();
+    if(typeof renderTrainingReminder === 'function') renderTrainingReminder();
+  }
   if(id === 'settings') { renderSettings(); }
   if(id === 'nutrition') { renderNutrition(); }
-  if(id === 'dashboard') { renderDashboard(); renderCalorieTracker(); }
-
-  // Hide AI chat bubble (meal plan) on Training and Settings tabs so it doesn't block UI
-  const aiBubble = document.getElementById('ai-chat-bubble');
-  const aiPanel = document.getElementById('ai-chat-panel');
-  if (['dashboard', 'nutrition', 'progress'].includes(id)) {
-    if (aiBubble) aiBubble.style.display = 'flex';
-  } else {
-    if (aiBubble) aiBubble.style.display = 'none';
-    if (aiPanel) aiPanel.classList.remove('open');
+  if(id === 'dashboard') {
+    renderDashboard();
+    if(typeof renderCalorieTracker === 'function') renderCalorieTracker();
   }
+
+  // Show AI chat bubble on all main pages whenever drawer, workout overlay, and chat panel are closed.
+  _syncAIBubbleVisibility(id);
   // Update plan visibility for the newly active page.
   if (typeof applyPlan === 'function') applyPlan(activePlan);
+  notifyAppContextChange();
 
-  window.scrollTo(0,0);
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo(0,0);
+}
+
+// ══ LIVE APP CONTEXT REGISTRY ══════════════════════════════════
+function _ctxRound1(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.round((n + Number.EPSILON) * 10) / 10 : 0;
+}
+
+function _ctxEl(id) {
+  return (typeof document !== 'undefined' && document && typeof document.getElementById === 'function')
+    ? document.getElementById(id)
+    : null;
+}
+
+function _ctxShareHealthAllowed() {
+  return typeof aiConfig === 'undefined' || !aiConfig || aiConfig.shareHealthData !== false;
+}
+
+function _ctxTodayNutritionSnapshot() {
+  const todayKey = typeof getLocalDateStr === 'function' ? getLocalDateStr() : '';
+  const entries = (typeof calorieLog !== 'undefined' && calorieLog && Array.isArray(calorieLog[todayKey]))
+    ? calorieLog[todayKey]
+    : [];
+  const eatenKcal = Math.round(entries.reduce((s, e) => s + (Number(e && e.calories) || 0), 0));
+  const eatenProtein = Math.round(entries.reduce((s, e) => s + (Number(e && e.protein) || 0), 0));
+  const calTarget = typeof getTodayCalorieTarget === 'function' ? getTodayCalorieTarget() : 2000;
+  const latestW = (typeof weights !== 'undefined' && Array.isArray(weights) && weights.length)
+    ? weights.reduce((best, w) => (!best || (w && w.date > best.date)) ? w : best, null)
+    : null;
+  const explicitProtein = (typeof userGoals !== 'undefined' && userGoals) ? Number(userGoals.proteinTarget) : NaN;
+  const proteinTarget = (Number.isFinite(explicitProtein) && explicitProtein > 0)
+    ? Math.round(explicitProtein)
+    : (latestW && Number(latestW.val) > 0 ? Math.round(Number(latestW.val) * 1.6) : 120);
+  return {
+    todayKey,
+    entryCount: entries.length,
+    eatenKcal,
+    eatenProtein,
+    calTarget,
+    proteinTarget,
+    remKcal: Math.max(0, Math.round(calTarget - eatenKcal)),
+    remProtein: Math.max(0, Math.round(proteinTarget - eatenProtein)),
+    latestW,
+  };
+}
+
+function notifyAppContextChange() {
+  if (typeof updateAIChatContextBar === 'function') updateAIChatContextBar();
+}
+
+function getActiveAppContext() {
+  const shareHealth = _ctxShareHealthAllowed();
+
+  // 1. MealDB Recipe Detail Modal (highest nutrition priority)
+  const recipeDetailEl = _ctxEl('ndb-recipe-detail-modal');
+  if (_isShown(recipeDetailEl)) {
+    const recipe = (typeof _mealDbActiveRecipe !== 'undefined' && _mealDbActiveRecipe) ? _mealDbActiveRecipe : null;
+    const draft = (typeof _mealDbDraftState !== 'undefined' && _mealDbDraftState) ? _mealDbDraftState : null;
+    const liveEval = (typeof getActiveMealDbEvaluation === 'function') ? getActiveMealDbEvaluation() : null;
+    const ev = liveEval || (recipe && recipe.evaluation) || null;
+    const rawSrv = Number(_ctxEl('ndb-detail-servings')?.value);
+    const srvMult = (Number.isFinite(rawSrv) && rawSrv > 0) ? rawSrv : 1;
+    const ps = (ev && ev.perServing) || { kcal: 0, protein: 0, carbs: 0, fat: 0, grams: 0, micros: {} };
+    const kcal = Math.round((Number(ps.kcal) || 0) * srvMult);
+    const protein = _ctxRound1((Number(ps.protein) || 0) * srvMult);
+    const carbs = _ctxRound1((Number(ps.carbs) || 0) * srvMult);
+    const fat = _ctxRound1((Number(ps.fat) || 0) * srvMult);
+    const sodium = Math.round((Number(ps.micros && ps.micros.sodium_mg) || 0) * srvMult);
+    const fiber = _ctxRound1((Number(ps.micros && ps.micros.fiber_g) || 0) * srvMult);
+
+    const health = (typeof assessRecipeHealth === 'function' && recipe)
+      ? assessRecipeHealth(ev ? { ...recipe, evaluation: ev } : recipe)
+      : null;
+    const healthGrade = health && health.grade ? String(health.grade) : '';
+    const flagLabels = (health && Array.isArray(health.flags))
+      ? health.flags.map(f => typeof f === 'string' ? f : (f && (f.label || f.code) || '')).filter(Boolean)
+      : [];
+
+    const swapsObj = (draft && draft.swaps && typeof draft.swaps === 'object') ? draft.swaps : {};
+    const swapCount = Object.keys(swapsObj).length;
+    const excludedSet = (draft && draft.excluded instanceof Set)
+      ? draft.excluded
+      : new Set(Array.isArray(draft && draft.excluded) ? draft.excluded : []);
+    const excludedCount = excludedSet.size;
+    const unmatched = (ev && Array.isArray(ev.unmatchedItems))
+      ? ev.unmatchedItems.map(u => (u && typeof u === 'object') ? u.name : String(u || '')).filter(Boolean)
+      : [];
+
+    const title = (recipe && recipe.name)
+      || (_ctxEl('ndb-detail-title')?.textContent || '').trim()
+      || 'Recipe Detail';
+
+    const ingList = (recipe && Array.isArray(recipe.ingredients)) ? recipe.ingredients : [];
+    const activeIngredients = ingList.slice(0, 18).map((ing, idx) => {
+      if (excludedSet.has(idx)) return `${ing.name} [excluded]`;
+      const sw = swapsObj[idx];
+      if (sw && sw.name) {
+        const swAmt = sw.measure ? `${sw.measure} ` : (sw.grams ? `${_ctxRound1(sw.grams)}g ` : '');
+        return `${swAmt}${sw.name} (swapped from ${ing.name})`.trim();
+      }
+      return ing.measure ? `${ing.measure} ${ing.name}`.trim() : String(ing.name || '').trim();
+    }).filter(Boolean);
+
+    const summaryParts = [
+      `${kcal} kcal · P ${protein}g · C ${carbs}g · F ${fat}g${sodium > 0 ? ` · Na ${sodium}mg` : ''}`,
+      healthGrade ? `Health: ${healthGrade}${flagLabels.length ? ` (${flagLabels.join(', ')})` : ''}` : '',
+      (swapCount || excludedCount) ? `Draft edits: ${swapCount} swapped, ${excludedCount} excluded` : '',
+      ev && ev.oilAbsorptionApplied ? 'Deep-fry oil absorption modeled' : '',
+      unmatched.length ? `Unmatched (${unmatched.length}): ${unmatched.slice(0, 5).join(', ')}` : '',
+    ].filter(Boolean);
+
+    const detailParts = [
+      recipe && (recipe.category || recipe.area) ? `Category: ${[recipe.category, recipe.area].filter(Boolean).join(' · ')}` : '',
+      `Servings: ${(recipe && recipe.servings) || 1} total (viewing ${srvMult} serving${srvMult === 1 ? '' : 's'})`,
+      fiber > 0 ? `Fiber: ${fiber}g` : '',
+      activeIngredients.length ? `Ingredients: ${activeIngredients.join(', ')}` : '',
+      draft && draft.makeover && draft.makeover.name ? `AI healthier makeover ready: ${draft.makeover.name}` : '',
+    ].filter(Boolean);
+
+    return {
+      module: 'nutrition',
+      view: 'recipe-detail',
+      title,
+      summary: summaryParts.join(' | '),
+      details: detailParts.join('\n'),
+      quickPrompts: [
+        'Make this healthier',
+        'Higher protein swaps',
+        'Air-fryer / low-oil version',
+        'Explain these macros',
+      ],
+    };
+  }
+
+  // 2. Form & Biomechanics Guide Modal
+  const formGuideEl = _ctxEl('form-guide-modal');
+  if (_isShown(formGuideEl)) {
+    const fg = (typeof formGuideCtx !== 'undefined' && formGuideCtx) ? formGuideCtx : null;
+    const pat = (fg && fg.key && typeof FORM_PATTERNS !== 'undefined' && FORM_PATTERNS[fg.key])
+      ? FORM_PATTERNS[fg.key]
+      : null;
+    const muscleMap = (typeof MUSCLE_NAMES !== 'undefined' && MUSCLE_NAMES) ? MUSCLE_NAMES : {};
+    const title = (fg && (fg.name || fg.exerciseName || (fg.exercise && fg.exercise.name)))
+      || (_ctxEl('fg-title')?.textContent || '').trim()
+      || 'Exercise Form Guide';
+
+    const primaryIds = (fg && Array.isArray(fg.primary) && fg.primary.length)
+      ? fg.primary
+      : ((fg && fg.guide && Array.isArray(fg.guide.primary) && fg.guide.primary.length)
+        ? fg.guide.primary
+        : (pat && Array.isArray(pat.primary) ? pat.primary : []));
+    const secondaryIds = (fg && Array.isArray(fg.secondary))
+      ? fg.secondary
+      : ((fg && fg.guide && Array.isArray(fg.guide.secondary))
+        ? fg.guide.secondary
+        : (pat && Array.isArray(pat.secondary) ? pat.secondary : []));
+
+    const primaryNames = primaryIds.map(m => muscleMap[m] || m).filter(Boolean);
+    const secondaryNames = secondaryIds.map(m => muscleMap[m] || m).filter(Boolean);
+    const motionKey = (fg && fg.motionKey) ? String(fg.motionKey) : '';
+    const setup = (fg && (fg.setup || (fg.guide && fg.guide.setup))) || (pat && pat.setup) || '';
+    const mistakesRaw = (fg && (Array.isArray(fg.mistakes) ? fg.mistakes : (fg.guide && Array.isArray(fg.guide.mistakes) ? fg.guide.mistakes : null)))
+      || (pat && Array.isArray(pat.mistakes) ? pat.mistakes : []);
+    const mistakesList = mistakesRaw.slice(0, 3)
+      .map(m => Array.isArray(m) ? `${m[0]} -> ${m[1]}` : String(m || ''))
+      .filter(Boolean);
+    const setupBrief = setup ? (setup.length > 90 ? `${setup.slice(0, 87)}...` : setup) : '';
+    const firstMistake = mistakesRaw.length
+      ? (Array.isArray(mistakesRaw[0]) ? mistakesRaw[0][0] : String(mistakesRaw[0]))
+      : '';
+
+    const summaryParts = [
+      primaryNames.length ? `Primary: ${primaryNames.join(', ')}` : '',
+      secondaryNames.length ? `Secondary: ${secondaryNames.join(', ')}` : '',
+      motionKey ? `Rig: ${motionKey}` : '',
+      setupBrief ? `Setup: ${setupBrief}` : '',
+      firstMistake ? `Watch out: ${firstMistake}` : '',
+    ].filter(Boolean);
+
+    const detailParts = [
+      (fg && fg.label) || (pat && pat.label) ? `Pattern: ${(fg && fg.label) || pat.label}` : '',
+      setup ? `Setup: ${setup}` : '',
+      mistakesList.length ? `Common mistakes: ${mistakesList.join('; ')}` : '',
+      fg && fg.tips ? `Coach cue: ${fg.tips}` : '',
+    ].filter(Boolean);
+
+    return {
+      module: 'training',
+      view: 'form-guide',
+      title,
+      summary: summaryParts.join(' | ') || 'Exercise biomechanics and form cues',
+      details: detailParts.join('\n'),
+      quickPrompts: [
+        'Check my form cues',
+        'Easier progression',
+        'Home gear swap',
+        'Avoid joint pain',
+      ],
+    };
+  }
+
+  // 3. Active Workout Overlay
+  const woOverlayEl = _ctxEl('workout-overlay');
+  if (_isShown(woOverlayEl)) {
+    const woState = (typeof wo !== 'undefined' && wo) ? wo : null;
+    const plan = (typeof getFullWorkoutPlan === 'function') ? getFullWorkoutPlan() : [];
+    const block = (woState && Array.isArray(plan)) ? plan[woState.blockIdx] : null;
+    const ex = (block && Array.isArray(block.exercises) && woState) ? block.exercises[woState.exIdx] : null;
+    const cfgList = (typeof getSetConfig === 'function') ? getSetConfig() : [];
+    const setCfg = (woState && Array.isArray(cfgList)) ? cfgList[woState.setIdx] : null;
+    const exName = (ex && ex.name) || (_ctxEl('wo-ex-name')?.textContent || '').trim() || 'Active Workout';
+    const setNum = woState ? (Number(woState.setIdx) || 0) + 1 : 1;
+    const setTotal = cfgList.length || 3;
+    const setLabel = (setCfg && setCfg.label) || (_ctxEl('wo-set-badge')?.textContent || '').trim() || `Set ${setNum}/${setTotal}`;
+    const targetReps = (ex && ex.reps) || (setCfg && setCfg.reps) || (_ctxEl('wo-set-reps')?.textContent || '').trim() || '';
+
+    let prText = '';
+    if (shareHealth && ex && ex.name) {
+      const prKey = (typeof PR_KEY_MAP !== 'undefined' && PR_KEY_MAP && PR_KEY_MAP[ex.name]) ? PR_KEY_MAP[ex.name] : ex.name;
+      const prRec = (typeof prs !== 'undefined' && prs && (prs[prKey] || prs[ex.name])) || null;
+      const sessionBest = (woState && woState.sessionBest && woState.sessionBest[prKey]) || 0;
+      const bestWt = Math.max(Number(prRec && prRec.weight) || 0, Number(sessionBest) || 0);
+      if (bestWt > 0) prText = `PR: ${bestWt} kg`;
+    }
+
+    const restCard = _ctxEl('wo-rest-card');
+    const setCard = _ctxEl('wo-set-card');
+    const resting = Boolean(
+      (woState && Number(woState.restSecsLeft) > 0)
+      || (restCard && restCard.style && restCard.style.display === '' && setCard && setCard.style && setCard.style.display === 'none')
+    );
+    const restText = resting
+      ? `Resting (${woState && Number(woState.restSecsLeft) > 0 ? `${woState.restSecsLeft}s left` : ((_ctxEl('wo-rest-time')?.textContent || '').trim() || 'active')})`
+      : 'Ready for set';
+
+    const title = ex && ex.name ? `${exName} · Set ${setNum}/${setTotal}` : exName;
+    const summaryParts = [
+      setLabel,
+      targetReps ? `Target: ${targetReps}` : '',
+      prText,
+      restText,
+    ].filter(Boolean);
+    const completedCount = (woState && woState.log && typeof woState.log === 'object') ? Object.keys(woState.log).length : 0;
+    const detailParts = [
+      block ? `Block ${block.id}: ${block.name}${block.type ? ` (${block.type})` : ''}` : '',
+      ex && ex.muscle ? `Muscles: ${String(ex.muscle).replace(/^[^A-Za-z]+/, '')}` : '',
+      ex && ex.tips ? `Cue: ${ex.tips}` : '',
+      `Completed sets this session: ${completedCount}`,
+    ].filter(Boolean);
+
+    return {
+      module: 'training',
+      view: 'active-workout',
+      title,
+      summary: summaryParts.join(' | '),
+      details: detailParts.join('\n'),
+      quickPrompts: [
+        'Weight for this set?',
+        'Quick exercise swap',
+        'Form cue right now',
+        'Shorten rest?',
+      ],
+    };
+  }
+
+  // 4. Exercise Library Modal
+  const exLibEl = _ctxEl('exercise-library-modal');
+  if (_isShown(exLibEl)) {
+    const query = (_ctxEl('exlib-search')?.value || '').trim();
+    const muscle = (_ctxEl('exlib-muscle')?.value || '').trim();
+    const muscleMap = (typeof MUSCLE_NAMES !== 'undefined' && MUSCLE_NAMES) ? MUSCLE_NAMES : {};
+    const muscleLabel = (muscle && muscleMap[muscle]) ? muscleMap[muscle] : muscle;
+    const equipment = (_ctxEl('exlib-equipment')?.value || '').trim();
+    const targetBlock = (_ctxEl('exlib-block')?.value || 'A').trim();
+    const countMeta = (_ctxEl('exlib-count-meta')?.textContent || '').trim();
+
+    return {
+      module: 'training',
+      view: 'exercise-library',
+      title: query ? `Exercise Library: "${query}"` : (muscleLabel ? `Exercise Library · ${muscleLabel}` : 'Exercise Library'),
+      summary: [
+        query ? `Search: "${query}"` : 'Browsing exercise library',
+        muscleLabel ? `Muscle: ${muscleLabel}` : 'All muscles',
+        equipment ? `Equipment: ${equipment}` : 'All equipment',
+        `Target block: ${targetBlock}`,
+      ].join(' | '),
+      details: [
+        countMeta ? `Catalog: ${countMeta}` : '',
+        `Filters — query: ${query || 'none'}, muscle: ${muscleLabel || 'all'}, equipment: ${equipment || 'all'}, block: ${targetBlock}`,
+      ].filter(Boolean).join('\n'),
+      quickPrompts: [
+        'Best exercise for this muscle',
+        'Bodyweight alternative',
+        'Which block fits best?',
+        'Joint-friendly options',
+      ],
+    };
+  }
+
+  // 5. MealDB Recipe Explorer Modal
+  const explorerEl = _ctxEl('mealdb-explorer-modal');
+  if (_isShown(explorerEl)) {
+    const query = (_ctxEl('ndb-recipe-query')?.value || '').trim();
+    const mode = (_ctxEl('ndb-recipe-mode')?.value || 'name').trim();
+    const halalCb = _ctxEl('ndb-halal-only');
+    const halalOnly = halalCb ? Boolean(halalCb.checked) : true;
+    const loadedCount = (typeof _mealDbItems !== 'undefined' && _mealDbItems instanceof Map) ? _mealDbItems.size : 0;
+
+    return {
+      module: 'nutrition',
+      view: 'recipe-explorer',
+      title: query ? `Recipe Explorer: "${query}"` : 'Recipe Explorer',
+      summary: [
+        query ? `Search (${mode}): "${query}"` : `Mode: ${mode}`,
+        halalOnly ? 'Halal only: ON' : 'Halal only: OFF',
+        loadedCount ? `${loadedCount} recipe(s) loaded` : '',
+      ].filter(Boolean).join(' | '),
+      details: `Browsing recipe explorer (${mode}${query ? ` for "${query}"` : ''}, ${halalOnly ? 'halal filter active' : 'all recipes'}).`,
+      quickPrompts: [
+        'High-protein recipe ideas',
+        'Low-calorie dinner ideas',
+        'Quick 15-min meals',
+        'Halal high-volume swaps',
+      ],
+    };
+  }
+
+  // 6. Food Search & Barcode Modal
+  const foodSearchEl = _ctxEl('food-search-modal');
+  if (_isShown(foodSearchEl)) {
+    const query = (_ctxEl('ndb-food-query')?.value || '').trim();
+    const country = (_ctxEl('ndb-food-country')?.value || '').trim();
+    const grams = (_ctxEl('ndb-food-grams')?.value || '100').trim() || '100';
+    const barcode = (_ctxEl('ndb-barcode-input')?.value || '').trim();
+    const mode = (typeof _foodSearchMode !== 'undefined' && _foodSearchMode === 'ingredient')
+      ? 'ingredient builder'
+      : 'quick log';
+
+    return {
+      module: 'nutrition',
+      view: 'food-search',
+      title: query ? `Food Search: "${query}"` : (barcode ? `Barcode Lookup: ${barcode}` : 'Food Search & Barcode'),
+      summary: [
+        query ? `Query: "${query}"` : (barcode ? `Barcode: ${barcode}` : 'Searching food database'),
+        country ? `Region: ${country}` : 'All regions',
+        `Portion: ${grams}g`,
+        `Mode: ${mode}`,
+      ].join(' | '),
+      details: `Food search modal open in ${mode} mode (query: ${query || 'none'}, region: ${country || 'all'}, portion: ${grams}g${barcode ? `, barcode: ${barcode}` : ''}).`,
+      quickPrompts: [
+        'Best high-protein foods',
+        'Low-cal filling snacks',
+        'Compare two foods',
+        'Estimate portion grams',
+      ],
+    };
+  }
+
+  // 7. Active Main Page fallback
+  const page = (typeof activePageId !== 'undefined' && activePageId) ? activePageId : 'dashboard';
+  const nut = _ctxTodayNutritionSnapshot();
+  const streak = typeof calcStreak === 'function' ? calcStreak() : 0;
+  const sessionCount = (typeof sessions !== 'undefined' && Array.isArray(sessions)) ? sessions.length : 0;
+  const routine = typeof getActiveRoutine === 'function' ? getActiveRoutine() : null;
+  const levelKey = (typeof trainingLevel !== 'undefined' && trainingLevel) ? trainingLevel : 'amateur';
+  const levelCfg = (typeof LEVEL_CONFIG !== 'undefined' && LEVEL_CONFIG && LEVEL_CONFIG[levelKey]) ? LEVEL_CONFIG[levelKey] : null;
+
+  if (page === 'training') {
+    const cat = (typeof trainingCategory !== 'undefined' && trainingCategory === 'gym') ? 'Gym' : 'Home';
+    const routineName = (routine && routine.name) ? routine.name : cat;
+    const equip = (typeof userProfile !== 'undefined' && userProfile && Array.isArray(userProfile.equipment) && userProfile.equipment.length)
+      ? userProfile.equipment.join(', ')
+      : 'not set';
+    const limitations = (typeof userProfile !== 'undefined' && userProfile && userProfile.limitations)
+      ? userProfile.limitations
+      : '';
+    const planBlocks = typeof getFullWorkoutPlan === 'function' ? getFullWorkoutPlan() : [];
+    const exCount = planBlocks.reduce((n, b) => n + (b && Array.isArray(b.exercises) ? b.exercises.length : 0), 0);
+
+    return {
+      module: 'training',
+      view: 'training',
+      title: `Training · ${routineName}`,
+      summary: `Routine: ${routineName} (${cat}) | Level: ${levelKey}${levelCfg && levelCfg.setsLabel ? ` (${levelCfg.setsLabel})` : ''}`,
+      details: [
+        `Program: ${cat} full-body${exCount ? ` (${exCount} exercises)` : ''}`,
+        `Equipment: ${equip}`,
+        limitations ? `Limitations: ${limitations}` : '',
+      ].filter(Boolean).join('\n'),
+      quickPrompts: [
+        'Adjust for my gear',
+        'Build a 20-min workout',
+        'Progressive overload tip',
+        'Swap an exercise',
+      ],
+    };
+  }
+
+  if (page === 'nutrition') {
+    const planKey = (typeof activePlan !== 'undefined' && activePlan) ? activePlan : 'hv';
+    const planLabel = PLAN_LABELS[planKey] || planKey;
+    const prefs = typeof getNutritionPrefs === 'function' ? getNutritionPrefs() : null;
+    const goalType = (typeof userGoals !== 'undefined' && userGoals && userGoals.goalType) ? userGoals.goalType : 'recomp';
+
+    return {
+      module: 'nutrition',
+      view: 'nutrition',
+      title: 'Nutrition',
+      summary: shareHealth
+        ? `Remaining today: ${nut.remKcal} kcal · ${nut.remProtein}g protein | Plan: ${planLabel}`
+        : `Plan: ${planLabel} | Goal mode: ${goalType}`,
+      details: [
+        shareHealth ? `Logged today: ${nut.eatenKcal}/${nut.calTarget} kcal, ${nut.eatenProtein}/${nut.proteinTarget}g protein (${nut.entryCount} entries)` : 'Personal daily totals hidden (Privacy Mode)',
+        prefs ? `Filters: region=${prefs.region}, budget=${prefs.budget}, diet=${prefs.diet}, prep=${prefs.prep}` : '',
+      ].filter(Boolean).join('\n'),
+      quickPrompts: [
+        'Meal for remaining cals',
+        'Hit my protein target',
+        'Low-oil cooking swaps',
+        "Review today's macros",
+      ],
+    };
+  }
+
+  if (page === 'progress') {
+    const latestBC = (typeof bodyComp !== 'undefined' && Array.isArray(bodyComp) && bodyComp.length)
+      ? bodyComp[bodyComp.length - 1]
+      : null;
+    const prCount = (typeof prs !== 'undefined' && prs && typeof prs === 'object') ? Object.keys(prs).length : 0;
+    const selectedEx = (_ctxEl('progress-exercise-select')?.value || '').trim();
+    const cardioVal = (typeof cardioMins !== 'undefined' && Number.isFinite(Number(cardioMins))) ? Number(cardioMins) : 0;
+
+    return {
+      module: 'progress',
+      view: 'progress',
+      title: 'Progress',
+      summary: shareHealth
+        ? [
+            `Sessions: ${sessionCount}`,
+            `Streak: ${streak}d`,
+            nut.latestW ? `Latest weight: ${nut.latestW.val} kg` : '',
+            latestBC && latestBC.bf != null ? `Body fat: ${latestBC.bf}%` : '',
+          ].filter(Boolean).join(' | ')
+        : 'Progress & Analytics view',
+      details: shareHealth
+        ? [
+            `PRs tracked: ${prCount} | Weekly cardio: ${cardioVal} min`,
+            selectedEx ? `Inspecting exercise progression: ${selectedEx}` : '',
+          ].filter(Boolean).join('\n')
+        : 'Personal progress metrics hidden (Privacy Mode)',
+      quickPrompts: [
+        'Analyze my progress',
+        'Should I adjust calories?',
+        'Ready to add weight?',
+        'Do I need a deload?',
+      ],
+    };
+  }
+
+  if (page === 'settings') {
+    const goalType = (typeof userGoals !== 'undefined' && userGoals && userGoals.goalType) ? userGoals.goalType : 'recomp';
+    const provider = (typeof aiConfig !== 'undefined' && aiConfig && aiConfig.provider) ? aiConfig.provider : 'groq';
+    const model = (typeof aiConfig !== 'undefined' && aiConfig && aiConfig.model) ? aiConfig.model : '';
+    const theme = (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.theme)
+      ? document.documentElement.dataset.theme
+      : 'dark';
+    const schedDays = (typeof userProfile !== 'undefined' && userProfile && Array.isArray(userProfile.schedule))
+      ? userProfile.schedule.length
+      : 7;
+
+    return {
+      module: 'settings',
+      view: 'settings',
+      title: 'Settings',
+      summary: shareHealth
+        ? `Goal: ${goalType} · Target: ${nut.calTarget} kcal | AI: ${provider}${model ? ` (${model})` : ''}`
+        : `Settings · AI: ${provider}${model ? ` (${model})` : ''} · Theme: ${theme}`,
+      details: [
+        `Theme: ${theme}`,
+        `Scheduled training days/week: ${schedDays}`,
+        `AI provider: ${provider}${model ? ` / ${model}` : ''}`,
+      ].join('\n'),
+      quickPrompts: [
+        'Calculate ideal macros',
+        'Pick a weekly split',
+        'Best AI model to use?',
+        'Review my goal targets',
+      ],
+    };
+  }
+
+  // Default: Dashboard
+  const todayWater = (typeof waterLog !== 'undefined' && waterLog && waterLog.date === nut.todayKey) ? (Number(waterLog.ml) || 0) : 0;
+  const waterGoal = (typeof userGoals !== 'undefined' && userGoals && Number(userGoals.waterTarget) > 0) ? Number(userGoals.waterTarget) : 3000;
+  return {
+    module: 'dashboard',
+    view: 'dashboard',
+    title: 'Dashboard',
+    summary: shareHealth
+      ? [
+          `Remaining today: ${nut.remKcal} kcal · ${nut.remProtein}g protein`,
+          `Streak: ${streak}d`,
+          nut.latestW ? `Weight: ${nut.latestW.val} kg` : '',
+        ].filter(Boolean).join(' | ')
+      : `Dashboard · Routine: ${(routine && routine.name) || 'Home'}`,
+    details: shareHealth
+      ? [
+          `Today's food: ${nut.eatenKcal}/${nut.calTarget} kcal, ${nut.eatenProtein}/${nut.proteinTarget}g protein`,
+          `Water: ${todayWater}/${waterGoal} ml | Sessions: ${sessionCount}`,
+          routine && routine.name ? `Active routine: ${routine.name}` : '',
+        ].filter(Boolean).join('\n')
+      : 'Personal daily metrics hidden (Privacy Mode)',
+    quickPrompts: [
+      'What should I eat next?',
+      "Plan today's workout",
+      "Check today's macros",
+      'Quick progress check',
+    ],
+  };
 }
 
 // Keyboard arrow navigation for the top tabs: Left/Right to move and activate
@@ -221,7 +793,7 @@ function renderDashboard() {
 
   // Total cals (progress page)
   const pCalEl = document.getElementById('p-total-cals');
-  if(pCalEl) {
+  if(pCalEl && typeof totalCalsBurned === 'function') {
     const tc = totalCalsBurned();
     pCalEl.textContent = tc >= 1000 ? (tc/1000).toFixed(1)+'k' : tc;
   }
@@ -263,17 +835,17 @@ function renderDashboard() {
   } else {
     if(heroBtn) {
       heroBtn.innerHTML = '▶ &nbsp;Start Today\'s Workout';
-      heroBtn.style.background = 'var(--red)';
-      heroBtn.style.color = '#fff';
-      heroBtn.style.border = 'none';
+      heroBtn.style.background = '';
+      heroBtn.style.color = '';
+      heroBtn.style.border = '';
       heroBtn.onclick = () => showPage('training');
     }
     if(quickTrain) quickTrain.style.display = 'flex';
     if(quickRecov) quickRecov.style.display = 'none';
   }
 
-  renderChecklist();
-  renderCardio();
+  if(typeof CHECKLIST_ITEMS !== 'undefined') renderChecklist();
+  if(typeof renderCardio === 'function') renderCardio();
   if(typeof renderWeekStrip === 'function') renderWeekStrip();
   applyPlan(activePlan); // applyPlan = UI only; switchPlan also saves — don't write localStorage on every render
 }
@@ -987,18 +1559,22 @@ function renderWeightHistory() {
   if(!el) return;
   if(!weights.length) { el.innerHTML = ''; return; }
   // Show up to 10 most recent entries, newest first
-  const sorted = [...weights].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 10);
-  el.innerHTML = sorted.map(w => `
+  const sorted = [...weights].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, 10);
+  el.innerHTML = sorted.map(w => {
+    const safeDate = escapeHtml(String(w.date ?? ''));
+    const safeVal = escapeHtml(String(w.val ?? ''));
+    return `
     <div style="display:flex;align-items:center;justify-content:space-between;
                 padding:8px 0;border-bottom:1px solid var(--border)">
-      <span style="font-size:13px;color:var(--muted)">${w.date}</span>
+      <span style="font-size:13px;color:var(--muted)">${safeDate}</span>
       <div style="display:flex;align-items:center;gap:12px">
-        <span style="font-size:15px;font-weight:700;color:var(--text)">${w.val} kg</span>
-        <button onclick="deleteWeight('${w.date}')"
+        <span style="font-size:15px;font-weight:700;color:var(--text)">${safeVal} kg</span>
+        <button data-date="${safeDate}" onclick="deleteWeight(this.dataset.date)"
           title="Delete this entry"
           class="del-btn del-btn-md">×</button>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 // ══ PROGRESS PAGE ════════════════════════════════════════════
@@ -1008,7 +1584,7 @@ function renderProgress() {
   const pStrEl = document.getElementById('p-streak');
   if(pStrEl) pStrEl.textContent = calcStreak();
   const pCalEl = document.getElementById('p-total-cals');
-  if(pCalEl) {
+  if(pCalEl && typeof totalCalsBurned === 'function') {
     const tc = totalCalsBurned();
     pCalEl.textContent = tc >= 1000 ? (tc/1000).toFixed(1)+'k' : tc;
   }
@@ -1016,12 +1592,12 @@ function renderProgress() {
   renderWeekStreak();
   renderWeightChart();
   renderWeightHistory();
-  renderPRs();
+  if(typeof renderPRs === 'function') renderPRs();
   renderCircChart();
   renderPRVolumeChart();
-  renderExerciseProgression();
-  renderWeeklyVolume();
-  renderNutritionHistory();
+  if(typeof getAllLoggedExerciseNames === 'function') renderExerciseProgression();
+  if(typeof getWeeklyVolume === 'function') renderWeeklyVolume();
+  if(typeof calorieLog !== 'undefined') renderNutritionHistory();
   renderHistoryList();
 }
 
@@ -1471,10 +2047,10 @@ function renderSettings() {
   if(g.carbTarget) document.getElementById('s-carb-target').value = g.carbTarget;
   if(g.fatTarget) document.getElementById('s-fat-target').value = g.fatTarget;
   if(g.waterTarget)  document.getElementById('s-water-target').value = g.waterTarget;
-  syncEquipmentCheckboxes();
+  if(typeof syncEquipmentCheckboxes === 'function') syncEquipmentCheckboxes();
   document.getElementById('s-limitations').value = p.limitations || '';
   document.getElementById('s-cardio-focus').value = p.cardioFocus || 'strength';
-  renderProgressionSettings();
+  if(typeof renderProgressionSettings === 'function') renderProgressionSettings();
   renderCardioPlan();
   renderSavedGroceryList();
   if(g.cuisinePref)  document.getElementById('s-cuisine').value = g.cuisinePref;
@@ -2071,7 +2647,7 @@ function logSleep() {
 
 renderWater();
 renderSleep();
-renderCustomExercises();
+if(typeof renderCustomExercises === 'function') renderCustomExercises();
 
 // ══ CHECKLIST ════════════════════════════════════════════════
 function renderChecklist() {
@@ -2125,7 +2701,7 @@ function applyPlan(p) {
   });
   const dashLabel = document.getElementById('dash-plan-label');
   if(dashLabel) dashLabel.textContent = PLAN_LABELS[p] || p;
-  if(p === 'ai') renderAIPlan();
+  if(p === 'ai' && typeof renderAIPlan === 'function') renderAIPlan();
   // update compact preview on dashboard
   if(typeof renderPlanPreview === 'function') renderPlanPreview();
 }
@@ -2168,8 +2744,8 @@ function openDishBuilderFromNutrition() {
 }
 
 function renderNutrition() {
-  renderHVFilters();
-  renderHVRecipes();
+  if(typeof renderHVFilters === 'function') renderHVFilters();
+  if(typeof renderHVRecipes === 'function') renderHVRecipes();
 }
 
 // ══ BODY RECOMPOSITION ═══════════════════════════════════
@@ -2353,16 +2929,21 @@ function renderBodyComp() {
 
   // History
   const histEl = document.getElementById('bc-history');
-  const sorted = [...bodyComp].sort((a,b) => b.date.localeCompare(a.date)).slice(0,8);
-  histEl.innerHTML = sorted.map(e => `
+  const sorted = [...bodyComp].sort((a,b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0,8);
+  histEl.innerHTML = sorted.map(e => {
+    const safeDate = escapeHtml(String(e.date ?? ''));
+    const safeBf = escapeHtml(String(e.bf ?? ''));
+    const safeMethod = escapeHtml(String(e.method ?? ''));
+    return `
     <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border)">
-      <span style="font-size:12px;color:var(--muted)">${e.date}</span>
+      <span style="font-size:12px;color:var(--muted)">${safeDate}</span>
       <div style="display:flex;align-items:center;gap:12px">
-        <span style="font-size:13px;font-weight:700">${e.bf}%</span>
-        <span style="font-size:11px;color:var(--muted)">${e.method}</span>
-        <button onclick="deleteBodyComp('${e.date}')" class="del-btn del-btn-sm">×</button>
+        <span style="font-size:13px;font-weight:700">${safeBf}%</span>
+        <span style="font-size:11px;color:var(--muted)">${safeMethod}</span>
+        <button data-date="${safeDate}" onclick="deleteBodyComp(this.dataset.date)" class="del-btn del-btn-sm">×</button>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 // ══ BODY CIRCUMFERENCE TRACKER ═══════════════════════════
@@ -2458,12 +3039,13 @@ function renderCircHistory() {
   });
 
   let html = `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0 8px;border-bottom:1px solid var(--border);margin-bottom:10px">
-      <div style="font-size:12px;color:var(--muted)">${summaryText}</div>
-      <div style="font-size:11px;color:var(--muted)">Latest: ${latest.date}</div>
+      <div style="font-size:12px;color:var(--muted)">${escapeHtml(summaryText)}</div>
+      <div style="font-size:11px;color:var(--muted)">Latest: ${escapeHtml(String(latest.date ?? ''))}</div>
     </div>`;
 
   html += sorted.map((entry, idx) => {
     const diffs = _diffCache.get(idx) || {};
+    const safeDate = escapeHtml(String(entry.date ?? ''));
     let partsHtml = CIRC_PARTS.filter(p => entry[p.id]).map(p => {
       let delta = '';
       const diff = diffs[p.id];
@@ -2473,14 +3055,14 @@ function renderCircHistory() {
         delta = ` <span style="color:${color};font-size:10px;font-weight:700">${diff > 0 ? '+' : ''}${diff}</span>`;
       }
       return `<div style="display:flex;justify-content:space-between;padding:3px 0">
-        <span style="color:var(--muted);font-size:11px">${p.label}</span>
-        <span style="font-size:12px;font-weight:600">${entry[p.id]} cm${delta}</span>
+        <span style="color:var(--muted);font-size:11px">${escapeHtml(p.label)}</span>
+        <span style="font-size:12px;font-weight:600">${escapeHtml(String(entry[p.id] ?? ''))} cm${delta}</span>
       </div>`;
     }).join('');
     return `<div style="border-bottom:1px solid var(--border);padding:12px 0">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <span style="font-size:12px;font-weight:700;color:var(--text)">${entry.date}</span>
-        <button onclick="deleteCircEntry('${entry.date}')" class="del-btn del-btn-sm">×</button>
+        <span style="font-size:12px;font-weight:700;color:var(--text)">${safeDate}</span>
+        <button data-date="${safeDate}" onclick="deleteCircEntry(this.dataset.date)" class="del-btn del-btn-sm">×</button>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 16px">${partsHtml}</div>
     </div>`;

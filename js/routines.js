@@ -206,6 +206,7 @@ function swappedExercise(ex, alt) {
     tips: alt.tips !== undefined ? alt.tips : ex.tips,
     equip: alt.equip || ex.equip,
     ...(alt.reps ? { reps: String(alt.reps).slice(0, 30) } : {}),
+    ...(alt.formGuide && typeof alt.formGuide === 'object' && !Array.isArray(alt.formGuide) ? { formGuide: alt.formGuide } : {}),
     _swappedFrom: ex.name,
   };
 }
@@ -469,7 +470,12 @@ function applySwapChoice(kind, ref) {
   if(kind === 'alt') alt = (EXERCISE_ALTERNATIVES[code] || [])[ref] || null;
   else if(kind === 'custom') {
     const cx = customExercises.find(c => String(c.id) === String(ref));
-    if(cx) alt = { name: cx.name, muscle: cx.muscle, tips: cx.tips };
+    if(cx) {
+      const fg = (cx.formGuide && typeof cx.formGuide === 'object' && !Array.isArray(cx.formGuide))
+        ? JSON.parse(JSON.stringify(cx.formGuide))
+        : null;
+      alt = { name: cx.name, muscle: cx.muscle, tips: cx.tips, ...(fg ? { formGuide: fg } : {}) };
+    }
   } else if(kind === 'typed') {
     const name = (document.getElementById('swap-custom-name')?.value || '').trim().slice(0, 60);
     if(!name) return;
@@ -479,7 +485,7 @@ function applySwapChoice(kind, ref) {
 
   const original = findBaseExercise(code);
   if(alt && original && alt.name === original.name) alt = null;
-  let stored = alt ? Object.fromEntries(['name','muscle','tips','equip','reps'].filter(k => alt[k]).map(k => [k, alt[k]])) : null;
+  let stored = alt ? Object.fromEntries(['name','muscle','tips','equip','reps','formGuide'].filter(k => alt[k]).map(k => [k, alt[k]])) : null;
   // "Back to original" on a slot the gear filter adapted must pin the original, or it re-adapts.
   if(!stored && kind === 'original' && (currentSlotExercise(code)?._autoAdapted || (adaptiveEquipment() && original && original.equip && !equipOk(original.equip, adaptiveEquipment())))) stored = { keep: true, name: original.name };
 

@@ -13,6 +13,7 @@ let activeChatId = null;
 let activeChatCreatedAt = null;
 let activeChatTitle = '';
 let chatHistoryOpen = false;
+let aiContextEnabled = safeLoad('fitdash_ai_context', true) !== false;
 let _chatHistoryConfirmClear = false;
 let _chatHistoryPasteOpen = false;
 let _aiChatDbPromise = null;
@@ -157,11 +158,13 @@ async function initAIChatHistory() {
 function setChatHistoryView(open) {
   chatHistoryOpen = !!open;
   const histPanel = document.getElementById('chat-history-panel');
+  const ctxBar = document.getElementById('chat-context-bar');
   const msgEl = document.getElementById('chat-messages');
-  const chipsEl = document.querySelector('#ai-chat-panel .chat-chips');
+  const chipsEl = document.getElementById('chat-chips') || document.querySelector('#ai-chat-panel .chat-chips');
   const inputWrap = document.querySelector('#ai-chat-panel .chat-input-wrap');
   const histBtn = document.getElementById('chat-history-btn');
   if(histPanel) histPanel.hidden = !chatHistoryOpen;
+  if(ctxBar) ctxBar.style.display = chatHistoryOpen ? 'none' : '';
   if(msgEl) msgEl.style.display = chatHistoryOpen ? 'none' : '';
   if(chipsEl) chipsEl.style.display = chatHistoryOpen ? 'none' : '';
   if(inputWrap) inputWrap.style.display = chatHistoryOpen ? 'none' : '';
@@ -460,14 +463,105 @@ async function importChatHistoryPaste() {
   await mergeImportedChatThreads(raw);
 }
 
+function toggleAIContext() {
+  aiContextEnabled = !aiContextEnabled;
+  save('fitdash_ai_context', aiContextEnabled);
+  updateAIChatContextBar();
+  return aiContextEnabled;
+}
+
+function renderContextQuickChips(ctxOverride) {
+  const chipsEl = document.getElementById('chat-chips')
+    || (typeof document.querySelector === 'function' ? document.querySelector('#ai-chat-panel .chat-chips') : null);
+  if(!chipsEl) return;
+  const ctx = ctxOverride !== undefined
+    ? ctxOverride
+    : (typeof getActiveAppContext === 'function' ? getActiveAppContext() : null);
+  const prompts = (ctx && Array.isArray(ctx.quickPrompts) && ctx.quickPrompts.length)
+    ? ctx.quickPrompts.slice(0, 6)
+    : null;
+  if(!prompts) {
+    chipsEl.innerHTML = `
+      <button type="button" class="chat-chip" onclick="handleQuickChip('count')">🍽️ Count calories</button>
+      <button type="button" class="chat-chip" onclick="handleQuickChip('plan')">📋 Create meal plan</button>
+      <button type="button" class="chat-chip" onclick="handleQuickChip('progress')">📊 Analyze progress</button>
+      <button type="button" class="chat-chip" onclick="handleQuickChip('calories')">🎯 Adjust calories</button>`;
+    return;
+  }
+  chipsEl.innerHTML = prompts.map(item => {
+    const label = typeof item === 'string' ? item : String((item && (item.label || item.text || item.prompt)) || '');
+    const promptText = typeof item === 'string' ? item : String((item && (item.prompt || item.label || item.text)) || '');
+    if(!label.trim() || !promptText.trim()) return '';
+    return `<button type="button" class="chat-chip" data-prompt="${escapeHtml(promptText)}" onclick="sendContextPrompt(this.dataset.prompt)">${escapeHtml(label)}</button>`;
+  }).filter(Boolean).join('');
+}
+
+function updateAIChatContextBar() {
+  const bar = document.getElementById('chat-context-bar');
+  const ctx = typeof getActiveAppContext === 'function' ? getActiveAppContext() : null;
+  if(bar) {
+    if(!ctx) {
+      bar.innerHTML = '';
+      if(bar.style) bar.style.display = 'none';
+    } else {
+      if(bar.style) bar.style.display = chatHistoryOpen ? 'none' : '';
+      const titleText = String(ctx.title || ctx.module || 'Reprix');
+      const label = aiContextEnabled
+        ? `📍 Looking at: ${titleText}`
+        : `📍 Context paused: ${titleText}`;
+      bar.innerHTML = `
+        <span class="chat-context-pill${aiContextEnabled ? '' : ' is-off'}">${escapeHtml(label)}</span>
+        <button type="button" class="chat-context-toggle${aiContextEnabled ? ' active' : ''}" onclick="toggleAIContext()" aria-pressed="${aiContextEnabled ? 'true' : 'false'}">${aiContextEnabled ? 'ON' : 'OFF'}</button>`;
+    }
+  }
+  renderContextQuickChips(ctx);
+  return ctx;
+}
+
+function sendContextPrompt(promptText) {
+  const text = String(promptText || '').trim();
+  if(!text) return;
+  const panel = document.getElementById('ai-chat-panel');
+  if(panel && !panel.classList.contains('open')) toggleChat();
+  if(typeof setChatHistoryView === 'function') setChatHistoryView(false);
+  const input = document.getElementById('chat-input');
+  if(!input) return;
+  input.value = text;
+  sendChatMessage();
+}
+
+function openAIWithContext(opts = {}) {
+  const panel = document.getElementById('ai-chat-panel');
+  if(panel && !panel.classList.contains('open')) {
+    toggleChat();
+  } else {
+    if(typeof setChatHistoryView === 'function') setChatHistoryView(false);
+    updateAIChatContextBar();
+  }
+  const input = document.getElementById('chat-input');
+  if(opts && typeof opts.prompt === 'string' && opts.prompt.trim()) {
+    const cleanPrompt = opts.prompt.trim();
+    if(input) input.value = cleanPrompt;
+    if(opts.autoSend || opts.send) {
+      sendChatMessage(opts.webSearch ? { webSearch: true } : {});
+      return;
+    }
+  } else if(opts && typeof opts.prefill === 'string' && input) {
+    input.value = opts.prefill;
+  }
+  if(input && typeof input.focus === 'function') {
+    try { input.focus(); } catch(_) {}
+  }
+}
+
 function toggleChat() {
   const panel = document.getElementById('ai-chat-panel');
   const bubble = document.getElementById('ai-chat-bubble');
+  if(!panel) return;
   const isOpen = panel.classList.toggle('open');
-  if (isOpen) {
-    bubble.classList.add('hidden');
-  } else {
-    bubble.classList.remove('hidden');
+  if(bubble) bubble.classList.toggle('hidden', isOpen);
+  if(typeof _syncAIBubbleVisibility === 'function') _syncAIBubbleVisibility();
+  if (!isOpen) {
     setChatHistoryView(false);
   }
   // hide mobile action bar when chat is open to avoid overlap on small screens
@@ -476,6 +570,7 @@ function toggleChat() {
   if(isOpen) {
     renderChatMessages();
     updateChatModelLabel();
+    updateAIChatContextBar();
     refreshProviderModels(aiConfig.provider).then(list => { if(list) updateChatModelLabel(); }).catch(() => {});
     setTimeout(() => { const inp = document.getElementById('chat-input'); if(inp) inp.focus(); }, 300);
   }
@@ -604,6 +699,34 @@ function buildSystemPrompt() {
   const recentSleep = [...sleepHistory].sort((a,b) => a.date.localeCompare(b.date)).slice(-3)
     .map(s => `${s.date}: ${s.hours}h (${s.quality})`).join(', ') || 'No sleep data';
 
+  let screenContextBlock = '';
+  if(aiContextEnabled && typeof getActiveAppContext === 'function') {
+    try {
+      const activeCtx = getActiveAppContext();
+      if(activeCtx && typeof activeCtx === 'object') {
+        const lines = [];
+        if(activeCtx.module) lines.push(`- Module: ${String(activeCtx.module)}`);
+        if(activeCtx.view) lines.push(`- View: ${String(activeCtx.view)}`);
+        if(activeCtx.title) lines.push(`- Looking at: ${String(activeCtx.title)}`);
+        const viewKey = String(activeCtx.view || '').toLowerCase();
+        const isPersonalPageView = ['dashboard', 'progress', 'nutrition', 'training', 'settings'].includes(viewKey)
+          || viewKey.startsWith('page-');
+        if(aiConfig.shareHealthData !== false || !isPersonalPageView) {
+          if(activeCtx.summary) lines.push(`- Summary: ${String(activeCtx.summary)}`);
+          if(activeCtx.details) {
+            const detailText = Array.isArray(activeCtx.details)
+              ? activeCtx.details.filter(Boolean).join('; ')
+              : String(activeCtx.details);
+            if(detailText.trim()) lines.push(`- Visible details: ${detailText.trim()}`);
+          }
+        }
+        if(lines.length) {
+          screenContextBlock = `\n=== CURRENT SCREEN / ACTIVE VIEW ===\n${lines.join('\n')}\n`;
+        }
+      }
+    } catch(_) {}
+  }
+
   return `You are Reprix Coach, a concise fitness and nutrition advisor embedded in a tracking app.
 
 SELECTED TRAINING CATEGORY:
@@ -634,7 +757,7 @@ PROGRESS & HISTORY:
 - Recent sessions:
   ${sessionSummary}
 - Branded labels logged today (${labelCountry}): ${labelSummary}`}
-
+${screenContextBlock}
 INSTRUCTIONS:
 - Use evidence-based nutrition and training guidance.
 - Keep answers short, clear, and practical.
@@ -1544,6 +1667,227 @@ async function evaluateNutritionWithAI(name, ingredients, opts = {}) {
     needsAIEvaluation: false,
     note,
     source: 'ai',
+  };
+}
+
+async function generateHealthierRecipeWithAI(recipe, opts = {}) {
+  if(!recipe || typeof recipe !== 'object') {
+    throw new Error('Provide a recipe to make healthier with AI.');
+  }
+  const origIngredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [];
+  const formattedIngs = [];
+  for(const item of origIngredients) {
+    if(typeof item === 'string' && item.trim()) {
+      formattedIngs.push(item.trim());
+    } else if(item && typeof item === 'object') {
+      const ingName = String(item.name || item.ingredient || '').trim();
+      if(!ingName) continue;
+      const measure = item.measure != null ? String(item.measure).trim() : '';
+      const g = Number(item.grams);
+      if(Number.isFinite(g) && g > 0) {
+        formattedIngs.push(`${ingName}: ${Math.round(g * 10) / 10}g${measure ? ` (${measure})` : ''}`);
+      } else if(measure) {
+        formattedIngs.push(`${measure} ${ingName}`);
+      } else {
+        formattedIngs.push(ingName);
+      }
+    }
+  }
+  if(!formattedIngs.length) {
+    throw new Error('Provide at least one recipe ingredient to make healthier.');
+  }
+
+  const { callAIImpl, config, apiKey, activeEvaluation } = opts || {};
+  const usingCustomCall = typeof callAIImpl === 'function';
+  const effectiveConfig = (config && typeof config === 'object')
+    ? config
+    : ((typeof aiConfig === 'object' && aiConfig) ? aiConfig : { provider: 'groq', apiKeys: {} });
+
+  if(!usingCustomCall) {
+    if(aiOfflineBlocked()) {
+      const err = new Error('You are offline. Connect to the internet to generate a healthier recipe with AI.');
+      err.name = 'OfflineError';
+      throw err;
+    }
+    const provider = effectiveConfig.provider || 'groq';
+    const hasKey = Boolean(apiKey)
+      || (typeof getProviderApiKey === 'function' && !config
+        ? Boolean(getProviderApiKey(provider))
+        : Boolean((effectiveConfig.apiKeys && effectiveConfig.apiKeys[provider]) || effectiveConfig.apiKey));
+    if(provider !== 'ollama' && !hasKey) {
+      throw new Error('Configure an AI API key in Settings -> AI Coach to make recipes healthier with AI.');
+    }
+  }
+
+  const rawServings = Number(recipe.servings);
+  const cleanServings = (Number.isFinite(rawServings) && rawServings > 0) ? rawServings : 1;
+  const microKeys = (typeof NUTRITION_MICRO_KEYS !== 'undefined' && Array.isArray(NUTRITION_MICRO_KEYS))
+    ? NUTRITION_MICRO_KEYS
+    : _AI_NUTRITION_FALLBACK_MICRO_KEYS;
+  const microSchema = microKeys.map(k => `"${k}": number`).join(', ');
+
+  const currentEv = activeEvaluation || recipe.evaluation || null;
+  const curPs = currentEv && currentEv.perServing ? currentEv.perServing : null;
+  const goals = (typeof userGoals === 'object' && userGoals) ? userGoals : {};
+  const shareHealth = effectiveConfig.shareHealthData !== false;
+  const goalHint = shareHealth
+    ? `User fitness goal: ${goals.goalType || 'recomp'}, daily calorie target: ${goals.calTarget || 'balanced'}, protein target: ${goals.proteinTarget || 'high-protein'}, cuisine preference: ${goals.cuisinePref || 'both'}.`
+    : 'Optimize for high-volume satiety, lean protein, lower oil, and moderate sodium.';
+  const halalHint = recipe.halal !== false ? 'Keep all ingredients strictly Halal (no pork or alcohol).' : '';
+  const curMacroHint = curPs
+    ? `Current per-serving estimate: ${Math.round(curPs.kcal || 0)} kcal, P ${curPs.protein || 0}g, C ${curPs.carbs || 0}g, F ${curPs.fat || 0}g, Sodium ${Math.round((curPs.micros && curPs.micros.sodium_mg) || 0)}mg.`
+    : '';
+
+  const systemPrompt = [
+    'You are a registered dietitian and high-volume culinary coach. Return ONLY one strict JSON object with no surrounding markdown or prose.',
+    'Rewrite the given recipe into a healthier, lower-oil, lower-sodium, higher-protein, high-volume satiety version while preserving its core flavor.',
+    'Prefer air-frying, oven-baking, grilling, or light pan-searing over deep-frying; swap refined flours/fats/heavy salts for whole grains, lean cuts, herbs, and spices.',
+    `Required JSON schema: { "name": "Healthier title", "summary": "1-2 sentence makeover summary", "swapHighlights": ["swap 1", "swap 2"], "ingredients": [{ "name": "ingredient name", "measure": "measure", "grams": number }], "steps": ["step 1", "step 2"], "nutrition": { "grams": number, "kcal": number, "protein": number, "carbs": number, "fat": number, "micros": { ${microSchema} } } }.`,
+    'In "nutrition", report TOTAL recipe nutrition summed across all healthier ingredients (not per-serving). All numeric values must be non-negative.',
+  ].join('\n');
+
+  const userPrompt = [
+    `Original Recipe: "${String(recipe.name || 'Recipe').trim()}" (${cleanServings} serving${cleanServings === 1 ? '' : 's'}).`,
+    curMacroHint,
+    goalHint,
+    halalHint,
+    'Original Ingredients:',
+    ...formattedIngs.map(line => `- ${line}`),
+    'Return strict JSON only.',
+  ].filter(Boolean).join('\n');
+
+  const callOpts = { temperature: 0.25 };
+  if(config) callOpts.config = config;
+  if(apiKey) callOpts.apiKey = apiKey;
+
+  const aiCaller = usingCustomCall ? callAIImpl : callAI;
+  const rawReply = await aiCaller([
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userPrompt },
+  ], callOpts);
+
+  const parsed = parseAIFormGuideJSON(rawReply);
+  if(!parsed) throw new Error('AI response did not contain a valid healthier recipe JSON object.');
+
+  const rawList = Array.isArray(parsed.ingredients) ? parsed.ingredients : [];
+  const normIngredients = [];
+  for(const item of rawList) {
+    if(typeof item === 'string' && item.trim()) {
+      normIngredients.push({ name: item.trim().slice(0, 140), measure: '' });
+    } else if(item && typeof item === 'object') {
+      const ingName = String(item.name || item.item || item.ingredient || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+      if(!ingName) continue;
+      const measure = item.measure != null ? String(item.measure).replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+      const g = Number(item.grams);
+      const entry = { name: ingName, measure };
+      if(item.grams !== undefined && item.grams !== null && item.grams !== '' && typeof item.grams !== 'boolean' && Number.isFinite(g) && g > 0) {
+        entry.grams = Math.round(g * 10) / 10;
+      }
+      normIngredients.push(entry);
+    }
+  }
+  if(!normIngredients.length) {
+    throw new Error('AI healthier recipe response was missing ingredients.');
+  }
+
+  const newName = String(parsed.name || `Healthier ${recipe.name || 'Recipe'}`).replace(/\s+/g, ' ').trim().slice(0, 160);
+  const summary = String(parsed.summary || parsed.note || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const rawHighlights = Array.isArray(parsed.swapHighlights)
+    ? parsed.swapHighlights
+    : (Array.isArray(parsed.swaps) ? parsed.swaps : []);
+  const swapHighlights = rawHighlights
+    .map(h => String(h || '').replace(/\s+/g, ' ').trim().slice(0, 200))
+    .filter(Boolean)
+    .slice(0, 8);
+  const rawSteps = Array.isArray(parsed.steps)
+    ? parsed.steps
+    : (Array.isArray(parsed.instructions) ? parsed.instructions : []);
+  const normSteps = rawSteps
+    .map(s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 500))
+    .filter(Boolean)
+    .slice(0, 12);
+
+  const sanitizer = typeof sanitizeNutritionTotals === 'function' ? sanitizeNutritionTotals : _aiSanitizeNutritionFallback;
+  const offlineEval = typeof evaluateIngredientsOffline === 'function'
+    ? evaluateIngredientsOffline(normIngredients, { servings: cleanServings, recipeContext: { name: newName, steps: normSteps } })
+    : null;
+
+  const aiNutrRaw = (parsed.nutrition && typeof parsed.nutrition === 'object' && !Array.isArray(parsed.nutrition))
+    ? parsed.nutrition
+    : parsed;
+  const hasAiMacros = ['kcal', 'calories', 'protein', 'carbs', 'fat'].some(k => {
+    const v = aiNutrRaw[k];
+    return v !== undefined && v !== null && v !== '' && typeof v !== 'boolean' && Number.isFinite(Number(v)) && Number(v) > 0;
+  });
+
+  let evaluation;
+  if(offlineEval && offlineEval.matchedCount > 0 && (offlineEval.coveragePct === 100 || !hasAiMacros)) {
+    const total = sanitizer(offlineEval.total);
+    const perServing = sanitizer(offlineEval.perServing);
+    evaluation = {
+      ...offlineEval,
+      total,
+      perServing,
+      note: summary,
+      source: 'ai-healthier',
+    };
+  } else if(hasAiMacros) {
+    const total = sanitizer({
+      ...aiNutrRaw,
+      kcal: aiNutrRaw.kcal !== undefined ? aiNutrRaw.kcal : aiNutrRaw.calories,
+    });
+    const perServingMicros = {};
+    for(const k of microKeys) {
+      perServingMicros[k] = (total.micros[k] || 0) / cleanServings;
+    }
+    const perServing = sanitizer({
+      grams: total.grams / cleanServings,
+      kcal: total.kcal / cleanServings,
+      protein: total.protein / cleanServings,
+      carbs: total.carbs / cleanServings,
+      fat: total.fat / cleanServings,
+      micros: perServingMicros,
+    });
+    evaluation = {
+      total,
+      perServing,
+      servings: cleanServings,
+      matchedCount: normIngredients.length,
+      totalCount: normIngredients.length,
+      coveragePct: 100,
+      matchedItems: (offlineEval && Array.isArray(offlineEval.matchedItems)) ? offlineEval.matchedItems : [],
+      unmatchedItems: [],
+      needsAIEvaluation: false,
+      oilAbsorptionApplied: false,
+      note: summary,
+      source: 'ai-healthier',
+    };
+  } else {
+    const empty = sanitizer({});
+    evaluation = {
+      total: empty,
+      perServing: empty,
+      servings: cleanServings,
+      matchedCount: 0,
+      totalCount: normIngredients.length,
+      coveragePct: 0,
+      matchedItems: [],
+      unmatchedItems: normIngredients.map((i, idx) => ({ ingredientIndex: idx, name: i.name, measure: i.measure, grams: i.grams || 0, estimated: true, unit: 'g' })),
+      needsAIEvaluation: true,
+      oilAbsorptionApplied: false,
+      note: summary,
+      source: 'ai-healthier',
+    };
+  }
+
+  return {
+    name: newName,
+    summary,
+    swapHighlights,
+    ingredients: normIngredients,
+    steps: normSteps,
+    evaluation,
+    source: 'ai-healthier',
   };
 }
 

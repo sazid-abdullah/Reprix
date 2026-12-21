@@ -847,7 +847,10 @@ function openFormGuide(ex) {
     <div class="swap-dialog form-dialog" role="dialog" aria-modal="true" aria-labelledby="fg-title">
       <button class="swap-close" onclick="closeFormGuide()" aria-label="Close">${FG_ICON.close}</button>
       <div class="fg-kicker">${FG_ICON.target} Form &amp; Biomechanics Studio · ${escapeHtml(g.label)}</div>
-      <h3 id="fg-title" style="margin:2px 0 6px">${escapeHtml(ex.name)}</h3>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-right:36px;margin:2px 0 6px">
+        <h3 id="fg-title" style="margin:0">${escapeHtml(ex.name)}</h3>
+        <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about ${escapeHtml(ex.name)}">✨ Ask AI</button>
+      </div>
       ${ex.muscle ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${FG_ICON.target} ${escapeHtml(String(ex.muscle).replace(/^[^A-Za-z]+/, ''))}</div>` : ''}
       ${metaBadges.length ? `<div class="fg-meta">${metaBadges.map(b => `<span class="fg-badge">${escapeHtml(b)}</span>`).join('')}</div>` : ''}
       <div class="fg-visual"><div class="fg-panel"><div class="fg-panel-title"><span>Live biomechanics</span><span class="fg-phase-now" id="fg-phase-now">1 · Setup</span></div>${motionSvg(mkey, g.primary, g.secondary, ex.name)}</div><div class="fg-panel"><div class="fg-panel-title"><span>Muscle activation</span><span>Anterior · Posterior</span></div><div class="fg-map">${muscleMapSvg(g.primary, g.secondary)}</div></div></div>
@@ -874,10 +877,26 @@ function openFormGuide(ex) {
     </div>`;
   modal.style.display = 'flex';
   if(formGuideCtx) { clearTimeout(formGuideCtx.timer); if(typeof cancelAnimationFrame === 'function') cancelAnimationFrame(formGuideCtx.raf); }
-  formGuideCtx = { phase: 0, timer: null, playing: false, key: g.key, motionKey: mkey, q: motionSpec(mkey).poses[0], raf: 0 };
+  formGuideCtx = {
+    phase: 0,
+    timer: null,
+    playing: false,
+    key: g.key,
+    motionKey: mkey,
+    q: motionSpec(mkey).poses[0],
+    raf: 0,
+    name: ex.name,
+    label: g.label,
+    primary: g.primary,
+    secondary: g.secondary,
+    setup: g.setup,
+    mistakes: g.mistakes,
+    tips: coachTip,
+  };
   drawMotionPose(modal.querySelector('.fg-motion'), formGuideCtx.q, motionSpec(mkey), null);
   const closeBtn = modal.querySelector('.swap-close');
   if(closeBtn) closeBtn.focus();
+  if(typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function selectFormPhase(i) {
@@ -935,6 +954,7 @@ function closeFormGuide() {
   formGuideCtx = null;
   const modal = document.getElementById('form-guide-modal');
   if(modal) modal.style.display = 'none';
+  if(typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function findExerciseByCode(code) {

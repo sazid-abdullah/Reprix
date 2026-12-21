@@ -2870,7 +2870,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v25'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v26'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4606,9 +4606,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v25 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v26 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v25'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v26'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -4944,5 +4944,1023 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(openCount, 1, 'Expected single IDB open across concurrent hydration');
     assert.equal(getAllCount, 2, 'Expected exactly one getAll per store across concurrent hydration');
     assert.equal(vm.runInContext('_ndbHydratePromise', concCtx), null);
+  });
+
+  it('evaluates KFC-style deep-fried recipe realistically: oil absorption, whole chicken weight, dry flour density, and culinary herbs/salts', () => {
+    const { ctx } = setupNutritionPipeline();
+
+    // New culinary herbs, salts, and neutral frying oil match offline with valid macros & all 15 micros
+    for (const query of ['sage', 'allspice', 'marjoram', 'oregano', 'basil', 'thyme', 'rosemary', 'celery salt', 'onion salt', 'neutral frying']) {
+      const food = JSON.parse(JSON.stringify(ctx.findOfflineFood(query)));
+      assert.ok(food, `Expected offline match for "${query}"`);
+      for (const field of ['kcal', 'protein', 'carbs', 'fat']) {
+        assert.ok(typeof food[field] === 'number' && Number.isFinite(food[field]) && food[field] >= 0, `${query}.${field} invalid`);
+      }
+      assert.equal(Object.keys(food.micros).length, 15, `${query} must expose all 15 micros`);
+      for (const mk of EXPECTED_MICRO_KEYS) {
+        assert.ok(typeof food.micros[mk] === 'number' && Number.isFinite(food.micros[mk]) && food.micros[mk] >= 0, `${query}.micros.${mk} invalid`);
+      }
+    }
+
+    // Realistic unit conversions: whole chicken (~1200g), dry flour (1 1/2 cups = 180g), frying oil (2 quarts = 1892g raw)
+    const chickenFood = ctx.findOfflineFood('chicken');
+    const wholeChicken = JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 whole', chickenFood)));
+    assert.equal(wholeChicken.grams, 1200, '1 whole chicken must resolve to realistic ~1200g rather than 150g fillet');
+    assert.equal(wholeChicken.unit, 'whole');
+
+    const flourFood = ctx.findOfflineFood('all-purpose flour');
+    const dryFlour = JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('1 1/2 cups', flourFood)));
+    assert.equal(dryFlour.grams, 180, '1 1/2 cups flour must use dry flour density (120g/cup -> 180g)');
+    assert.equal(dryFlour.unit, 'cup');
+
+    const oilFood = ctx.findOfflineFood('neutral frying');
+    assert.equal(oilFood.id, 'soybean-oil');
+    const vatOil = JSON.parse(JSON.stringify(ctx.parseIngredientMeasureToGrams('2 quarts', oilFood)));
+    assert.equal(vatOil.grams, 1892);
+    assert.equal(vatOil.unit, 'quart');
+
+    // Full KFC-style recipe evaluation with frying oil absorption
+    const kfcIngredients = [
+      { name: 'Neutral Frying', measure: '2 quarts' },
+      { name: 'Chicken', measure: '1 whole' },
+      { name: 'All-Purpose Flour', measure: '1 1/2 cups' },
+      { name: 'Celery Salt', measure: '1 tbsp' },
+      { name: 'Onion Salt', measure: '1 tbsp' },
+      { name: 'Sage', measure: '1 tsp' },
+      { name: 'Allspice', measure: '1/2 tsp' },
+      { name: 'Marjoram', measure: '1 tsp' },
+      { name: 'Oregano', measure: '1 tsp' },
+      { name: 'Basil', measure: '1 tsp' },
+      { name: 'Thyme', measure: '1 tsp' },
+      { name: 'Paprika', measure: '1 tbsp' },
+    ];
+    const ev = JSON.parse(JSON.stringify(ctx.evaluateIngredientsOffline(kfcIngredients, {
+      servings: 4,
+      recipeContext: { name: 'Kentucky Fried Chicken', steps: ['Deep fry breaded chicken pieces in neutral frying oil until crisp.'] },
+    })));
+
+    assert.equal(ev.matchedCount, kfcIngredients.length);
+    assert.equal(ev.totalCount, kfcIngredients.length);
+    assert.equal(ev.coveragePct, 100);
+    assert.equal(ev.unmatchedItems.length, 0);
+    assert.equal(ev.oilAbsorptionApplied, true);
+
+    const oilItem = ev.matchedItems.find(m => m.name === 'Neutral Frying');
+    assert.ok(oilItem, 'Expected Neutral Frying in matchedItems');
+    assert.equal(oilItem.foodId, 'soybean-oil');
+    assert.equal(oilItem.absorbed, true);
+    assert.equal(oilItem.rawGrams, 1892);
+    assert.ok(oilItem.grams >= 60 && oilItem.grams <= 180, `Expected realistic absorbed oil grams for 4 servings, got ${oilItem.grams}`);
+    assert.ok(oilItem.grams < 250, 'Must model absorbed oil instead of counting the 1892g frying vat');
+
+    const chickenItem = ev.matchedItems.find(m => m.name === 'Chicken');
+    assert.equal(chickenItem.grams, 1200);
+    assert.equal(chickenItem.unit, 'whole');
+
+    const flourItem = ev.matchedItems.find(m => m.name === 'All-Purpose Flour');
+    assert.equal(flourItem.grams, 180);
+
+    // Realistic per-serving calories (not >4000 kcal from drinking 2 quarts of oil)
+    assert.ok(ev.perServing.kcal > 500 && ev.perServing.kcal < 1300, `Expected realistic KFC per-serving kcal, got ${ev.perServing.kcal}`);
+    for (const mk of EXPECTED_MICRO_KEYS) {
+      assert.ok(Number.isFinite(ev.perServing.micros[mk]) && ev.perServing.micros[mk] >= 0, `Invalid perServing.micros.${mk}`);
+    }
+  });
+
+  it('assessRecipeHealth flags heavy recipes with valid OFFLINE_FOODS swap IDs and live swap/exclude/reset recalculates macros, 15 micros, logging, and saved dishes', async () => {
+    const { ctx, elements } = setupNutritionUISandbox();
+    const validFoodIds = new Set(JSON.parse(JSON.stringify(vm.runInContext('OFFLINE_FOODS.map(f => f.id)', ctx))));
+
+    const kfcIngredients = [
+      { name: 'Neutral Frying', measure: '2 quarts' },
+      { name: 'Chicken', measure: '1 whole' },
+      { name: 'All-Purpose Flour', measure: '1 1/2 cups' },
+      { name: 'Celery Salt', measure: '1 tbsp' },
+      { name: 'Onion Salt', measure: '1 tbsp' },
+      { name: 'Sage', measure: '1 tsp' },
+    ];
+    const kfcRecipe = {
+      id: 'mealdb_52813',
+      idMeal: '52813',
+      name: 'Kentucky Fried Chicken',
+      category: 'Chicken',
+      area: 'American',
+      servings: 4,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: kfcIngredients,
+      steps: ['Dredge chicken in seasoned flour.', 'Deep fry in neutral frying oil until golden.'],
+      evaluation: ctx.evaluateIngredientsOffline(kfcIngredients, {
+        servings: 4,
+        recipeContext: { name: 'Kentucky Fried Chicken', steps: ['Deep fry in neutral frying oil.'] },
+      }),
+    };
+
+    const health = JSON.parse(JSON.stringify(ctx.assessRecipeHealth(kfcRecipe)));
+    assert.equal(health.grade, 'heavy');
+    const flagCodes = health.flags.map(f => f.code);
+    assert.ok(flagCodes.includes('deep_fried'), `Expected deep_fried flag, got ${flagCodes.join(',')}`);
+    assert.ok(flagCodes.includes('high_sodium'), `Expected high_sodium flag, got ${flagCodes.join(',')}`);
+    assert.ok(Object.keys(health.swapSuggestions).length >= 4, 'Expected swap suggestions for oil, flour, salts, and chicken');
+
+    for (const [idxStr, opts] of Object.entries(health.swapSuggestions)) {
+      assert.ok(Array.isArray(opts) && opts.length > 0, `Expected non-empty swap options at index ${idxStr}`);
+      for (const opt of opts) {
+        assert.ok(validFoodIds.has(opt.foodId), `Swap suggestion foodId "${opt.foodId}" must exist in OFFLINE_FOODS`);
+        assert.ok(typeof opt.grams === 'number' && opt.grams > 0, `Swap suggestion grams must be positive for ${opt.name}`);
+        assert.ok(typeof opt.name === 'string' && opt.name.length > 0);
+        assert.ok(typeof opt.reason === 'string' && opt.reason.length > 0);
+      }
+    }
+
+    // Balanced recipe comparison
+    const balancedIngs = [
+      { name: 'Chicken Breast', measure: '200g' },
+      { name: 'Broccoli', measure: '200g' },
+      { name: 'Brown Rice', measure: '150g' },
+      { name: 'Olive Oil', measure: '1 tsp' },
+    ];
+    const balancedHealth = JSON.parse(JSON.stringify(ctx.assessRecipeHealth({
+      name: 'Grilled Chicken Bowl',
+      servings: 1,
+      ingredients: balancedIngs,
+      steps: ['Grill chicken and steam broccoli.'],
+      evaluation: ctx.evaluateIngredientsOffline(balancedIngs, { servings: 1 }),
+    })));
+    assert.equal(balancedHealth.grade, 'balanced');
+
+    // Open heavy recipe in MealDB detail modal and test live swapper
+    vm.runInContext('_mealDbItems.set("52813", globalThis._kfcTestRecipe);', Object.assign(ctx, { _kfcTestRecipe: kfcRecipe }));
+    await ctx.openMealDbRecipeDetail('52813');
+
+    const baseEv = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation()));
+    assert.ok(elements.get('ndb-detail-health').innerHTML.includes('is-heavy'));
+    assert.ok(elements.get('ndb-detail-ingredients').innerHTML.includes('absorbed'));
+
+    // Swap frying oil (idx 0 -> Olive Oil Air-Fry / Bake) and flour (idx 2 -> Atta Whole Wheat Flour)
+    ctx.swapMealDbIngredient(0, '0');
+    ctx.swapMealDbIngredient(2, '0');
+    const swappedEv = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation()));
+    assert.ok(swappedEv.perServing.kcal < baseEv.perServing.kcal, 'Swapping frying oil must reduce per-serving kcal');
+    assert.ok(swappedEv.perServing.fat < baseEv.perServing.fat, 'Swapping frying oil must reduce per-serving fat');
+    assert.ok(swappedEv.perServing.micros.fiber_g > baseEv.perServing.micros.fiber_g, 'Swapping white flour to atta must increase fiber');
+    assert.equal(Object.keys(swappedEv.perServing.micros).length, 15);
+    assert.ok(elements.get('ndb-detail-health').innerHTML.includes('2 swapped, 0 excluded'));
+    assert.ok(elements.get('ndb-detail-reset-wrap').innerHTML.includes('resetMealDbIngredientSwaps()'));
+    assert.ok(elements.get('ndb-detail-macros').innerHTML.includes(String(Math.round(swappedEv.perServing.kcal))));
+
+    // Exclude Celery Salt (idx 3) and Onion Salt (idx 4)
+    ctx.toggleMealDbIngredient(3);
+    ctx.toggleMealDbIngredient(4);
+    const exclEv = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation()));
+    assert.ok(exclEv.perServing.micros.sodium_mg < swappedEv.perServing.micros.sodium_mg - 1000, 'Excluding seasoned salts must sharply cut sodium');
+    assert.ok(elements.get('ndb-detail-ingredients').innerHTML.includes('ndb-ing-excluded'));
+    assert.ok(elements.get('ndb-detail-ingredients').innerHTML.includes('Restore'));
+    assert.ok(elements.get('ndb-detail-health').innerHTML.includes('2 swapped, 2 excluded'));
+
+    // Log and save while live swaps & exclusions are active
+    ctx.logMealDbRecipe();
+    const todayEntries = JSON.parse(JSON.stringify(vm.runInContext('calorieLog[getLocalDateStr()]', ctx)));
+    assert.equal(todayEntries.length, 1);
+    assert.equal(todayEntries[0].name, 'Kentucky Fried Chicken (Swapped)');
+    assert.equal(todayEntries[0].calories, Math.round(exclEv.perServing.kcal));
+    assert.equal(todayEntries[0].fat, Math.round(exclEv.perServing.fat));
+    assert.equal(Object.keys(todayEntries[0].micros).length, 15);
+    assert.equal(todayEntries[0].micros.sodium_mg, exclEv.perServing.micros.sodium_mg);
+    assert.equal(todayEntries[0].micros.fiber_g, exclEv.perServing.micros.fiber_g);
+
+    ctx.saveMealDbRecipeAsDish();
+    const savedDishes = JSON.parse(JSON.stringify(vm.runInContext('customDishes', ctx)));
+    assert.equal(savedDishes.length, 1);
+    assert.equal(savedDishes[0].calories, Math.round(exclEv.perServing.kcal));
+    assert.equal(savedDishes[0].micros.sodium_mg, exclEv.perServing.micros.sodium_mg);
+    assert.ok(savedDishes[0].ingredients.some(line => /Olive Oil/i.test(line)), 'Saved dish must reflect swapped oil');
+    assert.ok(savedDishes[0].ingredients.some(line => /Atta/i.test(line)), 'Saved dish must reflect swapped flour');
+    assert.equal(savedDishes[0].ingredients.some(line => /Celery Salt|Onion Salt/i.test(line)), false, 'Saved dish must omit excluded ingredients');
+
+    // Restore one excluded ingredient -> sodium rises back up
+    ctx.toggleMealDbIngredient(3);
+    const restoredOneEv = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation()));
+    assert.ok(restoredOneEv.perServing.micros.sodium_mg > exclEv.perServing.micros.sodium_mg);
+
+    // Reset swaps restores baseline macros, 15 micros, and clears reset button
+    ctx.resetMealDbIngredientSwaps();
+    const resetEv = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation()));
+    assert.equal(resetEv.perServing.kcal, baseEv.perServing.kcal);
+    assert.equal(resetEv.perServing.fat, baseEv.perServing.fat);
+    assert.equal(resetEv.perServing.micros.sodium_mg, baseEv.perServing.micros.sodium_mg);
+    assert.equal(resetEv.perServing.micros.fiber_g, baseEv.perServing.micros.fiber_g);
+    assert.equal(elements.get('ndb-detail-reset-wrap').innerHTML, '');
+    assert.equal(elements.get('ndb-detail-health').innerHTML.includes('Live swaps active'), false);
+  });
+
+  it('makeMealDbRecipeHealthierWithAI and applyMealDbHealthierMakeover upgrade recipe, preserve offline state on error/offline, and never mutate global aiConfig', async () => {
+    const { ctx, elements } = setupNutritionUISandbox({
+      aiConfig: {
+        provider: 'groq',
+        model: 'llama-3.1-8b-instant',
+        apiKeys: { groq: 'test-groq-key' },
+        shareHealthData: true,
+      },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+    }, { withAI: true });
+
+    const heavyRecipe = {
+      id: 'mealdb_52814',
+      idMeal: '52814',
+      name: 'Crispy Deep-Fried Chicken',
+      category: 'Chicken',
+      area: 'American',
+      servings: 2,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: [
+        { name: 'Neutral Frying', measure: '2 quarts' },
+        { name: 'Chicken Thigh', measure: '500g' },
+        { name: 'All-Purpose Flour', measure: '1 cup' },
+        { name: 'Celery Salt', measure: '1 tbsp' },
+      ],
+      steps: ['Coat chicken thigh in flour and salt.', 'Deep fry in neutral frying oil.'],
+    };
+    heavyRecipe.evaluation = ctx.evaluateIngredientsOffline(heavyRecipe.ingredients, {
+      servings: 2,
+      recipeContext: heavyRecipe,
+    });
+
+    // 1. Direct generateHealthierRecipeWithAI with { config, apiKey } override must NOT mutate global aiConfig
+    let capturedOpts = null;
+    const overrideConfig = { provider: 'openai', model: 'gpt-4o-mini', apiKeys: { openai: 'override-openai-key' } };
+    const directRes = JSON.parse(JSON.stringify(await ctx.generateHealthierRecipeWithAI(heavyRecipe, {
+      config: overrideConfig,
+      apiKey: 'override-openai-key',
+      callAIImpl: async (_msgs, opts) => {
+        capturedOpts = opts;
+        return JSON.stringify({
+          name: 'Air-Fried Herb Chicken Breast',
+          summary: 'Air-fried lean breast with oat coating cuts oil and sodium.',
+          swapHighlights: ['Replaced deep-frying vat with 1 tbsp olive oil', 'Swapped thighs for lean chicken breast'],
+          ingredients: [
+            { name: 'Chicken Breast', measure: '500g', grams: 500 },
+            { name: 'Olive Oil', measure: '1 tbsp', grams: 15 },
+            { name: 'Rolled Oats', measure: '60g', grams: 60 },
+            { name: 'Garlic Powder', measure: '1 tsp', grams: 3 },
+          ],
+          steps: ['Toss breast with olive oil, oat crumbs, and garlic powder.', 'Air-fry at 200C for 16 minutes.'],
+          nutrition: { grams: 578, kcal: 1180, protein: 162, carbs: 42, fat: 33, micros: { fiber_g: 6.4, sodium_mg: 380 } },
+        });
+      },
+    })));
+    assert.equal(directRes.source, 'ai-healthier');
+    assert.equal(directRes.name, 'Air-Fried Herb Chicken Breast');
+    assert.equal(capturedOpts.config.provider, 'openai');
+    assert.equal(capturedOpts.apiKey, 'override-openai-key');
+    const globalCfgAfter = JSON.parse(JSON.stringify(vm.runInContext('aiConfig', ctx)));
+    assert.equal(globalCfgAfter.provider, 'groq', 'Global aiConfig.provider must not be mutated');
+    assert.equal(globalCfgAfter.model, 'llama-3.1-8b-instant', 'Global aiConfig.model must not be mutated');
+    assert.equal(globalCfgAfter.apiKeys.groq, 'test-groq-key', 'Global aiConfig.apiKeys must not be mutated');
+
+    // 2. Open modal, make a live swap, and verify AI error + offline mode preserve offline data & swaps intact
+    vm.runInContext('_mealDbItems.set("52814", globalThis._heavyRecipeTest);', Object.assign(ctx, { _heavyRecipeTest: heavyRecipe }));
+    await ctx.openMealDbRecipeDetail('52814');
+    const origKcal = JSON.parse(JSON.stringify(vm.runInContext('_mealDbActiveRecipe.evaluation.perServing.kcal', ctx)));
+    ctx.swapMealDbIngredient(0, '0');
+    const swappedKcal = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation().perServing.kcal));
+    assert.ok(swappedKcal < origKcal);
+
+    ctx.callAI = async () => { throw new Error('Provider rate limit 429'); };
+    const errRes = await ctx.makeMealDbRecipeHealthierWithAI();
+    assert.equal(errRes, null);
+    assert.equal(elements.get('ndb-detail-healthier-btn').disabled, false);
+    assert.match(elements.get('ndb-detail-status').textContent, /Offline nutrition & swaps remain active/i);
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.perServing.kcal', ctx), origKcal);
+    assert.equal(ctx.getActiveMealDbEvaluation().perServing.kcal, swappedKcal, 'Active offline swap must stay intact after AI error');
+
+    ctx.navigator.onLine = false;
+    const offlineRes = await ctx.makeMealDbRecipeHealthierWithAI();
+    assert.equal(offlineRes, null);
+    assert.equal(elements.get('ndb-detail-healthier-btn').disabled, false);
+    assert.match(elements.get('ndb-detail-status').textContent, /offline/i);
+    assert.equal(ctx.getActiveMealDbEvaluation().perServing.kcal, swappedKcal, 'Active offline swap must stay intact when offline');
+    ctx.navigator.onLine = true;
+
+    // 3. Successful AI makeover preview + Apply Healthier Version
+    ctx.resetMealDbIngredientSwaps();
+    ctx.callAI = async () => JSON.stringify({
+      name: 'Air-Fried Crispy Herb Chicken',
+      summary: 'Lean chicken breast coated in ground oats and herbs, air-fried with light olive oil.',
+      swapHighlights: ['Air-fried with 1 tbsp olive oil instead of deep-frying', 'Replaced celery salt with herbs & garlic powder'],
+      ingredients: [
+        { name: 'Chicken Breast', measure: '500g', grams: 500 },
+        { name: 'Olive Oil', measure: '1 tbsp', grams: 15 },
+        { name: 'Rolled Oats', measure: '60g', grams: 60 },
+        { name: 'Garlic Powder', measure: '1 tsp', grams: 3 },
+        { name: 'Sage', measure: '1 tsp', grams: 2 },
+      ],
+      steps: ['Season chicken breast with garlic powder and sage.', 'Coat lightly with rolled oats and olive oil.', 'Air-fry at 200C for 16 minutes until crisp.'],
+    });
+
+    const mk = JSON.parse(JSON.stringify(await ctx.makeMealDbRecipeHealthierWithAI()));
+    assert.ok(mk && mk.source === 'ai-healthier');
+    assert.equal(mk.name, 'Air-Fried Crispy Herb Chicken');
+    assert.ok(mk.evaluation.perServing.kcal < origKcal, 'Healthier AI recipe must reduce calories per serving');
+    assert.equal(elements.get('ndb-detail-healthier-btn').disabled, false);
+    assert.ok(elements.get('ndb-detail-makeover').innerHTML.includes('ndb-makeover-card'));
+    assert.ok(elements.get('ndb-detail-makeover').innerHTML.includes('Air-Fried Crispy Herb Chicken'));
+    assert.ok(elements.get('ndb-detail-makeover').innerHTML.includes('applyMealDbHealthierMakeover()'));
+
+    const applied = JSON.parse(JSON.stringify(ctx.applyMealDbHealthierMakeover()));
+    assert.equal(applied.name, 'Air-Fried Crispy Herb Chicken');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.name', ctx), 'Air-Fried Crispy Herb Chicken');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.source', ctx), 'ai-healthier');
+    assert.equal(elements.get('ndb-detail-title').textContent, 'Air-Fried Crispy Herb Chicken');
+    assert.equal(elements.get('ndb-detail-makeover').innerHTML, '');
+    assert.ok(elements.get('ndb-detail-coverage').innerHTML.includes('Healthier AI Makeover'));
+    assert.ok(elements.get('ndb-detail-steps').innerHTML.includes('Air-fry at 200C'));
+    assert.equal(elements.get('ndb-detail-health').innerHTML.includes('is-heavy'), false, 'Applied makeover should no longer be graded heavy');
+
+    ctx.logMealDbRecipe();
+    const logged = JSON.parse(JSON.stringify(vm.runInContext('calorieLog[getLocalDateStr()]', ctx)));
+    assert.equal(logged.length, 1);
+    assert.equal(logged[0].name, 'Air-Fried Crispy Herb Chicken');
+    assert.equal(logged[0].calories, Math.round(applied.evaluation.perServing.kcal));
+    assert.equal(Object.keys(logged[0].micros).length, 15);
+  });
+
+  it('clears deep_fried and refined_carbs after oil swap + flour exclusion and avoids false-positive deep_fried on air-fry/oven/pan-fry recipes', async () => {
+    const { ctx, elements } = setupNutritionUISandbox();
+
+    const kfcIngredients = [
+      { name: 'Neutral Frying', measure: '2 quarts' },
+      { name: 'Chicken', measure: '1 whole' },
+      { name: 'All-Purpose Flour', measure: '2 cups' },
+      { name: 'Celery Salt', measure: '1 tbsp' },
+      { name: 'Onion Salt', measure: '1 tbsp' },
+      { name: 'Sage', measure: '1 tsp' },
+    ];
+    const kfcRecipe = {
+      id: 'mealdb_52815',
+      idMeal: '52815',
+      name: 'Kentucky Fried Chicken',
+      category: 'Chicken',
+      area: 'American',
+      servings: 4,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: kfcIngredients,
+      steps: ['Dredge chicken in seasoned flour.', 'Deep fry in neutral frying oil until golden.'],
+      evaluation: ctx.evaluateIngredientsOffline(kfcIngredients, {
+        servings: 4,
+        recipeContext: { name: 'Kentucky Fried Chicken', steps: ['Deep fry in neutral frying oil until golden.'] },
+      }),
+    };
+
+    const baseFlags = JSON.parse(JSON.stringify(ctx.assessRecipeHealth(kfcRecipe).flags.map(f => f.code)));
+    assert.ok(baseFlags.includes('deep_fried'), `Expected baseline deep_fried flag, got ${baseFlags.join(',')}`);
+    assert.ok(baseFlags.includes('refined_carbs'), `Expected baseline refined_carbs flag, got ${baseFlags.join(',')}`);
+
+    vm.runInContext('_mealDbItems.set("52815", globalThis._kfcSwapBugRecipe);', Object.assign(ctx, { _kfcSwapBugRecipe: kfcRecipe }));
+    await ctx.openMealDbRecipeDetail('52815');
+    assert.ok(elements.get('ndb-detail-health').innerHTML.includes('Deep-fried / heavy oil'));
+    assert.ok(elements.get('ndb-detail-health').innerHTML.includes('Refined flour / added sugar'));
+
+    // Swap 2 quarts frying oil (idx 0) to Olive Oil (Air-Fry / Bake, 15g) and exclude All-Purpose Flour (idx 2)
+    ctx.swapMealDbIngredient(0, '0');
+    ctx.toggleMealDbIngredient(2);
+    const activeEv = JSON.parse(JSON.stringify(ctx.getActiveMealDbEvaluation()));
+    const activeIngs = JSON.parse(JSON.stringify(ctx._buildActiveMealDbIngredients(kfcRecipe)));
+    assert.equal(activeEv.oilAbsorptionApplied, false, 'Swapping to 15g Olive Oil (Air-Fry / Bake) must not trigger oilAbsorptionApplied');
+
+    const postSwapFlags = JSON.parse(JSON.stringify(
+      ctx.assessRecipeHealth({ ...kfcRecipe, ingredients: activeIngs, evaluation: activeEv }).flags.map(f => f.code)
+    ));
+    assert.equal(postSwapFlags.includes('deep_fried'), false, `deep_fried should clear after swapping oil to 15g olive-oil, got ${postSwapFlags.join(',')}`);
+    assert.equal(postSwapFlags.includes('refined_carbs'), false, `refined_carbs should clear after excluding flour, got ${postSwapFlags.join(',')}`);
+    assert.equal(elements.get('ndb-detail-health').innerHTML.includes('Deep-fried / heavy oil'), false);
+    assert.equal(elements.get('ndb-detail-health').innerHTML.includes('Refined flour / added sugar'), false);
+
+    // "Air-Fried Chicken" makeover with 15g oil (and pan-fry / air-fry cues) must NOT trigger oil absorption or deep_fried
+    const airFryIngs = [
+      { name: 'Chicken Breast', measure: '300g', grams: 300 },
+      { name: 'Olive Oil (Air-Fry / Bake)', measure: '1 tbsp', foodId: 'olive-oil', grams: 15 },
+    ];
+    const airFryRecipe = {
+      name: 'Air-Fried Chicken',
+      category: 'Chicken',
+      servings: 1,
+      ingredients: airFryIngs,
+      steps: ['Toss with olive oil.', 'Air-fry at 200C for 16 minutes until crisp.'],
+    };
+    airFryRecipe.evaluation = ctx.evaluateIngredientsOffline(airFryIngs, { servings: 1, recipeContext: airFryRecipe });
+    assert.equal(airFryRecipe.evaluation.oilAbsorptionApplied, false);
+    const airFryFlags = JSON.parse(JSON.stringify(ctx.assessRecipeHealth(airFryRecipe).flags.map(f => f.code)));
+    assert.equal(airFryFlags.includes('deep_fried'), false, `Air-Fried Chicken with 15g oil must not be flagged deep_fried, got ${airFryFlags.join(',')}`);
+
+    const panFryEv = JSON.parse(JSON.stringify(ctx.evaluateIngredientsOffline(
+      [{ name: 'Olive Oil (Pan-Frying)', measure: '2 tbsp', foodId: 'olive-oil', grams: 30 }],
+      { servings: 1, recipeContext: { name: 'Pan-Fried Chicken', steps: ['Pan-fry for 5 minutes.'] } }
+    )));
+    assert.equal(panFryEv.oilAbsorptionApplied, false, 'Pan-frying 30g oil must not trigger deep-fry oil absorption');
+
+    const ovenFriesHealth = JSON.parse(JSON.stringify(ctx.assessRecipeHealth({
+      name: 'Oven-Baked French Fries',
+      servings: 1,
+      ingredients: [{ name: 'Potato', grams: 250 }, { name: 'Olive Oil', grams: 15 }],
+      steps: ['Toss in olive oil and oven-bake until golden.'],
+    })));
+    assert.equal(ovenFriesHealth.flags.some(f => f.code === 'deep_fried'), false);
+
+    // Genuine 2-quart frying vat still flags deep_fried even if title mentions air-fry
+    const vatAirFry = {
+      name: 'Air-Fried Chicken',
+      servings: 2,
+      ingredients: [{ name: 'Chicken Breast', grams: 400 }, { name: 'Neutral Frying', measure: '2 quarts' }],
+      steps: ['Air-fry after deep soaking.'],
+    };
+    assert.equal(ctx.assessRecipeHealth(vatAirFry).flags.some(f => f.code === 'deep_fried'), true);
+  });
+});
+
+describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
+  const DYNAMIC_MODAL_IDS = new Set([
+    'ndb-recipe-detail-modal',
+    'mealdb-explorer-modal',
+    'food-search-modal',
+    'exercise-library-modal',
+    'form-guide-modal',
+    'wo-ai-btn',
+  ]);
+
+  function setupContextAISandbox(extraGlobals = {}) {
+    const els = new Map();
+    const makeRichEl = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      el.checked = false;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.closest = () => makeRichEl();
+      el.querySelector = () => null;
+      el.querySelectorAll = () => [];
+      let html = '';
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return html; },
+        set(val) {
+          html = String(val || '');
+          for (const m of html.matchAll(/<([a-z0-9-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)) {
+            const attrs = m[2];
+            const childId = m[3];
+            let child = els.get(childId);
+            if (!child) {
+              child = makeRichEl(childId);
+              els.set(childId, child);
+            }
+            const valMatch = attrs.match(/\bvalue="([^"]*)"/i);
+            if (valMatch) child.value = valMatch[1];
+            child.checked = /\bchecked\b/i.test(attrs);
+            child.disabled = /\bdisabled\b/i.test(attrs);
+          }
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      return el;
+    };
+
+    const getEl = (id) => {
+      if (els.has(id)) return els.get(id);
+      if (DYNAMIC_MODAL_IDS.has(id)) return null;
+      const el = makeRichEl(id);
+      els.set(id, el);
+      return el;
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isFavoriteFood() { return false; },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+      ...extraGlobals,
+    });
+    ctx.document.getElementById = getEl;
+    ctx.document.createElement = (tag) => makeRichEl(tag);
+    ctx.document.body.appendChild = (el) => {
+      if (el && el.id) els.set(el.id, el);
+      return el;
+    };
+    ctx.document.querySelector = (sel) => {
+      if (sel === '#ai-chat-panel .chat-chips') return getEl('chat-chips');
+      return makeRichEl();
+    };
+    ctx.document.querySelectorAll = () => [];
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    const keydownListeners = [];
+    ctx.document.addEventListener = (type, fn, opts) => {
+      if (type !== 'keydown') return;
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      const once = Boolean(opts && typeof opts === 'object' && opts.once);
+      keydownListeners.push({ fn, capture, once });
+    };
+    const dispatchEscape = () => {
+      let stopped = false;
+      const evt = { key: 'Escape', stopImmediatePropagation() { stopped = true; } };
+      for (const phase of [true, false]) {
+        for (const l of [...keydownListeners].filter(x => x.capture === phase)) {
+          if (stopped) break;
+          if (l.once) {
+            const idx = keydownListeners.indexOf(l);
+            if (idx >= 0) keydownListeners.splice(idx, 1);
+          }
+          l.fn(evt);
+        }
+      }
+    };
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/nutrition-db.js',
+      'js/nutrition.js',
+      'js/ai.js',
+      'js/anatomy-svg.js',
+      'js/form-guide.js',
+      'js/exercise-db.js',
+    ]);
+    ctx.renderBFChart = () => {};
+    ctx.renderWeightChart = () => {};
+    ctx.renderCircChart = () => {};
+    ctx.renderPRVolumeChart = () => {};
+    return { ctx, els, getEl, dispatchEscape };
+  }
+
+  it('getActiveAppContext resolves accurate context across all 5 main pages and all 6 modal/overlay views in priority order', async () => {
+    const { ctx, getEl } = setupContextAISandbox();
+
+    // All 5 main pages
+    const pageExpectations = [
+      ['dashboard', 'dashboard', 'dashboard', 'Dashboard'],
+      ['training', 'training', 'training', 'Training'],
+      ['nutrition', 'nutrition', 'nutrition', 'Nutrition'],
+      ['progress', 'progress', 'progress', 'Progress'],
+      ['settings', 'settings', 'settings', 'Settings'],
+    ];
+    for (const [pageId, expModule, expView, expTitlePrefix] of pageExpectations) {
+      ctx.showPage(pageId);
+      const active = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+      assert.equal(active.module, expModule, `Page ${pageId} module mismatch`);
+      assert.equal(active.view, expView, `Page ${pageId} view mismatch`);
+      assert.ok(active.title.startsWith(expTitlePrefix), `Page ${pageId} title "${active.title}" must start with "${expTitlePrefix}"`);
+      assert.ok(Array.isArray(active.quickPrompts) && active.quickPrompts.length >= 4, `Page ${pageId} must provide quickPrompts`);
+    }
+
+    // 6. Food Search & Barcode Modal
+    ctx.openFoodSearchModal('log');
+    getEl('ndb-food-query').value = 'oats';
+    let modalCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(modalCtx.module, 'nutrition');
+    assert.equal(modalCtx.view, 'food-search');
+    assert.ok(modalCtx.title.includes('oats'));
+
+    // 5. MealDB Recipe Explorer Modal (higher priority than Food Search)
+    ctx.openMealDbExplorerModal();
+    getEl('ndb-recipe-query').value = 'chicken';
+    modalCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(modalCtx.module, 'nutrition');
+    assert.equal(modalCtx.view, 'recipe-explorer');
+    assert.ok(modalCtx.title.includes('chicken'));
+
+    // 4. Exercise Library Modal (higher priority than Recipe Explorer)
+    ctx.openExerciseLibraryModal();
+    getEl('exlib-search').value = 'squat';
+    modalCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(modalCtx.module, 'training');
+    assert.equal(modalCtx.view, 'exercise-library');
+    assert.ok(modalCtx.title.includes('squat'));
+
+    // 3. Active Workout Overlay (higher priority than Exercise Library)
+    vm.runInContext('wo.active = true; wo.blockIdx = 0; wo.exIdx = 0; wo.setIdx = 0; wo.restSecsLeft = 0;', ctx);
+    getEl('workout-overlay').style.display = 'block';
+    modalCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(modalCtx.module, 'training');
+    assert.equal(modalCtx.view, 'active-workout');
+    assert.ok(modalCtx.title.includes('Set 1/'));
+
+    // 2. Form Guide Modal (higher priority than Active Workout)
+    ctx.openFormGuide({ name: 'Barbell Bench Press' });
+    modalCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(modalCtx.module, 'training');
+    assert.equal(modalCtx.view, 'form-guide');
+    assert.equal(modalCtx.title, 'Barbell Bench Press');
+    assert.ok(modalCtx.summary.includes('Primary:'));
+
+    // 1. MealDB Recipe Detail Modal (highest priority)
+    const testRecipe = {
+      id: 'mealdb_991',
+      idMeal: '991',
+      name: 'Grilled Lemon Chicken',
+      category: 'Chicken',
+      area: 'Mediterranean',
+      servings: 2,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: [
+        { name: 'Chicken Breast', measure: '300g' },
+        { name: 'Olive Oil', measure: '1 tbsp' },
+      ],
+      steps: ['Grill chicken until cooked through.'],
+    };
+    testRecipe.evaluation = ctx.evaluateIngredientsOffline(testRecipe.ingredients, { servings: 2 });
+    vm.runInContext('_mealDbItems.set("991", globalThis._ctxRecipe);', Object.assign(ctx, { _ctxRecipe: testRecipe }));
+    await ctx.openMealDbRecipeDetail('991');
+
+    modalCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(modalCtx.module, 'nutrition');
+    assert.equal(modalCtx.view, 'recipe-detail');
+    assert.equal(modalCtx.title, 'Grilled Lemon Chicken');
+    assert.ok(modalCtx.summary.includes('kcal'));
+    assert.ok(modalCtx.summary.includes('Health:'));
+  });
+
+  it('handleAppBack closes #ai-chat-panel before underlying modals, dismisses new modals top-down, and preserves #ai-chat-bubble visibility', async () => {
+    const { ctx, getEl } = setupContextAISandbox();
+    const bubble = getEl('ai-chat-bubble');
+    const chatPanel = getEl('ai-chat-panel');
+
+    // Bubble visible on all 5 main pages when drawer/overlay/chat are closed
+    for (const pageId of ['dashboard', 'training', 'nutrition', 'progress', 'settings']) {
+      ctx.showPage(pageId);
+      assert.equal(bubble.style.display, 'flex', `#ai-chat-bubble must be visible on ${pageId}`);
+    }
+
+    // Open all 5 modal layers (including form-guide above exercise-library)
+    ctx.openExerciseLibraryModal();
+    ctx.openFoodSearchModal('log');
+    ctx.openMealDbExplorerModal();
+    ctx.openFormGuide({ name: 'Barbell Bench Press' });
+    const rec = {
+      id: 'mealdb_992',
+      idMeal: '992',
+      name: 'Back Stack Test Stew',
+      category: 'Chicken',
+      area: 'INT',
+      servings: 1,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: [{ name: 'Chicken Breast', measure: '200g' }],
+      steps: ['Simmer.'],
+      evaluation: ctx.evaluateIngredientsOffline([{ name: 'Chicken Breast', measure: '200g' }], { servings: 1 }),
+    };
+    vm.runInContext('_mealDbItems.set("992", globalThis._backRecipe);', Object.assign(ctx, { _backRecipe: rec }));
+    await ctx.openMealDbRecipeDetail('992');
+
+    // Open AI chat panel on top of all modals
+    ctx.openAIWithContext();
+    assert.equal(chatPanel.classList.contains('open'), true);
+
+    // 1st Back: closes #ai-chat-panel ONLY; underlying #ndb-recipe-detail-modal stays open
+    assert.equal(ctx.handleAppBack(), true);
+    assert.equal(chatPanel.classList.contains('open'), false);
+    assert.equal(getEl('ndb-recipe-detail-modal').style.display, 'flex', 'Underlying recipe detail modal must stay open after closing chat');
+
+    // 2nd..6th Back: dismisses modals in top-down order (recipe detail -> form guide -> recipe explorer -> food search -> exercise library)
+    const expectedCloseOrder = [
+      'ndb-recipe-detail-modal',
+      'form-guide-modal',
+      'mealdb-explorer-modal',
+      'food-search-modal',
+      'exercise-library-modal',
+    ];
+    for (let i = 0; i < expectedCloseOrder.length; i++) {
+      const targetId = expectedCloseOrder[i];
+      assert.equal(ctx.handleAppBack(), true, `Back press should dismiss ${targetId}`);
+      assert.equal(getEl(targetId).style.display, 'none', `${targetId} should now be closed`);
+      for (let j = i + 1; j < expectedCloseOrder.length; j++) {
+        assert.equal(
+          getEl(expectedCloseOrder[j]).style.display,
+          'flex',
+          `${expectedCloseOrder[j]} must remain open until its turn`
+        );
+      }
+    }
+
+    // Dedicated Form Guide stacked directly above Exercise Library check
+    ctx.openExerciseLibraryModal();
+    ctx.openFormGuide({ name: 'Barbell Squat' });
+    assert.equal(ctx.handleAppBack(), true);
+    assert.equal(getEl('form-guide-modal').style.display, 'none');
+    assert.equal(getEl('exercise-library-modal').style.display, 'flex');
+    assert.equal(ctx.handleAppBack(), true);
+    assert.equal(getEl('exercise-library-modal').style.display, 'none');
+
+    // Bubble stays hidden when #workout-overlay is open even after closing chat via toggleChat()
+    const woOverlay = getEl('workout-overlay');
+    woOverlay.style.display = 'block';
+    ctx._syncAIBubbleVisibility();
+    assert.equal(bubble.style.display, 'none');
+
+    ctx.openAIWithContext();
+    assert.equal(chatPanel.classList.contains('open'), true);
+    ctx.toggleChat();
+    assert.equal(chatPanel.classList.contains('open'), false);
+    assert.equal(bubble.style.display, 'none', '#ai-chat-bubble must remain hidden while #workout-overlay is open after toggleChat()');
+
+    // Also stays hidden when closing chat via handleAppBack() while workout overlay is open
+    ctx.openAIWithContext();
+    assert.equal(ctx.handleAppBack(), true);
+    assert.equal(chatPanel.classList.contains('open'), false);
+    assert.equal(bubble.style.display, 'none', '#ai-chat-bubble must remain hidden while #workout-overlay is open after handleAppBack()');
+
+    // Exiting workout overlay restores bubble on active main page
+    woOverlay.style.display = 'none';
+    ctx._syncAIBubbleVisibility();
+    assert.equal(bubble.style.display, 'flex');
+  });
+
+  it('desktop Escape closes #ai-chat-panel before underlying Recipe Detail, Food Search, and Form Guide modals', async () => {
+    const { ctx, getEl, dispatchEscape } = setupContextAISandbox();
+    const chatPanel = getEl('ai-chat-panel');
+
+    // Layer #ai-chat-panel over #ndb-recipe-detail-modal
+    const rec = {
+      id: 'mealdb_994',
+      idMeal: '994',
+      name: 'Escape Layer Test Bowl',
+      category: 'Chicken',
+      area: 'INT',
+      servings: 1,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: [{ name: 'Chicken Breast', measure: '200g' }],
+      steps: ['Grill.'],
+      evaluation: ctx.evaluateIngredientsOffline([{ name: 'Chicken Breast', measure: '200g' }], { servings: 1 }),
+    };
+    vm.runInContext('_mealDbItems.set("994", globalThis._escRecipe);', Object.assign(ctx, { _escRecipe: rec }));
+    await ctx.openMealDbRecipeDetail('994');
+    ctx.openAIWithContext();
+    assert.equal(chatPanel.classList.contains('open'), true);
+    assert.equal(getEl('ndb-recipe-detail-modal').style.display, 'flex');
+
+    // 1st Escape closes #ai-chat-panel ONLY; #ndb-recipe-detail-modal stays open
+    dispatchEscape();
+    assert.equal(chatPanel.classList.contains('open'), false);
+    assert.equal(getEl('ndb-recipe-detail-modal').style.display, 'flex');
+
+    // 2nd Escape closes #ndb-recipe-detail-modal
+    dispatchEscape();
+    assert.equal(getEl('ndb-recipe-detail-modal').style.display, 'none');
+
+    // Verify same capture-phase precedence over #form-guide-modal and #food-search-modal
+    ctx.openFormGuide({ name: 'Barbell Bench Press' });
+    ctx.openAIWithContext();
+    dispatchEscape();
+    assert.equal(chatPanel.classList.contains('open'), false);
+    assert.equal(getEl('form-guide-modal').style.display, 'flex');
+    dispatchEscape();
+    assert.equal(getEl('form-guide-modal').style.display, 'none');
+
+    ctx.openFoodSearchModal('log');
+    ctx.openAIWithContext();
+    dispatchEscape();
+    assert.equal(chatPanel.classList.contains('open'), false);
+    assert.equal(getEl('food-search-modal').style.display, 'flex');
+    dispatchEscape();
+    assert.equal(getEl('food-search-modal').style.display, 'none');
+  });
+
+  it('buildSystemPrompt respects toggleAIContext and shareHealthData privacy, and openAIWithContext updates context bar, chips, prefill, and prompt', async () => {
+    const { ctx, getEl } = setupContextAISandbox();
+    const today = ctx.getLocalDateStr();
+
+    vm.runInContext(`
+      weights = [{ date: '${today}', val: 82.5 }];
+      calorieLog['${today}'] = [{ name: 'Test Lunch', calories: 650, protein: 45, carbs: 60, fat: 20, time: '13:00' }];
+      aiConfig.shareHealthData = true;
+    `, ctx);
+    ctx.showPage('dashboard');
+
+    // Context ON -> injects CURRENT SCREEN / ACTIVE VIEW + personal health data
+    const promptOn = ctx.buildSystemPrompt();
+    assert.ok(promptOn.includes('=== CURRENT SCREEN / ACTIVE VIEW ==='));
+    assert.ok(promptOn.includes('- Module: dashboard'));
+    assert.ok(promptOn.includes('- Looking at: Dashboard'));
+    assert.ok(promptOn.includes('82.5'));
+
+    // toggleAIContext() -> OFF omits CURRENT SCREEN / ACTIVE VIEW and persists false
+    assert.equal(ctx.toggleAIContext(), false);
+    assert.equal(ctx.localStorage.getItem('fitdash_ai_context'), 'false');
+    assert.ok(getEl('chat-context-bar').innerHTML.includes('Context paused: Dashboard'));
+    const promptOff = ctx.buildSystemPrompt();
+    assert.equal(promptOff.includes('=== CURRENT SCREEN / ACTIVE VIEW ==='), false);
+
+    // toggleAIContext() -> back ON
+    assert.equal(ctx.toggleAIContext(), true);
+    assert.equal(ctx.localStorage.getItem('fitdash_ai_context'), 'true');
+    assert.ok(ctx.buildSystemPrompt().includes('=== CURRENT SCREEN / ACTIVE VIEW ==='));
+
+    // Privacy Mode (shareHealthData = false): personal health metrics withheld, non-personal modal context preserved
+    vm.runInContext('aiConfig.shareHealthData = false;', ctx);
+    const privateDashPrompt = ctx.buildSystemPrompt();
+    assert.ok(privateDashPrompt.includes('PRIVACY MODE:'));
+    assert.equal(privateDashPrompt.includes('USER PROFILE:'), false);
+    assert.equal(privateDashPrompt.includes('82.5'), false, 'Personal weight must be withheld in Privacy Mode');
+    assert.equal(privateDashPrompt.includes('650'), false, 'Personal calorie intake must be withheld in Privacy Mode');
+    assert.equal(privateDashPrompt.includes('- Summary:'), false, 'Personal page summary must be omitted in Privacy Mode');
+
+    // Open non-personal Recipe Detail modal -> preserves recipe screen context while still withholding personal metrics
+    const recipe = {
+      id: 'mealdb_993',
+      idMeal: '993',
+      name: 'Spicy Chickpea Curry',
+      category: 'Vegetarian',
+      area: 'Indian',
+      servings: 2,
+      halal: true,
+      contains: [],
+      thumb: '',
+      youtube: '',
+      ingredients: [{ name: 'Chola', measure: '200g' }],
+      steps: ['Simmer chickpeas with spices.'],
+      evaluation: ctx.evaluateIngredientsOffline([{ name: 'Chola', measure: '200g' }], { servings: 2 }),
+    };
+    vm.runInContext('_mealDbItems.set("993", globalThis._privRecipe);', Object.assign(ctx, { _privRecipe: recipe }));
+    await ctx.openMealDbRecipeDetail('993');
+
+    const privateRecipePrompt = ctx.buildSystemPrompt();
+    assert.ok(privateRecipePrompt.includes('PRIVACY MODE:'));
+    assert.equal(privateRecipePrompt.includes('USER PROFILE:'), false);
+    assert.equal(privateRecipePrompt.includes('82.5'), false);
+    assert.ok(privateRecipePrompt.includes('=== CURRENT SCREEN / ACTIVE VIEW ==='));
+    assert.ok(privateRecipePrompt.includes('- View: recipe-detail'));
+    assert.ok(privateRecipePrompt.includes('- Looking at: Spicy Chickpea Curry'));
+    assert.ok(privateRecipePrompt.includes('- Summary:'), 'Non-personal Recipe Detail summary must remain visible in Privacy Mode');
+    assert.ok(privateRecipePrompt.includes('- Visible details:'), 'Non-personal Recipe Detail details must remain visible in Privacy Mode');
+
+    // Close Recipe Detail and open Form Guide -> preserves non-personal Form Guide context while withholding personal metrics
+    ctx.closeMealDbRecipeDetail();
+    ctx.openFormGuide({ name: 'Barbell Bench Press' });
+    const privateFgPrompt = ctx.buildSystemPrompt();
+    assert.ok(privateFgPrompt.includes('PRIVACY MODE:'));
+    assert.equal(privateFgPrompt.includes('USER PROFILE:'), false);
+    assert.equal(privateFgPrompt.includes('82.5'), false);
+    assert.ok(privateFgPrompt.includes('- View: form-guide'));
+    assert.ok(privateFgPrompt.includes('- Looking at: Barbell Bench Press'));
+    assert.ok(privateFgPrompt.includes('- Summary:'));
+
+    // openAIWithContext opens panel, populates #chat-context-bar ("📍 Looking at: ..."), #chat-chips, prefill, and prompt autoSend/send
+    let sendCalls = 0;
+    ctx.sendChatMessage = () => { sendCalls++; };
+
+    ctx.openAIWithContext({ prefill: 'How wide should my grip be?' });
+    assert.equal(getEl('ai-chat-panel').classList.contains('open'), true);
+    assert.ok(getEl('chat-context-bar').innerHTML.includes('📍 Looking at: Barbell Bench Press'));
+    assert.ok(getEl('chat-chips').innerHTML.includes('Check my form cues'));
+    assert.ok(getEl('chat-chips').innerHTML.includes('data-prompt='));
+    assert.ok(getEl('chat-chips').innerHTML.includes('sendContextPrompt(this.dataset.prompt)'));
+    assert.equal(getEl('chat-input').value, 'How wide should my grip be?');
+    assert.equal(sendCalls, 0);
+
+    ctx.openAIWithContext({ prompt: 'Give me 3 setup cues', autoSend: true });
+    assert.equal(getEl('chat-input').value, 'Give me 3 setup cues');
+    assert.equal(sendCalls, 1);
+
+    ctx.openAIWithContext({ prompt: 'Home swap for bench', send: true });
+    assert.equal(getEl('chat-input').value, 'Home swap for bench');
+    assert.equal(sendCalls, 2);
+  });
+
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v26', () => {
+    // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
+    assert.ok(chatPanelZ, 'Expected #ai-chat-panel z-index rule in css/style.css');
+    assert.ok(Number(chatPanelZ[1]) > 10020, `Expected #ai-chat-panel z-index > 10020, got ${chatPanelZ[1]}`);
+    assert.equal(Number(chatPanelZ[1]), 10030);
+    assert.match(css, /#mobile-action-bar\s*\{[^}]*z-index\s*:\s*95\b/);
+    assert.match(css, /#ai-chat-bubble\s*\{[^}]*z-index\s*:\s*140\b/);
+    assert.match(css, /#workout-overlay\s*\{[^}]*z-index\s*:\s*160\b/);
+    assert.match(css, /\.modal-backdrop\s*\{[^}]*z-index\s*:\s*200\b/);
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    for (const file of readdirSync(join(ROOT, 'js')).filter(f => f.endsWith('.js'))) {
+      const src = readFileSync(join(ROOT, 'js', file), 'utf8');
+      assert.equal(/backdrop-filter/i.test(src), false, `js/${file} must have zero backdrop-filter`);
+    }
+
+    // 2. index.html ARIA attributes, AI context bar/chips, .module-ai-btn, and openCustomExerciseForm()
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    assert.match(html, /<div[^>]*id="left-nav-drawer"[^>]*role="navigation"/);
+    assert.match(html, /<div[^>]*id="ai-chat-panel"[^>]*role="dialog"[^>]*aria-modal="true"/);
+    assert.match(html, /<div[^>]*id="preworkout-modal"[^>]*role="dialog"[^>]*aria-modal="true"/);
+    assert.ok(html.includes('id="chat-context-bar"'), 'index.html must include #chat-context-bar');
+    assert.ok(html.includes('id="chat-chips"'), 'index.html must include #chat-chips');
+    const moduleAiBtns = html.match(/class="module-ai-btn"[^>]*onclick="openAIWithContext\(\)"/g) || [];
+    assert.ok(moduleAiBtns.length >= 5, `Expected .module-ai-btn on all 5 main pages, found ${moduleAiBtns.length}`);
+    assert.ok(html.includes('onclick="openCustomExerciseForm()"'), 'Add Custom Exercise button must call openCustomExerciseForm()');
+    assert.equal(html.includes("getElementById('add-custom-ex-form').style.display='block'"), false, 'Legacy inline Add Custom Exercise handler must be removed');
+
+    // 3. applySwapChoice() in js/routines.js preserves cx.formGuide when swapping a custom exercise
+    const { ctx, getEl } = setupContextAISandbox();
+    const customFg = {
+      primary: ['chest'],
+      secondary: ['triceps', 'front_delts'],
+      motionKey: 'bench',
+      setup: 'Retract shoulder blades and plant feet flat.',
+      phases: ['Setup', 'Lower to chest', 'Press up'],
+      mistakes: [['Flared elbows', 'Tuck elbows at 45 degrees']],
+      source: 'ai',
+    };
+    vm.runInContext(`
+      customExercises = [{
+        id: 'cx-fg-99',
+        name: 'Pause Incline Dumbbell Press',
+        muscle: 'Chest, Triceps',
+        tips: 'Pause 1 second at bottom.',
+        formGuide: globalThis._testCustomFg,
+      }];
+    `, Object.assign(ctx, { _testCustomFg: customFg }));
+
+    ctx.openSwapModal('A1', false);
+    ctx.applySwapChoice('custom', 'cx-fg-99');
+    const swappedSlot = JSON.parse(JSON.stringify(ctx.getActiveRoutine().swaps.A1));
+    assert.equal(swappedSlot.name, 'Pause Incline Dumbbell Press');
+    assert.deepEqual(swappedSlot.formGuide, customFg, 'applySwapChoice must persist cx.formGuide on routine swap');
+    const resolvedEx = JSON.parse(JSON.stringify(ctx.currentSlotExercise('A1')));
+    assert.deepEqual(resolvedEx.formGuide, customFg, 'swappedExercise/currentSlotExercise must propagate formGuide');
+
+    // Mutating customExercises.formGuide afterward must not mutate stored swap (deep clone)
+    vm.runInContext('customExercises[0].formGuide.setup = "MUTATED";', ctx);
+    assert.equal(ctx.getActiveRoutine().swaps.A1.formGuide.setup, 'Retract shoulder blades and plant feet flat.');
+
+    // 4. Safe data-date attributes + this.dataset.date (zero inline interpolation) & no hardcoded heroBtn red in js/ui.js
+    const uiSrc = readFileSync(join(ROOT, 'js/ui.js'), 'utf8');
+    assert.equal(/deleteWeight\s*\(\s*'\$\{/.test(uiSrc), false, 'deleteWeight must not interpolate template strings in onclick');
+    assert.equal(/deleteBodyComp\s*\(\s*'\$\{/.test(uiSrc), false, 'deleteBodyComp must not interpolate template strings in onclick');
+    assert.equal(/deleteCircEntry\s*\(\s*'\$\{/.test(uiSrc), false, 'deleteCircEntry must not interpolate template strings in onclick');
+    assert.ok(uiSrc.includes('onclick="deleteWeight(this.dataset.date)"'));
+    assert.ok(uiSrc.includes('onclick="deleteBodyComp(this.dataset.date)"'));
+    assert.ok(uiSrc.includes('onclick="deleteCircEntry(this.dataset.date)"'));
+    assert.equal(/heroBtn\.style\.background\s*=\s*['"]var\(--red\)['"]/.test(uiSrc), false, 'renderDashboard must not hardcode heroBtn.style.background = var(--red)');
+
+    // Runtime XSS safety & heroBtn style verification
+    const evilDate = "2026-07-30');alert('xss";
+    vm.runInContext(`
+      weights = [{ date: globalThis._evilDate, val: 74.5 }];
+      bodyComp = [{ date: globalThis._evilDate, bf: 16.2, leanMass: 62.4, fatMass: 12.1, weight: 74.5, method: 'navy' }];
+      circHistory = [{ date: globalThis._evilDate, waist: 80, chest: 100 }];
+      userProfile.schedule = [0, 1, 2, 3, 4, 5, 6];
+      sessions = [];
+    `, Object.assign(ctx, { _evilDate: evilDate }));
+
+    ctx.renderWeightHistory();
+    ctx.renderBodyComp();
+    ctx.renderCircHistory();
+    for (const [id, fnName] of [
+      ['weight-history-list', 'deleteWeight'],
+      ['bc-history', 'deleteBodyComp'],
+      ['circ-history', 'deleteCircEntry'],
+    ]) {
+      const rendered = getEl(id).innerHTML;
+      assert.ok(rendered.includes(`onclick="${fnName}(this.dataset.date)"`), `${id} must use ${fnName}(this.dataset.date)`);
+      assert.ok(rendered.includes('data-date="2026-07-30&#39;);alert(&#39;xss"'), `${id} must escape data-date`);
+      assert.equal(rendered.includes(`${fnName}('`), false, `${id} must never inline-interpolate into ${fnName}(...)`);
+    }
+
+    ctx.renderDashboard();
+    assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
+
+    // 5. service-worker.js at fitdash-shell-v26
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v26'/);
   });
 });

@@ -622,6 +622,7 @@ function checkPendingWorkoutRecovery() {
 
   saveActiveWorkoutSnapshot();
   renderWorkoutStep();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 // ── Pre-workout modal ─────────────────────────────────────
@@ -736,6 +737,7 @@ function startWorkoutSession() {
 
   saveActiveWorkoutSnapshot();
   renderWorkoutStep();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 // ── Render current step ───────────────────────────────────
@@ -824,7 +826,27 @@ function renderWorkoutStep() {
     }
 
     // show set card, hide rest
-    document.getElementById('wo-set-card').style.display  = '';
+    const setCard = document.getElementById('wo-set-card');
+    if (setCard) {
+      setCard.style.display = '';
+      if (!document.getElementById('wo-ai-btn') && typeof document.createElement === 'function') {
+        const aiBtn = document.createElement('button');
+        aiBtn.type = 'button';
+        aiBtn.id = 'wo-ai-btn';
+        aiBtn.className = 'module-ai-btn';
+        aiBtn.textContent = '✨ Ask AI';
+        if (typeof aiBtn.setAttribute === 'function') {
+          aiBtn.setAttribute('onclick', 'openAIWithContext()');
+          aiBtn.setAttribute('aria-label', 'Ask AI Coach about this exercise set');
+        }
+        const setHeader = typeof setCard.querySelector === 'function' ? setCard.querySelector('.wo-set-header') : null;
+        if (setHeader && typeof setHeader.appendChild === 'function') {
+          setHeader.appendChild(aiBtn);
+        } else if (typeof setCard.appendChild === 'function') {
+          setCard.appendChild(aiBtn);
+        }
+      }
+    }
     document.getElementById('wo-rest-card').style.display = 'none';
     document.getElementById('wo-done-btn').disabled = false;
     document.getElementById('wo-done-btn').textContent = '✓  Set Done — Start Rest';
@@ -834,6 +856,7 @@ function renderWorkoutStep() {
 
     // completed log preview
     renderLogPreview();
+    if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
   } catch(e) {
     if(typeof FITDASH_DEBUG !== 'undefined' && FITDASH_DEBUG) console.error('fitdash: renderWorkoutStep failed', e);
     alert('Could not display this workout step. Please close and restart the workout.');
@@ -1018,6 +1041,7 @@ function beginRest(secs) {
   document.getElementById('wo-rest-card').style.display = '';
   updateRestDisplay({ immediate: true });
   buildNextHint();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 
   if(wo.restInterval) clearInterval(wo.restInterval);
   wo.restInterval = setInterval(() => {
@@ -1276,7 +1300,9 @@ function discardAndExit() {
   if(wo.restInterval)  { clearInterval(wo.restInterval);  wo.restInterval=null; }
   document.getElementById('wo-exit-panel').classList.remove('open');
   document.getElementById('workout-overlay').style.display = 'none';
-  if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
+  if (typeof _syncAIBubbleVisibility === 'function') {
+    _syncAIBubbleVisibility();
+  } else if (typeof activePageId !== 'undefined' && ['dashboard', 'training', 'nutrition', 'progress', 'settings'].includes(activePageId)) {
     const aiBubble = document.getElementById('ai-chat-bubble');
     if (aiBubble) aiBubble.style.display = 'flex';
   }
@@ -1285,6 +1311,7 @@ function discardAndExit() {
   clearActiveWorkoutSnapshot();
   releaseWorkoutWakeLock();
   endSessionSwaps();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function saveAndExit() {
@@ -1337,6 +1364,7 @@ function finishWorkout() {
 
   wo.finishedData = { durationSecs, setsCount, totalVolume, calData, durationMins };
   document.getElementById('postworkout-modal').classList.add('open');
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 // ── Calorie Algorithm ─────────────────────────────────────
@@ -1463,7 +1491,9 @@ function closePostWorkout() {
   wo.active = false;
   wo.finishedData = null;
   clearActiveWorkoutSnapshot();
-  if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
+  if (typeof _syncAIBubbleVisibility === 'function') {
+    _syncAIBubbleVisibility();
+  } else if (typeof activePageId !== 'undefined' && ['dashboard', 'training', 'nutrition', 'progress', 'settings'].includes(activePageId)) {
     const aiPanel = document.getElementById('ai-chat-panel');
     if (!(aiPanel && aiPanel.classList.contains('open'))) {
       const aiBubble = document.getElementById('ai-chat-bubble');
@@ -1471,6 +1501,7 @@ function closePostWorkout() {
     }
   }
   endSessionSwaps();
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function endSessionSwaps() {
@@ -1522,7 +1553,9 @@ document.addEventListener('keydown', e => {
   if(logModal && logModal.classList.contains('open')) { closeModal(); didClose = true; }
 
   if (didClose) {
-    if (typeof activePageId !== 'undefined' && ['dashboard', 'nutrition', 'progress'].includes(activePageId)) {
+    if (typeof _syncAIBubbleVisibility === 'function') {
+      _syncAIBubbleVisibility();
+    } else if (typeof activePageId !== 'undefined' && ['dashboard', 'training', 'nutrition', 'progress', 'settings'].includes(activePageId)) {
       const aiPanel = document.getElementById('ai-chat-panel');
       if (!(woOverlay && woOverlay.style.display === 'block') && !(aiPanel && aiPanel.classList.contains('open'))) {
         const aiBubble = document.getElementById('ai-chat-bubble');
@@ -2158,7 +2191,10 @@ function openExerciseLibraryModal() {
       <div class="swap-dialog exlib-dialog" role="dialog" aria-modal="true" aria-labelledby="exlib-title">
         <button type="button" class="swap-close" onclick="closeExerciseLibraryModal()" aria-label="Close">×</button>
         <div class="exlib-head">
-          <h3 id="exlib-title" style="margin:0">📚 Exercise Library</h3>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-right:36px">
+            <h3 id="exlib-title" style="margin:0">📚 Exercise Library</h3>
+            <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about exercises">✨ Ask AI</button>
+          </div>
           <div id="exlib-count-meta" class="exlib-count-meta"></div>
         </div>
         <div class="exlib-status-bar">
@@ -2219,11 +2255,13 @@ function openExerciseLibraryModal() {
   if(searchEl && typeof searchEl.focus === 'function') {
     try { searchEl.focus({ preventScroll: true }); } catch(_) {}
   }
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function closeExerciseLibraryModal() {
   const modal = document.getElementById('exercise-library-modal');
   if(modal) modal.style.display = 'none';
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
 function renderExerciseLibraryList() {
