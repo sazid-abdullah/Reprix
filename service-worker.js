@@ -1,10 +1,10 @@
-const CACHE_NAME = 'fitdash-shell-v23';
+const CACHE_NAME = 'fitdash-shell-v24';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './icons/logo.svg', './icons/favicon.svg', './icons/favicon-32.png', './icons/icon-192.png',
   './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './icons/favicon.ico',
   './js/data.js', './js/state.js', './js/theme-engine.js', './js/progression.js', './js/routines.js', './js/workout.js',
-  './js/ui.js', './js/nutrition.js', './js/ai.js', './js/quicklog.js', './js/reminders.js', './js/anatomy-svg.js', './js/form-guide.js', './js/exercise-db.js', './js/express.js', './js/firebase-config.js', './js/firebase-sync.js', './js/health-sync.js', './js/app.js', './privacy.html'
+  './js/ui.js', './js/nutrition-db.js', './js/nutrition.js', './js/ai.js', './js/quicklog.js', './js/reminders.js', './js/anatomy-svg.js', './js/form-guide.js', './js/exercise-db.js', './js/express.js', './js/firebase-config.js', './js/firebase-sync.js', './js/health-sync.js', './js/app.js', './privacy.html'
 ];
 const APP_PAGES = ['./', './index.html'].map(p => new URL(p, self.location).pathname);
 

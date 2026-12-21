@@ -2585,9 +2585,9 @@ describe('Exercise DB & Form Guide Pipeline', () => {
     assert.equal(addBtn.style.display, 'block');
   });
 
-  it('service-worker v23 caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
+  it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v23'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v24'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -3829,5 +3829,14 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     `, ctx);
     ctx.removeIngredientFromDish(0);
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
+  });
+
+  it('service-worker v24 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v24'/);
+    assert.ok(
+      sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
+      'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
+    );
   });
 });
