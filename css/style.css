@@ -1973,6 +1973,8 @@ input, select, textarea { min-width:0; max-width:100%; }
 .form-guide-modal { z-index: 10020; }
 .form-dialog { max-width: 760px; max-height: 92vh; }
 .fg-kicker { font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--accent2); padding-right: 30px; }
+.fg-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.fg-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--card2); border: 1px solid var(--border); color: var(--muted2); }
 .fg-map { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; }
 .fg-svg { width: 100%; height: auto; max-height: 420px; display: block; }
 .fg-body { stroke: var(--border2); stroke-width: 0.9; stroke-linejoin: round; }
@@ -2020,6 +2022,9 @@ input, select, textarea { min-width:0; max-width:100%; }
 .fg-tempo { height: 4px; background: var(--border); border-radius: 999px; margin-top: 10px; overflow: hidden; }
 .fg-tempo-fill { height: 100%; width: 0; background: var(--accent-grad); border-radius: 999px; }
 .fg-cue { font-size: 12px; color: var(--muted2); line-height: 1.55; margin-top: 10px; }
+.fg-steps { margin: 0 0 8px; padding: 10px 12px 10px 28px; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 13px; line-height: 1.55; color: var(--muted2); }
+.fg-steps li { margin-bottom: 4px; }
+.fg-steps li:last-child { margin-bottom: 0; }
 .fg-mistakes { list-style: none; margin: 0; padding: 0; font-size: 13px; line-height: 1.55; }
 .fg-mistakes li { padding: 8px 10px; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 6px; }
 .fg-bad { color: var(--red); } .fg-fix { color: var(--green); }

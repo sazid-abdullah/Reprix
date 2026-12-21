@@ -2584,4 +2584,24 @@ describe('Exercise DB & Form Guide Pipeline', () => {
     assert.equal(formEl.style.display, 'none');
     assert.equal(addBtn.style.display, 'block');
   });
+
+  it('service-worker v23 caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v23'/);
+    assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
+
+    const { ctx, elements } = setupExercisePipeline();
+    const g = ctx.buildFormGuide({ name: 'Barbell Bench Press' });
+    assert.ok(typeof g.tips === 'string' && g.tips.length > 0, 'buildFormGuide must expose curated library tips');
+
+    ctx.openFormGuide({ name: 'Barbell Bench Press' });
+    const modal = elements.get('form-guide-modal');
+    assert.ok(modal, 'Expected form-guide-modal to be created');
+    assert.ok(modal.innerHTML.includes('<strong>Coach cue:</strong>'), 'Library exercise without inline ex.tips must render Coach cue');
+    assert.ok(modal.innerHTML.includes(g.tips), 'Coach cue must display library tips');
+    assert.ok(modal.innerHTML.includes('<div class="fg-meta">'), 'Expected .fg-meta without inline style');
+    assert.ok(modal.innerHTML.includes('<span class="fg-badge">'), 'Expected .fg-badge without inline style');
+    assert.ok(modal.innerHTML.includes('<ol class="fg-steps">'), 'Expected <ol class="fg-steps"> without inline style');
+    assert.equal(/class="fg-(?:meta|badge|steps)"[^>]*\bstyle=/i.test(modal.innerHTML), false, 'fg-meta, fg-badge, and fg-steps must not have inline style attributes');
+  });
 });

@@ -188,6 +188,7 @@ function _buildGuideFromStructured(fg, item) {
     concentric: fg.concentric || pat.concentric,
     mistakes: Array.isArray(fg.mistakes) && fg.mistakes.length ? fg.mistakes : pat.mistakes,
     cue: _progressiveEffortCue(key, item.name, equipment),
+    tips: typeof fg.tips === 'string' ? fg.tips : '',
     instructions: Array.isArray(fg.instructions) ? fg.instructions.slice(0, 8) : [],
     equipment,
     level: fg.level || null,
@@ -239,6 +240,7 @@ function buildFormGuide(ex) {
     concentric: pat.concentric,
     mistakes: pat.mistakes,
     cue: _progressiveEffortCue(key, item.name, equipment),
+    tips: '',
     instructions: [],
     equipment,
     level: null,
@@ -633,7 +635,7 @@ function openFormGuide(ex) {
     g.level ? _formatFormMetaBadge(g.level) : '',
     sourceBadge,
   ].filter(Boolean);
-  const coachTip = ex.tips || (ex.formGuide && typeof ex.formGuide.tips === 'string' ? ex.formGuide.tips : '');
+  const coachTip = ex.tips || (ex.formGuide && typeof ex.formGuide.tips === 'string' ? ex.formGuide.tips : '') || (typeof g.tips === 'string' ? g.tips : '');
   const steps = Array.isArray(g.instructions) ? g.instructions.filter(Boolean) : [];
   modal.innerHTML = `
     <div class="swap-dialog form-dialog" role="dialog" aria-modal="true" aria-labelledby="fg-title">
@@ -641,7 +643,7 @@ function openFormGuide(ex) {
       <div class="fg-kicker">${FG_ICON.target} Form &amp; Biomechanics Studio · ${escapeHtml(g.label)}</div>
       <h3 id="fg-title" style="margin:2px 0 6px">${escapeHtml(ex.name)}</h3>
       ${ex.muscle ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${FG_ICON.target} ${escapeHtml(String(ex.muscle).replace(/^[^A-Za-z]+/, ''))}</div>` : ''}
-      ${metaBadges.length ? `<div class="fg-meta" style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px">${metaBadges.map(b => `<span class="fg-badge" style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--card2);border:1px solid var(--border);color:var(--muted2)">${escapeHtml(b)}</span>`).join('')}</div>` : ''}
+      ${metaBadges.length ? `<div class="fg-meta">${metaBadges.map(b => `<span class="fg-badge">${escapeHtml(b)}</span>`).join('')}</div>` : ''}
       <div class="fg-visual"><div class="fg-panel"><div class="fg-panel-title"><span>Live biomechanics</span><span class="fg-phase-now" id="fg-phase-now">1 · Setup</span></div>${motionSvg(mkey, g.primary, g.secondary, ex.name)}</div><div class="fg-panel"><div class="fg-panel-title"><span>Muscle activation</span><span>Anterior · Posterior</span></div><div class="fg-map">${muscleMapSvg(g.primary, g.secondary)}</div></div></div>
       <div class="fg-legend">
         <span><i class="fg-dot fg-dot-primary"></i>Primary: ${g.primary.map(m => escapeHtml(MUSCLE_NAMES[m] || m)).join(', ')}</span>
@@ -658,7 +660,7 @@ function openFormGuide(ex) {
           <div class="fg-tempo"><div class="fg-tempo-fill"></div></div>
         </div>`).join('')}
       ${coachTip ? `<div class="fg-cue">${FG_ICON.bulb} <strong>Coach cue:</strong> ${escapeHtml(coachTip)}</div>` : ''}
-      ${steps.length ? `<div class="fg-section-title"><span>Step-by-Step Instructions</span></div><ol class="fg-steps" style="margin:0 0 8px;padding-left:20px;font-size:13px;line-height:1.55;color:var(--muted2)">${steps.map(step => `<li style="margin-bottom:4px">${escapeHtml(step)}</li>`).join('')}</ol>` : ''}
+      ${steps.length ? `<div class="fg-section-title"><span>Step-by-Step Instructions</span></div><ol class="fg-steps">${steps.map(step => `<li>${escapeHtml(step)}</li>`).join('')}</ol>` : ''}
       <div class="fg-section-title"><span>${FG_ICON.warn} Common Mistakes vs. Pro Fixes</span></div>
       <ul class="fg-mistakes">${g.mistakes.map(([bad, fix]) => `<li><span class="fg-bad">${FG_ICON.x} ${escapeHtml(bad)}</span> ${FG_ICON.arrow} <span class="fg-fix">${FG_ICON.check} ${escapeHtml(fix)}</span></li>`).join('')}</ul>
       <div class="fg-section-title"><span>${FG_ICON.trend} Progressive Effort Cue</span></div>
