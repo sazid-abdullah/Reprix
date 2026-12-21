@@ -2123,6 +2123,72 @@ input, select, textarea { min-width:0; max-width:100%; }
 ::-webkit-scrollbar-track { background:transparent; }
 ::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.18); border-radius:5px; }
 ::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,0.28); }
-.modal, .modal-content, .swap-dialog, .form-dialog, .exlib-list { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,0.18) transparent; overscroll-behavior:contain; }
+.modal, .modal-content, .swap-dialog, .form-dialog, .exlib-list, .ndb-list { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,0.18) transparent; overscroll-behavior:contain; }
 [data-theme="light"] * { scrollbar-color:rgba(0,0,0,0.2) transparent; }
 [data-theme="light"] ::-webkit-scrollbar-thumb { background:rgba(0,0,0,0.2); }
+
+/* ── Nutrition Explorer & Food Search Modals ────────────── */
+.food-db-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.food-db-bar > button { flex: 1 1 220px; justify-content: center; }
+.ndb-modal { padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.ndb-detail-modal { z-index: 10020; }
+.ndb-dialog { max-width: 760px; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
+.ndb-head { padding-right: 34px; display: flex; flex-direction: column; gap: 6px; }
+.ndb-filters { display: grid; grid-template-columns: minmax(0, 1.8fr) repeat(2, minmax(0, 1fr)) auto; gap: 8px; align-items: center; }
+.ndb-barcode-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.ndb-check-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text); padding: 8px 10px; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap; }
+.ndb-status { font-size: 12px; color: var(--muted2); min-height: 16px; line-height: 1.45; }
+.ndb-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 52vh; padding-right: 2px; }
+.ndb-food-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ndb-food-main { min-width: 0; flex: 1 1 auto; }
+.ndb-food-title { font-size: 14px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
+.ndb-food-brand { font-size: 12px; font-weight: 500; color: var(--muted); }
+.ndb-food-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted2); }
+.ndb-recipe-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; overflow-y: auto; max-height: 56vh; padding-right: 2px; }
+.ndb-recipe-card { display: flex; flex-direction: column; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.ndb-recipe-body { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; flex: 1 1 auto; }
+.ndb-recipe-title { font-size: 14px; font-weight: 700; color: var(--text); line-height: 1.3; }
+.ndb-card-sub { font-size: 12px; color: var(--muted2); }
+.ndb-thumb { width: 100%; height: 140px; object-fit: cover; display: block; background: var(--bg); border-bottom: 1px solid var(--border); }
+.ndb-detail-thumb { height: 200px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.ndb-pill-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ndb-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--card); border: 1px solid var(--border); color: var(--muted2); text-decoration: none; }
+.ndb-pill-ok { color: var(--green); border-color: rgba(74, 222, 128, 0.35); background: rgba(74, 222, 128, 0.1); }
+.ndb-pill-warn { color: var(--red); border-color: var(--red-border-mid); background: var(--red-dim); }
+.ndb-yt-link { color: var(--accent); border-color: var(--accent-border-mid); }
+.ndb-yt-link:hover { background: var(--accent-dim); }
+.ndb-halal-warn { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--red-dim); border: 1px solid var(--red-border-hi); color: var(--text); font-size: 12.5px; line-height: 1.5; }
+.ndb-servings-row { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: var(--text); }
+.ndb-servings-row input { max-width: 110px; }
+.ndb-macro-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.ndb-macro-stat { background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 6px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
+.ndb-macro-stat strong { font-size: 14px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.ndb-macro-stat span { font-size: 10.5px; color: var(--muted); }
+.ndb-coverage { padding: 9px 12px; background: var(--card2); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); font-size: 12px; color: var(--muted2); line-height: 1.5; }
+.ndb-coverage strong { color: var(--text); }
+.ndb-coverage-miss { margin-top: 4px; color: var(--orange); }
+.ndb-micro-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.ndb-ing-list { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.ndb-ing-list li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px dashed var(--border); color: var(--text); }
+.ndb-ing-list li strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ndb-ing-measure { color: var(--muted); }
+.ndb-ing-miss { color: var(--orange) !important; }
+.ndb-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: auto; }
+.ndb-actions > button { min-height: 36px; padding: 7px 12px; font-size: 12px; white-space: nowrap; }
+.ndb-actions > button:disabled { opacity: 0.45; cursor: not-allowed; }
+[data-theme="light"] .ndb-food-row,
+[data-theme="light"] .ndb-recipe-card,
+[data-theme="light"] .ndb-coverage,
+[data-theme="light"] .ndb-macro-stat { background: var(--card2); border-color: var(--border); }
+@media (max-width: 560px) {
+  .ndb-modal { padding: max(12px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom)); }
+  .ndb-dialog { padding: 16px; max-height: 92vh; }
+  .ndb-filters { grid-template-columns: minmax(0, 1fr); }
+  .ndb-barcode-row { grid-template-columns: minmax(0, 1fr); }
+  .ndb-recipe-grid { grid-template-columns: minmax(0, 1fr); }
+  .ndb-food-row { flex-direction: column; align-items: stretch; }
+  .ndb-actions { width: 100%; }
+  .ndb-actions > button { flex: 1 1 0; justify-content: center; }
+  .ndb-macro-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ndb-micro-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

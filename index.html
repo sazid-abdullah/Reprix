@@ -289,6 +289,7 @@
         <input type="number" id="food-grams-input" placeholder="g (opt.)" title="Grams (optional — AI estimates the portion if left empty)" min="1" style="background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:var(--radius-sm);padding:9px 12px;font-size:13px;outline:none">
         <button class="btn-ghost" id="food-log-btn" onclick="logQuickFood()">+ Log</button>
       </div>
+      <div class="food-db-bar"><button type="button" class="btn-ghost" id="open-food-search-btn" onclick="openFoodSearchModal()">🔎 Search Foods &amp; Barcode</button></div>
       <div class="cal-ai-actions">
         <button class="btn-ghost" onclick="askAIToCount()">🤖 Count calories + macros</button>
         <button class="btn-ghost" onclick="toggleLabelForm()">🏷️ Scan Label</button>
@@ -339,6 +340,7 @@
 
   <div class="hv-actions">
     <button class="btn-red" id="hv-ai-btn" onclick="generateHVMealAI()">🤖 Generate Custom High-Volume Meal with AI</button>
+    <button type="button" class="btn-primary" id="open-mealdb-explorer-btn" onclick="openMealDbExplorerModal()">🌍 Explore Recipes</button>
     <button class="btn-ghost" onclick="openDishBuilderFromNutrition()" style="font-size:13px;min-height:36px">🍽️ Open Dish Builder</button>
   </div>
   <div id="hv-ai-status" class="hv-ai-status" aria-live="polite"></div>

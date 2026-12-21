@@ -3182,4 +3182,425 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(offlineLookup.fromCache, true);
     assert.equal(offlineLookup.recipe.name, 'Egg & Oats Breakfast');
   });
+
+  function setupNutritionUISandbox(extraGlobals = {}) {
+    const elements = new Map();
+    const keydownListeners = [];
+    const toasts = [];
+    let savedDishRenderCount = 0;
+
+    const makeTrackedEl = (id = '') => {
+      const el = makeElementStub(id);
+      el.checked = false;
+      let html = '';
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return html; },
+        set(val) {
+          html = String(val || '');
+          for (const m of html.matchAll(/<([a-z0-9-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)) {
+            const attrs = m[2];
+            const childId = m[3];
+            let child = elements.get(childId);
+            if (!child) {
+              child = makeTrackedEl(childId);
+              elements.set(childId, child);
+            }
+            const valMatch = attrs.match(/\bvalue="([^"]*)"/i);
+            if (valMatch) child.value = valMatch[1];
+            child.checked = /\bchecked\b/i.test(attrs);
+            child.disabled = /\bdisabled\b/i.test(attrs);
+          }
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      return el;
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      showUndoToast(msg, undo) { toasts.push({ msg, undo }); },
+      renderSavedCustomDishes() { savedDishRenderCount++; },
+      getTodayCalorieTarget() { return 2000; },
+      isFavoriteFood() { return false; },
+      weights: [],
+      userGoals: { calTarget: 2000, cuisinePref: 'both' },
+      ...extraGlobals,
+    });
+    ctx.document.getElementById = (id) => elements.get(id) || null;
+    ctx.document.createElement = (tag) => makeTrackedEl(tag);
+    ctx.document.body.appendChild = (el) => {
+      if (el && el.id) elements.set(el.id, el);
+      return el;
+    };
+    ctx.document.addEventListener = (type, fn, capture) => {
+      if (type === 'keydown') keydownListeners.push({ fn, capture: Boolean(capture) });
+    };
+
+    for (const staticId of ['cal-tracker-content', 'ingredient-builder', 'dish-name', 'quick-food-picker']) {
+      elements.set(staticId, makeTrackedEl(staticId));
+    }
+
+    loadScripts(ctx, ['js/data.js', 'js/state.js', 'js/nutrition-db.js', 'js/nutrition.js']);
+    vm.runInContext(`
+      let customDishes = safeLoad('fitdash_custom_dishes', []);
+    `, ctx);
+
+    const dispatchEscape = () => {
+      let stopped = false;
+      const evt = { key: 'Escape', stopImmediatePropagation() { stopped = true; } };
+      for (const l of keydownListeners.filter(x => x.capture)) {
+        if (stopped) break;
+        l.fn(evt);
+      }
+      for (const l of keydownListeners.filter(x => !x.capture)) {
+        if (stopped) break;
+        l.fn(evt);
+      }
+    };
+
+    return {
+      ctx,
+      elements,
+      toasts,
+      dispatchEscape,
+      getSavedDishRenderCount: () => savedDishRenderCount,
+    };
+  }
+
+  it('openFoodSearchModal filters BD/INT offline foods, merges Open Food Facts search with fallback, and handles barcode lookup', async () => {
+    const htmlSrc = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    assert.ok(htmlSrc.includes('id="open-mealdb-explorer-btn"'), 'index.html must include Explore Recipes button');
+    assert.ok(htmlSrc.includes('id="open-food-search-btn"'), 'index.html must include Search Foods & Barcode button');
+    const nutritionSrc = readFileSync(join(ROOT, 'js/nutrition.js'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(nutritionSrc), false, 'js/nutrition.js must not use backdrop-filter');
+
+    let failOnline = false;
+    const mockFetch = async (url) => {
+      if (failOnline) throw new Error('Offline network');
+      if (url.includes('search.pl')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              products: [
+                {
+                  code: '8901112223334',
+                  product_name: 'Pran High Protein <script>xss</script> Curd',
+                  brands: 'Pran',
+                  countries: 'Bangladesh',
+                  nutriments: {
+                    'energy-kcal_100g': 92,
+                    proteins_100g: 10.5,
+                    carbohydrates_100g: 5.5,
+                    fat_100g: 3.0,
+                    calcium_100g: 0.14,
+                  },
+                },
+              ],
+            };
+          },
+        };
+      }
+      if (url.includes('/api/v2/product/8904445556667.json')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              status: 1,
+              product: {
+                code: '8904445556667',
+                product_name: 'Aarong Low Fat Milk',
+                brands: 'Aarong',
+                countries: 'Bangladesh',
+                nutriments: {
+                  'energy-kcal_100g': 48,
+                  proteins_100g: 3.4,
+                  carbohydrates_100g: 4.9,
+                  fat_100g: 1.5,
+                  calcium_100g: 0.125,
+                },
+              },
+            };
+          },
+        };
+      }
+      return { ok: false, status: 404, async json() { return {}; } };
+    };
+
+    const { ctx, elements } = setupNutritionUISandbox({ fetch: mockFetch });
+    ctx.openFoodSearchModal();
+
+    const modal = elements.get('food-search-modal');
+    assert.ok(modal, 'Expected #food-search-modal to be created');
+    assert.equal(modal.style.display, 'flex');
+    assert.match(elements.get('ndb-food-db-meta').textContent, /offline foods/i);
+
+    const resultsEl = elements.get('ndb-food-results');
+    assert.ok(resultsEl.innerHTML.includes('logFoodFromSearch(this.dataset.foodId)'));
+    assert.ok(resultsEl.innerHTML.includes('addFoodFromSearchToBuilder(this.dataset.foodId)'));
+
+    // Offline BD filtering
+    elements.get('ndb-food-country').value = 'BD';
+    elements.get('ndb-food-query').value = 'hilsha';
+    ctx.renderFoodSearchResults();
+    assert.ok(resultsEl.innerHTML.includes('Hilsha'));
+    assert.equal(resultsEl.innerHTML.includes('Salmon'), false);
+
+    // Offline INT filtering
+    elements.get('ndb-food-country').value = 'INT';
+    elements.get('ndb-food-query').value = 'salmon';
+    ctx.renderFoodSearchResults();
+    assert.ok(resultsEl.innerHTML.includes('Salmon'));
+    assert.equal(resultsEl.innerHTML.includes('Hilsha'), false);
+
+    // Mocked Open Food Facts search merges safely & escapes HTML
+    elements.get('ndb-food-country').value = '';
+    elements.get('ndb-food-query').value = 'curd';
+    const offRes = await ctx.runOpenFoodFactsSearch();
+    assert.equal(offRes.ok, true);
+    assert.equal(elements.get('ndb-off-search-btn').disabled, false);
+    assert.ok(resultsEl.innerHTML.includes('Pran High Protein'));
+    assert.ok(resultsEl.innerHTML.includes('Open Food Facts'));
+    assert.equal(resultsEl.innerHTML.includes('<script>'), false, 'OFF product names must be HTML-escaped');
+
+    // Offline error fallback does not throw and keeps local/cached results
+    failOnline = true;
+    const fbRes = await ctx.runOpenFoodFactsSearch();
+    assert.equal(fbRes.ok, false);
+    assert.equal(elements.get('ndb-off-search-btn').disabled, false);
+    assert.match(elements.get('ndb-food-status').textContent, /fallback|offline/i);
+    assert.ok(resultsEl.innerHTML.includes('Pran High Protein') || resultsEl.innerHTML.includes('Tok Doi'));
+
+    // Barcode lookup renders matched product at the top of #ndb-food-results
+    failOnline = false;
+    elements.get('ndb-barcode-input').value = '8904445556667';
+    const bcRes = await ctx.runBarcodeLookup();
+    assert.equal(bcRes.ok, true);
+    assert.equal(elements.get('ndb-barcode-btn').disabled, false);
+    assert.ok(resultsEl.innerHTML.indexOf('Aarong Low Fat Milk') >= 0);
+    assert.ok(resultsEl.innerHTML.indexOf('Aarong Low Fat Milk') < resultsEl.innerHTML.indexOf('Tok Doi') || !resultsEl.innerHTML.includes('Tok Doi'));
+  });
+
+  it('logFoodFromSearch, renderCalorieTracker, and addFoodFromSearchToBuilder -> createIngredientDish preserve all 15 micronutrients', () => {
+    const { ctx, elements, toasts } = setupNutritionUISandbox();
+
+    // Empty state preserved when no entries carry .micros
+    ctx.renderCalorieTracker();
+    const calEl = elements.get('cal-tracker-content');
+    assert.ok(calEl.innerHTML.includes('Add food first, then estimate fiber'));
+    assert.equal(calEl.innerHTML.includes('Tracked from'), false);
+
+    // Log 200g Spinach via Food Search -> scales macros + all 15 micros
+    ctx.openFoodSearchModal('log');
+    elements.get('ndb-food-query').value = 'spinach';
+    elements.get('ndb-food-grams').value = '200';
+    ctx.renderFoodSearchResults();
+
+    const logged = JSON.parse(JSON.stringify(ctx.logFoodFromSearch('spinach')));
+    assert.ok(logged && logged.entry);
+    assert.equal(logged.entry.grams, 200);
+    assert.equal(logged.entry.calories, 46);
+    assert.equal(logged.entry.source, 'offline-db');
+    assert.equal(logged.entry.foodId, 'spinach');
+    assert.equal(logged.entry.micros.fiber_g, 4.4);
+    assert.equal(logged.entry.micros.vitamin_k_mcg, 965.8);
+    assert.equal(Object.keys(logged.entry.micros).length, 15);
+    assert.equal(toasts.length, 1);
+
+    // renderCalorieTracker renders summed logged micros without mutating micronutrientLog[today]
+    assert.equal(vm.runInContext('micronutrientLog[getLocalDateStr()]', ctx), undefined);
+    assert.ok(calEl.innerHTML.includes('Tracked from 1 logged food(s) — tap Estimate micros for full AI coverage'));
+    assert.ok(calEl.innerHTML.includes('965.8mcg'));
+
+    // Ingredient Builder button + addFoodFromSearchToBuilder -> createIngredientDish sums macros + micros
+    ctx.renderIngredientBuilder();
+    assert.ok(elements.get('ingredient-builder').innerHTML.includes("openFoodSearchModal('ingredient')"));
+
+    ctx.openFoodSearchModal('ingredient');
+    elements.get('ndb-food-query').value = 'chicken breast';
+    elements.get('ndb-food-grams').value = '150';
+    ctx.renderFoodSearchResults();
+    const addedChicken = JSON.parse(JSON.stringify(ctx.addFoodFromSearchToBuilder('chicken-breast')));
+    assert.equal(addedChicken.grams, 150);
+    assert.ok(addedChicken.micros && addedChicken.micros.phosphorus_mg > 300);
+
+    elements.get('ndb-food-query').value = 'basmati rice';
+    elements.get('ndb-food-grams').value = '200';
+    ctx.renderFoodSearchResults();
+    const addedRice = JSON.parse(JSON.stringify(ctx.addFoodFromSearchToBuilder('basmati-rice')));
+    assert.equal(addedRice.grams, 200);
+    assert.ok(addedRice.micros && addedRice.micros.folate_mcg > 10);
+
+    elements.get('dish-name').value = 'BD Chicken Rice Bowl';
+    ctx.createIngredientDish();
+
+    const todayEntries = JSON.parse(JSON.stringify(vm.runInContext('calorieLog[getLocalDateStr()]', ctx)));
+    assert.equal(todayEntries.length, 2);
+    const dishEntry = todayEntries[1];
+    assert.equal(dishEntry.name, 'BD Chicken Rice Bowl');
+    assert.equal(dishEntry.source, 'dish');
+    assert.equal(dishEntry.grams, 350);
+    assert.ok(dishEntry.micros, 'Dish built from DB foods must preserve summed micros');
+    assert.equal(Object.keys(dishEntry.micros).length, 15);
+    assert.equal(dishEntry.micros.phosphorus_mg, Math.round((addedChicken.micros.phosphorus_mg + addedRice.micros.phosphorus_mg) * 100) / 100);
+    assert.ok(calEl.innerHTML.includes('Tracked from 2 logged food(s)'));
+
+    // Dish built without micro-bearing items omits .micros cleanly
+    vm.runInContext(`ingredientBuilder = { name: 'Plain Test', items: [{ name: 'Plain', grams: 100, calories: 100, protein: 5, carbs: 10, fat: 2 }] };`, ctx);
+    elements.get('dish-name').value = 'Plain Dish';
+    ctx.createIngredientDish();
+    const plainEntry = JSON.parse(JSON.stringify(vm.runInContext('calorieLog[getLocalDateStr()][2]', ctx)));
+    assert.equal('micros' in plainEntry, false);
+  });
+
+  it('TheMealDB Explorer handles halalOnly, post-lookup pork/wine guard, Escape stacking, URL sanitization, scaling, logging, and saving', async () => {
+    const halalMeal = {
+      idMeal: '52772',
+      strMeal: 'Grilled Salmon <img src=x onerror=1> Bowl',
+      strCategory: 'Seafood',
+      strArea: 'Nordic',
+      strInstructions: 'Season salmon with olive oil.\nGrill and serve with spinach.',
+      strMealThumb: 'https://www.themealdb.com/images/salmon.jpg',
+      strYoutube: 'javascript:alert(1)',
+      strIngredient1: 'Salmon', strMeasure1: '200g',
+      strIngredient2: 'Spinach', strMeasure2: '100g',
+      strIngredient3: 'Olive Oil', strMeasure3: '1 tbsp',
+      strIngredient4: 'Saffron Threads', strMeasure4: '1 pinch',
+    };
+
+    const hiddenNonHalalFull = {
+      idMeal: '52888',
+      strMeal: 'Savory Herb Stew',
+      strCategory: 'Beef',
+      strArea: 'French',
+      strInstructions: 'Brown bacon and beef.\nDeglaze with red wine.',
+      strMealThumb: 'http://insecure.example/stew.jpg',
+      strYoutube: 'http://insecure.example/video',
+      strIngredient1: 'Beef', strMeasure1: '300g',
+      strIngredient2: 'Bacon', strMeasure2: '80g',
+      strIngredient3: 'Red Wine', strMeasure3: '1 cup',
+    };
+
+    const mockFetch = async (url) => {
+      if (url.includes('filter.php?i=beef')) {
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              meals: [
+                { idMeal: '52888', strMeal: 'Savory Herb Stew', strMealThumb: 'http://insecure.example/stew.jpg' },
+                { idMeal: '52901', strMeal: 'Pork Belly Bites', strMealThumb: 'https://www.themealdb.com/pork.jpg' },
+              ],
+            };
+          },
+        };
+      }
+      if (url.includes('lookup.php?i=52888')) {
+        return { ok: true, status: 200, async json() { return { meals: [hiddenNonHalalFull] }; } };
+      }
+      if (url.includes('search.php?s=Salmon')) {
+        return { ok: true, status: 200, async json() { return { meals: [halalMeal] }; } };
+      }
+      return { ok: true, status: 200, async json() { return { meals: [] }; } };
+    };
+
+    const { ctx, elements, dispatchEscape, getSavedDishRenderCount } = setupNutritionUISandbox({ fetch: mockFetch });
+    ctx.openMealDbExplorerModal();
+
+    const explorerModal = elements.get('mealdb-explorer-modal');
+    assert.ok(explorerModal);
+    assert.equal(explorerModal.style.display, 'flex');
+    assert.equal(elements.get('ndb-halal-only').checked, true);
+
+    // Filter search returns stub for Savory Herb Stew (name didn't mention pork/wine, Pork Belly filtered out)
+    elements.get('ndb-recipe-mode').value = 'ingredient';
+    elements.get('ndb-recipe-query').value = 'beef';
+    const filterRes = await ctx.runMealDbRecipeSearch();
+    assert.equal(filterRes.ok, true);
+    assert.equal(filterRes.items.length, 1);
+    assert.equal(filterRes.items[0].idMeal, '52888');
+    assert.equal(elements.get('ndb-recipe-results').innerHTML.includes('http://insecure.example'), false, 'Non-HTTPS thumb must be omitted');
+
+    // CRITICAL post-lookup halal check: opening stub 52888 hydrates full ingredients (bacon + red wine),
+    // shows prominent warning naming pork/alcohol, and disables Log Serving & Save to Dishes
+    await ctx.openMealDbRecipeDetail('52888');
+    const detailModal = elements.get('ndb-recipe-detail-modal');
+    assert.ok(detailModal);
+    assert.equal(detailModal.style.display, 'flex');
+    assert.ok(detailModal.innerHTML.includes('ndb-halal-warn'));
+    assert.ok(detailModal.innerHTML.includes('pork'));
+    assert.ok(detailModal.innerHTML.includes('alcohol'));
+    assert.equal(elements.get('ndb-detail-log-btn').disabled, true, 'Log Serving must be disabled while Halal-only is active');
+    assert.equal(elements.get('ndb-detail-save-btn').disabled, true, 'Save to Dishes must be disabled while Halal-only is active');
+    assert.equal(ctx.logMealDbRecipe(), null, 'Programmatic log must also be blocked while halal-locked');
+    assert.equal(detailModal.innerHTML.includes('http://insecure.example'), false, 'Non-HTTPS thumb/youtube must be omitted');
+
+    // Unchecking Halal-only unlocks the buttons
+    elements.get('ndb-halal-only').checked = false;
+    ctx.onMealDbHalalFilterChange();
+    assert.equal(elements.get('ndb-detail-log-btn').disabled, false);
+    assert.equal(elements.get('ndb-detail-save-btn').disabled, false);
+
+    // Escape stacking: first Escape closes detail modal, keeping explorer open; second closes explorer
+    dispatchEscape();
+    assert.equal(detailModal.style.display, 'none');
+    assert.equal(explorerModal.style.display, 'flex');
+    dispatchEscape();
+    assert.equal(explorerModal.style.display, 'none');
+
+    // Re-open explorer, search halal Salmon recipe, verify XSS escaping, javascript: URL rejection, scaling, logging, and saving
+    ctx.openMealDbExplorerModal();
+    elements.get('ndb-halal-only').checked = true;
+    elements.get('ndb-recipe-mode').value = 'name';
+    elements.get('ndb-recipe-query').value = 'Salmon';
+    const salmonRes = await ctx.runMealDbRecipeSearch();
+    assert.equal(salmonRes.ok, true);
+    assert.equal(salmonRes.items.length, 1);
+
+    const recipe = await ctx.openMealDbRecipeDetail('52772');
+    assert.ok(recipe);
+    assert.equal(detailModal.style.display, 'flex');
+    assert.equal(detailModal.innerHTML.includes('<img src=x'), false, 'Recipe title must be HTML-escaped');
+    assert.equal(detailModal.innerHTML.includes('javascript:'), false, 'javascript: YouTube URL must be stripped');
+    assert.ok(detailModal.innerHTML.includes('https://www.themealdb.com/images/salmon.jpg'));
+    assert.ok(detailModal.innerHTML.includes('3/4 ingredients matched'));
+    assert.ok(detailModal.innerHTML.includes('Saffron Threads'));
+    assert.equal(elements.get('ndb-detail-log-btn').disabled, false);
+
+    // Portion scaling: 1x -> 2x doubles kcal and micros
+    const baseTotals = JSON.parse(JSON.stringify(ctx.updateMealDbDetailTotals()));
+    elements.get('ndb-detail-servings').value = '2';
+    const doubledTotals = JSON.parse(JSON.stringify(ctx.updateMealDbDetailTotals()));
+    assert.equal(doubledTotals.factor, 2);
+    assert.ok(Math.abs(doubledTotals.kcal - baseTotals.kcal * 2) <= 2);
+    assert.ok(Math.abs(doubledTotals.micros.vitamin_d_mcg - baseTotals.micros.vitamin_d_mcg * 2) <= 0.1);
+    assert.ok(elements.get('ndb-detail-macros').innerHTML.includes(`${doubledTotals.kcal}`));
+
+    // Log 2 servings -> attaches scaled 15 micros, source 'mealdb', mealdbId, servingsLogged
+    const loggedMeal = JSON.parse(JSON.stringify(ctx.logMealDbRecipe()));
+    assert.ok(loggedMeal && loggedMeal.entry);
+    assert.equal(loggedMeal.entry.source, 'mealdb');
+    assert.equal(loggedMeal.entry.mealdbId, '52772');
+    assert.equal(loggedMeal.entry.servingsLogged, 2);
+    assert.equal(Object.keys(loggedMeal.entry.micros).length, 15);
+    assert.ok(loggedMeal.entry.micros.vitamin_d_mcg > 15);
+
+    // Save to Dishes -> persists into fitdash_custom_dishes and calls renderSavedCustomDishes()
+    const savedDish = JSON.parse(JSON.stringify(ctx.saveMealDbRecipeAsDish()));
+    assert.ok(savedDish);
+    assert.equal(savedDish.source, 'mealdb');
+    assert.equal(savedDish.mealdbId, '52772');
+    assert.equal(Object.keys(savedDish.micros).length, 15);
+    assert.equal(getSavedDishRenderCount(), 1);
+    const persistedDishes = JSON.parse(ctx.localStorage.getItem('fitdash_custom_dishes'));
+    assert.equal(persistedDishes.length, 1);
+    assert.equal(persistedDishes[0].mealdbId, '52772');
+  });
 });
