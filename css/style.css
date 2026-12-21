@@ -1970,6 +1970,7 @@ input, select, textarea { min-width:0; max-width:100%; }
 .form-chip-btn:hover { background: rgba(74, 222, 128, 0.22); }
 .exercise-item { flex-wrap: wrap; gap: 6px; }
 .ex-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.form-guide-modal { z-index: 10020; }
 .form-dialog { max-width: 760px; max-height: 92vh; }
 .fg-kicker { font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--accent2); padding-right: 30px; }
 .fg-map { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; }
@@ -2023,6 +2024,36 @@ input, select, textarea { min-width:0; max-width:100%; }
 .fg-mistakes li { padding: 8px 10px; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 6px; }
 .fg-bad { color: var(--red); } .fg-fix { color: var(--green); }
 .fg-progress { font-size: 13px; line-height: 1.6; color: var(--muted2); background: rgba(251, 191, 36, 0.08); border: 1px solid rgba(251, 191, 36, 0.25); border-radius: var(--radius-sm); padding: 10px 12px; }
+
+/* ── Exercise Library Modal ─────────────────────────────── */
+.exlib-modal { padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.exlib-dialog { max-width: 720px; max-height: 90vh; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.exlib-head { padding-right: 32px; display: flex; flex-direction: column; gap: 3px; }
+.exlib-count-meta { font-size: 12px; color: var(--muted); }
+.exlib-status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.exlib-status-msg { font-size: 12px; color: var(--muted2); flex: 1 1 200px; min-height: 16px; }
+.exlib-filters { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 8px; }
+.exlib-list { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overscroll-behavior: contain; flex: 1 1 auto; min-height: 180px; padding-right: 2px; }
+.exlib-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; background: var(--card2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.exlib-item-main { min-width: 0; flex: 1 1 auto; }
+.exlib-item-title { font-size: 14px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
+.exlib-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.exlib-pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: var(--card); border: 1px solid var(--border); color: var(--muted2); }
+.exlib-item-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.exlib-add-btn { min-height: 34px; padding: 6px 12px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.exlib-add-btn:disabled { opacity: 0.78; cursor: default; color: var(--green); border-color: var(--border); }
+.exlib-empty { padding: 22px 14px; text-align: center; font-size: 13px; color: var(--muted); background: var(--card2); border: 1px dashed var(--border); border-radius: var(--radius-sm); }
+@media (max-width: 680px) {
+  .exlib-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .exlib-modal { padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
+  .exlib-dialog { padding: 16px; max-height: 92vh; }
+  .exlib-filters { grid-template-columns: minmax(0, 1fr); }
+  .exlib-item { flex-direction: column; align-items: stretch; }
+  .exlib-item-actions { justify-content: flex-end; }
+  .exlib-item-actions > button { flex: 1 1 0; justify-content: center; }
+}
 
 /* ── Gear selector & express builder ────────────────────── */
 .gear-card { padding:14px; margin-bottom:16px; }
@@ -2087,6 +2118,6 @@ input, select, textarea { min-width:0; max-width:100%; }
 ::-webkit-scrollbar-track { background:transparent; }
 ::-webkit-scrollbar-thumb { background:rgba(255,255,255,0.18); border-radius:5px; }
 ::-webkit-scrollbar-thumb:hover { background:rgba(255,255,255,0.28); }
-.modal, .modal-content, .swap-dialog, .form-dialog { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,0.18) transparent; overscroll-behavior:contain; }
+.modal, .modal-content, .swap-dialog, .form-dialog, .exlib-list { scrollbar-width:thin; scrollbar-color:rgba(255,255,255,0.18) transparent; overscroll-behavior:contain; }
 [data-theme="light"] * { scrollbar-color:rgba(0,0,0,0.2) transparent; }
 [data-theme="light"] ::-webkit-scrollbar-thumb { background:rgba(0,0,0,0.2); }

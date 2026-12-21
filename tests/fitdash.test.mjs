@@ -2123,4 +2123,244 @@ describe('Exercise DB & Form Guide Pipeline', () => {
     assert.ok(modal.innerHTML.includes('<ol class="fg-steps"'));
     assert.equal(modal.innerHTML.includes('undefined'), false);
   });
+
+  function setupExerciseLibraryModalSandbox(extraGlobals = {}) {
+    const elements = new Map();
+    const keydownListeners = [];
+
+    const makeTrackedEl = (id = '') => {
+      const el = makeElementStub(id);
+      let html = '';
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return html; },
+        set(val) {
+          html = String(val || '');
+          for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+            const childId = m[1];
+            if (!elements.has(childId)) {
+              const child = makeElementStub(childId);
+              if (childId === 'exlib-block') child.value = 'A';
+              elements.set(childId, child);
+            }
+          }
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      return el;
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame() {},
+      ...extraGlobals,
+    });
+    ctx.document.getElementById = (id) => elements.get(id) || null;
+    ctx.document.createElement = (tag) => makeTrackedEl(tag);
+    ctx.document.body.appendChild = (el) => {
+      if (el && el.id) elements.set(el.id, el);
+      return el;
+    };
+    ctx.document.addEventListener = (type, fn, capture) => {
+      if (type === 'keydown') keydownListeners.push({ fn, capture: Boolean(capture) });
+    };
+
+    // Pre-register static DOM elements that js/workout.js binds at load time
+    for (const staticId of ['modal', 'preworkout-modal', 'postworkout-modal', 'recovery-modal', 'setup-weight', 'share-modal', 'custom-exercises-list']) {
+      elements.set(staticId, makeTrackedEl(staticId));
+    }
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/anatomy-svg.js',
+      'js/form-guide.js',
+      'js/exercise-db.js',
+    ]);
+
+    const dispatchEscape = () => {
+      let stopped = false;
+      const evt = { key: 'Escape', stopImmediatePropagation() { stopped = true; } };
+      for (const l of keydownListeners.filter(x => x.capture)) {
+        if (stopped) break;
+        l.fn(evt);
+      }
+      for (const l of keydownListeners.filter(x => !x.capture)) {
+        if (stopped) break;
+        l.fn(evt);
+      }
+    };
+
+    return { ctx, elements, dispatchEscape };
+  }
+
+  it('openExerciseLibraryModal renders offline items, status counts, and filters via search/muscle/equipment', () => {
+    const { ctx, elements } = setupExerciseLibraryModalSandbox();
+
+    ctx.openExerciseLibraryModal();
+    const modal = elements.get('exercise-library-modal');
+    assert.ok(modal, 'Expected #exercise-library-modal to be created');
+    assert.equal(modal.style.display, 'flex');
+
+    const status = ctx.getExerciseDbStatus();
+    const meta = elements.get('exlib-count-meta').textContent;
+    assert.ok(meta.includes(`${status.offlineCount} offline`), `Expected offline count in header meta, got: ${meta}`);
+    assert.ok(meta.includes('0 online'), `Expected 0 online count before sync, got: ${meta}`);
+
+    const resultsEl = elements.get('exlib-results');
+    assert.ok(resultsEl.innerHTML.includes('Barbell Bench Press'));
+    assert.ok(resultsEl.innerHTML.includes('previewLibraryExerciseForm(this.dataset.libId)'));
+    assert.ok(resultsEl.innerHTML.includes('addLibraryExerciseToBlock(this.dataset.libId)'));
+
+    // Filter by query
+    elements.get('exlib-search').value = 'tibialis';
+    ctx.renderExerciseLibraryList();
+    assert.ok(resultsEl.innerHTML.includes('Tibialis Raise'));
+    assert.equal(resultsEl.innerHTML.includes('Barbell Bench Press'), false);
+
+    // Filter by muscle + equipment
+    elements.get('exlib-search').value = '';
+    elements.get('exlib-muscle').value = 'rear_delts';
+    elements.get('exlib-equipment').value = 'cable';
+    ctx.renderExerciseLibraryList();
+    assert.ok(resultsEl.innerHTML.includes('Cable Face Pull'));
+    assert.equal(resultsEl.innerHTML.includes('Tibialis Raise'), false);
+    assert.equal(resultsEl.innerHTML.includes('Dumbbell Reverse Fly'), false);
+  });
+
+  it('previewLibraryExerciseForm opens #form-guide-modal with library muscles, instructions, zero undefined, and respects Escape stacking', () => {
+    const { ctx, elements, dispatchEscape } = setupExerciseLibraryModalSandbox();
+
+    ctx.openExerciseLibraryModal();
+    ctx.previewLibraryExerciseForm('tibialis-raise');
+
+    const libModal = elements.get('exercise-library-modal');
+    const fgModal = elements.get('form-guide-modal');
+    assert.ok(fgModal, 'Expected #form-guide-modal to be created');
+    assert.equal(fgModal.style.display, 'flex');
+    assert.ok(fgModal.innerHTML.includes('Tibialis Raise'));
+    assert.ok(fgModal.innerHTML.includes('Tibialis Anterior'));
+    assert.ok(fgModal.innerHTML.includes('<ol class="fg-steps"'));
+    assert.ok(fgModal.innerHTML.includes('Step-by-Step Instructions'));
+    assert.equal(fgModal.innerHTML.includes('undefined'), false, 'Preview modal must not contain undefined');
+
+    // First Escape closes only the top Form Guide preview, keeping Exercise Library open
+    dispatchEscape();
+    assert.equal(fgModal.style.display, 'none');
+    assert.equal(libModal.style.display, 'flex');
+
+    // Second Escape closes Exercise Library modal
+    dispatchEscape();
+    assert.equal(libModal.style.display, 'none');
+  });
+
+  it('addLibraryExerciseToBlock allocates non-colliding codes (including NEW -> D), persists sanitized formGuide without images, and blocks duplicates', () => {
+    const { ctx, elements } = setupExerciseLibraryModalSandbox();
+    ctx.openExerciseLibraryModal();
+
+    const addedA1 = ctx.addLibraryExerciseToBlock('barbell-bench-press', 'A');
+    assert.ok(addedA1);
+    assert.equal(addedA1.block, 'A');
+    assert.equal(addedA1.code, 'A3');
+    assert.ok(addedA1.formGuide && Array.isArray(addedA1.formGuide.primary));
+    assert.equal('images' in addedA1.formGuide, false);
+    assert.equal('images' in addedA1, false);
+
+    const addedA2 = ctx.addLibraryExerciseToBlock('pull-up', 'A');
+    assert.ok(addedA2);
+    assert.equal(addedA2.block, 'A');
+    assert.equal(addedA2.code, 'A4');
+
+    const addedNewD = ctx.addLibraryExerciseToBlock('tibialis-raise', 'NEW');
+    assert.ok(addedNewD);
+    assert.equal(addedNewD.block, 'D');
+    assert.equal(addedNewD.code, 'D1');
+
+    const addedNewE = ctx.addLibraryExerciseToBlock('lying-neck-flexion', 'NEW');
+    assert.ok(addedNewE);
+    assert.equal(addedNewE.block, 'E');
+    assert.equal(addedNewE.code, 'E1');
+
+    // Persisted cleanly in fitdash_custom_ex without images
+    const saved = JSON.parse(ctx.localStorage.getItem('fitdash_custom_ex'));
+    assert.equal(saved.length, 4);
+    assert.equal(saved[0].code, 'A3');
+    assert.equal(saved[2].code, 'D1');
+    assert.equal(saved[2].formGuide.motionKey, 'calf');
+    assert.equal(JSON.stringify(saved).includes('"images"'), false);
+
+    // Added exercise shows disabled ✓ Added button in library results
+    elements.get('exlib-search').value = 'Barbell Bench Press';
+    ctx.renderExerciseLibraryList();
+    assert.ok(elements.get('exlib-results').innerHTML.includes('✓ Added'));
+    assert.ok(elements.get('exlib-results').innerHTML.includes('disabled'));
+
+    // Duplicate add is blocked and updates status message
+    const dup = ctx.addLibraryExerciseToBlock('barbell-bench-press', 'B');
+    assert.equal(dup, null);
+    assert.match(elements.get('exlib-status-msg').textContent, /already/i);
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_custom_ex')).length, 4);
+  });
+
+  it('triggerExerciseDbSync handles both mocked success and mocked failure without throwing', async () => {
+    let shouldFail = false;
+    const mockFetch = async () => {
+      if (shouldFail) throw new Error('Network unreachable');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return [
+            {
+              id: 'Zercher_Good_Morning',
+              name: 'Zercher Good Morning',
+              force: 'pull',
+              level: 'expert',
+              mechanic: 'compound',
+              equipment: 'barbell',
+              primaryMuscles: ['hamstrings', 'lower back'],
+              secondaryMuscles: ['glutes'],
+              instructions: ['Hold bar in elbow crooks.', 'Hinge smoothly at hips.'],
+              images: ['zercher/0.jpg'],
+            },
+          ];
+        },
+      };
+    };
+
+    const { ctx, elements } = setupExerciseLibraryModalSandbox({ fetch: mockFetch });
+    ctx.openExerciseLibraryModal();
+
+    // Success path
+    const okRes = await ctx.triggerExerciseDbSync(true);
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.onlineCount, 1);
+    assert.equal(elements.get('exlib-sync-btn').disabled, false);
+    assert.ok(elements.get('exlib-sync-btn').textContent.includes('Refresh Online DB'));
+    assert.ok(elements.get('exlib-count-meta').textContent.includes('1 online'));
+    assert.match(elements.get('exlib-status-msg').textContent, /Synced!/);
+
+    elements.get('exlib-search').value = 'Zercher Good Morning';
+    ctx.renderExerciseLibraryList();
+    assert.ok(elements.get('exlib-results').innerHTML.includes('Zercher Good Morning'));
+
+    // Failure path (must never throw)
+    shouldFail = true;
+    const failRes = await ctx.triggerExerciseDbSync(true);
+    assert.equal(failRes.ok, false);
+    assert.equal(elements.get('exlib-sync-btn').disabled, false);
+    assert.match(elements.get('exlib-status-msg').textContent, /Sync failed/i);
+
+    // Offline items still render after sync failure
+    elements.get('exlib-search').value = 'Push-Up';
+    ctx.renderExerciseLibraryList();
+    assert.ok(elements.get('exlib-results').innerHTML.includes('Push-Up'));
+  });
 });

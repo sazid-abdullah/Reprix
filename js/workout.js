@@ -137,7 +137,8 @@ function getFullWorkoutPlan() {
   // Load custom exercises directly into the custom block pool
   customExercises.forEach(cx => {
     customBlock.exercises.push({
-      code: cx.code, name: cx.name, muscle: cx.muscle, tips: cx.tips, _isCustom: true, _id: cx.id
+      code: cx.code, name: cx.name, muscle: cx.muscle, tips: cx.tips, _isCustom: true, _id: cx.id,
+      ...(cx.formGuide ? { formGuide: cx.formGuide } : {}),
     });
   });
 
@@ -1677,6 +1678,26 @@ function openCustomExerciseForm() {
   }
 }
 
+function _allocateCustomExerciseCode(block) {
+  let targetBlock = block || 'A';
+  if(targetBlock === 'NEW') {
+    const existingBlocks = new Set(['A', 'B', 'C', ...customExercises.map(cx => cx.block)]);
+    let nextChar = 'D';
+    while(existingBlocks.has(nextChar)) nextChar = String.fromCharCode(nextChar.charCodeAt(0) + 1);
+    targetBlock = nextChar;
+  }
+  const existingInBlock = customExercises.filter(cx => cx.block === targetBlock);
+  const baseCount = (targetBlock === 'A' ? 2 : targetBlock === 'B' ? 3 : targetBlock === 'C' ? 6 : 0);
+  const existingNumericSuffixes = existingInBlock
+    .map(cx => {
+      const m = String(cx.code || '').match(/(\d+)$/);
+      return m ? parseInt(m[1], 10) : 0;
+    })
+    .filter(Number.isFinite);
+  const exCode = targetBlock + (Math.max(baseCount, ...existingNumericSuffixes) + 1);
+  return { targetBlock, exCode };
+}
+
 function saveCustomExercise() {
   const nameEl = document.getElementById('cx-name');
   const muscleEl = document.getElementById('cx-muscle');
@@ -1688,24 +1709,7 @@ function saveCustomExercise() {
   
   if(!name || !muscle || !tips) { alert('Name, Muscle, and Tips are required.'); return; }
   
-  // Auto-generate non-colliding code
-  let targetBlock = block;
-  if(block === 'NEW') {
-    const existingBlocks = new Set(['A','B','C', ...customExercises.map(cx => cx.block)]);
-    let nextChar = 'D';
-    while(existingBlocks.has(nextChar)) nextChar = String.fromCharCode(nextChar.charCodeAt(0) + 1);
-    targetBlock = nextChar;
-  }
-  
-  const existingInBlock = customExercises.filter(cx => cx.block === targetBlock);
-  const baseCount = (targetBlock === 'A' ? 2 : targetBlock === 'B' ? 3 : targetBlock === 'C' ? 6 : 0);
-  const existingNumericSuffixes = existingInBlock
-    .map(cx => {
-      const m = String(cx.code || '').match(/(\d+)$/);
-      return m ? parseInt(m[1], 10) : 0;
-    })
-    .filter(Number.isFinite);
-  const exCode = targetBlock + (Math.max(baseCount, ...existingNumericSuffixes) + 1);
+  const { targetBlock, exCode } = _allocateCustomExerciseCode(block);
   
   const cx = { id: Date.now(), code: exCode, name, muscle, tips, block: targetBlock };
   customExercises.push(cx);
@@ -1764,6 +1768,292 @@ function renderCustomExercises() {
       <div style="display:flex;gap:6px;align-items:center"><button class="form-chip-btn" data-code="${escapeHtml(cx.code)}" onclick="openFormGuideByCode(this.dataset.code)">${formTargetIcon()} Form</button><button class="del-btn" onclick="deleteCustomExercise(${cx.id})">×</button></div>
     </div>
   `).join('');
+}
+
+// ══ EXERCISE LIBRARY MODAL ═══════════════════════════════════
+let _exlibEscBound = false;
+
+function _exlibFormatBadge(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if(!s) return '';
+  if(s === 'ez-bar') return 'EZ-Bar';
+  if(s === 'pullup_bar') return 'Pull-Up Bar';
+  return s.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function _exlibPrimaryLabel(primary) {
+  const names = (typeof MUSCLE_NAMES === 'object' && MUSCLE_NAMES) ? MUSCLE_NAMES : {};
+  const list = Array.isArray(primary) ? primary : [];
+  return list.map(m => names[m] || m).filter(Boolean).join(' · ') || 'Full Body';
+}
+
+function _exlibSetStatus(msg) {
+  const el = document.getElementById('exlib-status-msg');
+  if(el) el.textContent = msg == null ? '' : String(msg);
+}
+
+function _exlibRefreshHeader(statusMessage) {
+  const st = typeof getExerciseDbStatus === 'function'
+    ? getExerciseDbStatus()
+    : { offlineCount: 0, onlineCount: 0, totalCount: 0, syncedAt: null };
+  const metaEl = document.getElementById('exlib-count-meta');
+  if(metaEl) {
+    metaEl.textContent = `${st.offlineCount} offline · ${st.onlineCount} online (${st.totalCount} total)`;
+  }
+  const syncBtn = document.getElementById('exlib-sync-btn');
+  if(syncBtn && !syncBtn.disabled) {
+    const hasOnline = st.onlineCount > 0;
+    syncBtn.textContent = hasOnline ? '🔄 Refresh Online DB' : '☁️ Sync 800+ Online';
+    if(syncBtn.dataset) syncBtn.dataset.force = hasOnline ? '1' : '0';
+  }
+  if(statusMessage !== undefined) _exlibSetStatus(statusMessage);
+}
+
+function openExerciseLibraryModal() {
+  let modal = document.getElementById('exercise-library-modal');
+  if(!modal) {
+    modal = document.createElement('div');
+    modal.id = 'exercise-library-modal';
+    modal.className = 'swap-modal exlib-modal';
+    modal.addEventListener('click', e => { if(e.target === modal) closeExerciseLibraryModal(); });
+    document.body.appendChild(modal);
+  }
+
+  if(!modal.dataset || modal.dataset.exlibInit !== '1') {
+    const muscleMap = (typeof MUSCLE_NAMES === 'object' && MUSCLE_NAMES) ? MUSCLE_NAMES : {};
+    const muscleOptions = Object.keys(muscleMap)
+      .map(id => `<option value="${escapeHtml(id)}">${escapeHtml(muscleMap[id])}</option>`)
+      .join('');
+    const equipOptions = [
+      ['bodyweight', 'Bodyweight'],
+      ['dumbbell', 'Dumbbell'],
+      ['barbell', 'Barbell'],
+      ['machine', 'Machine'],
+      ['cable', 'Cable'],
+      ['kettlebell', 'Kettlebell'],
+      ['bands', 'Bands'],
+      ['ez-bar', 'EZ-Bar'],
+      ['pullup_bar', 'Pull-Up Bar'],
+      ['bench', 'Bench'],
+      ['other', 'Other'],
+    ].map(([val, label]) => `<option value="${escapeHtml(val)}">${escapeHtml(label)}</option>`).join('');
+
+    modal.innerHTML = `
+      <div class="swap-dialog exlib-dialog" role="dialog" aria-modal="true" aria-labelledby="exlib-title">
+        <button type="button" class="swap-close" onclick="closeExerciseLibraryModal()" aria-label="Close">×</button>
+        <div class="exlib-head">
+          <h3 id="exlib-title" style="margin:0">📚 Exercise Library</h3>
+          <div id="exlib-count-meta" class="exlib-count-meta"></div>
+        </div>
+        <div class="exlib-status-bar">
+          <button type="button" class="btn-ghost" id="exlib-sync-btn" data-force="0" onclick="triggerExerciseDbSync(this.dataset.force === '1')">☁️ Sync 800+ Online</button>
+          <div id="exlib-status-msg" class="exlib-status-msg" aria-live="polite"></div>
+        </div>
+        <div class="exlib-filters">
+          <input type="search" class="settings-input" id="exlib-search" placeholder="Search exercises or muscles..." oninput="renderExerciseLibraryList()" aria-label="Search exercise library">
+          <select class="settings-select" id="exlib-muscle" onchange="renderExerciseLibraryList()" aria-label="Filter by muscle">
+            <option value="">All Muscles</option>
+            ${muscleOptions}
+          </select>
+          <select class="settings-select" id="exlib-equipment" onchange="renderExerciseLibraryList()" aria-label="Filter by equipment">
+            <option value="">All Equipment</option>
+            ${equipOptions}
+          </select>
+          <select class="settings-select" id="exlib-block" aria-label="Target workout block">
+            <option value="A">Block A (Superset)</option>
+            <option value="B">Block B (Giant Set)</option>
+            <option value="C">Block C (Circuit)</option>
+            <option value="NEW">Create New Block (D, E...)</option>
+          </select>
+        </div>
+        <div id="exlib-results" class="exlib-list"></div>
+      </div>`;
+    if(modal.dataset) modal.dataset.exlibInit = '1';
+  }
+
+  if(!_exlibEscBound) {
+    _exlibEscBound = true;
+    document.addEventListener('keydown', e => {
+      if(e.key !== 'Escape') return;
+      const fgModal = document.getElementById('form-guide-modal');
+      if(fgModal && fgModal.style.display === 'flex') return;
+      const libModal = document.getElementById('exercise-library-modal');
+      if(libModal && libModal.style.display === 'flex') {
+        e.stopImmediatePropagation();
+        closeExerciseLibraryModal();
+      }
+    });
+  }
+
+  modal.style.display = 'flex';
+  _exlibRefreshHeader('');
+  renderExerciseLibraryList();
+  const searchEl = document.getElementById('exlib-search');
+  if(searchEl && typeof searchEl.focus === 'function') {
+    try { searchEl.focus({ preventScroll: true }); } catch(_) {}
+  }
+}
+
+function closeExerciseLibraryModal() {
+  const modal = document.getElementById('exercise-library-modal');
+  if(modal) modal.style.display = 'none';
+}
+
+function renderExerciseLibraryList() {
+  const listEl = document.getElementById('exlib-results');
+  if(!listEl) return;
+  if(typeof searchExerciseLibrary !== 'function') {
+    listEl.innerHTML = '<div class="exlib-empty">Exercise Library is unavailable right now.</div>';
+    return;
+  }
+  const query = (document.getElementById('exlib-search')?.value || '').trim();
+  const muscle = document.getElementById('exlib-muscle')?.value || '';
+  const equipment = document.getElementById('exlib-equipment')?.value || '';
+  const items = searchExerciseLibrary({ query, muscle, equipment, limit: 60 });
+
+  if(!items.length) {
+    listEl.innerHTML = '<div class="exlib-empty">No exercises match those filters. Try clearing a filter or syncing the online database.</div>';
+    return;
+  }
+
+  const existingNames = new Set((customExercises || []).map(cx => String(cx.name || '').trim().toLowerCase()));
+  listEl.innerHTML = items.map(item => {
+    const primaryLabel = _exlibPrimaryLabel(item.primary);
+    const normName = String(item.name || '').trim().toLowerCase();
+    const isAdded = existingNames.has(normName);
+    const pills = [
+      item.equipment ? _exlibFormatBadge(item.equipment) : '',
+      item.level ? _exlibFormatBadge(item.level) : '',
+      item.source === 'online' ? 'Online' : 'Offline',
+    ].filter(Boolean).map(p => `<span class="exlib-pill">${escapeHtml(p)}</span>`).join('');
+    const safeId = escapeHtml(item.id);
+    const addBtn = isAdded
+      ? `<button type="button" class="btn-ghost exlib-add-btn" data-lib-id="${safeId}" disabled>✓ Added</button>`
+      : `<button type="button" class="btn-primary exlib-add-btn" data-lib-id="${safeId}" onclick="addLibraryExerciseToBlock(this.dataset.libId)">+ Add</button>`;
+    return `
+      <div class="exlib-item">
+        <div class="exlib-item-main">
+          <div class="exlib-item-title">${escapeHtml(item.name)}</div>
+          <div class="exlib-item-meta">
+            <span>${escapeHtml(primaryLabel)}</span>
+            ${pills}
+          </div>
+        </div>
+        <div class="exlib-item-actions">
+          <button type="button" class="form-chip-btn" data-lib-id="${safeId}" onclick="previewLibraryExerciseForm(this.dataset.libId)">${formTargetIcon()} Form</button>
+          ${addBtn}
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function previewLibraryExerciseForm(libId) {
+  if(!libId || typeof getExerciseLibrary !== 'function' || typeof openFormGuide !== 'function') return;
+  const item = getExerciseLibrary().find(x => x && x.id === libId);
+  if(!item) return;
+  const primaryLabel = _exlibPrimaryLabel(item.primary);
+  openFormGuide({
+    name: item.name,
+    muscle: primaryLabel,
+    tips: item.tips || '',
+    formGuide: item,
+  });
+}
+
+function addLibraryExerciseToBlock(libId, blockOverride) {
+  if(!libId || typeof getExerciseLibrary !== 'function') return null;
+  const item = getExerciseLibrary().find(x => x && x.id === libId);
+  if(!item) {
+    _exlibSetStatus('Could not find that exercise in the library.');
+    return null;
+  }
+
+  const normName = String(item.name || '').trim().toLowerCase();
+  if(customExercises.some(cx => String(cx.name || '').trim().toLowerCase() === normName)) {
+    _exlibSetStatus(`"${item.name}" is already added to your custom exercises.`);
+    return null;
+  }
+
+  const requestedBlock = blockOverride || document.getElementById('exlib-block')?.value || 'A';
+  const { targetBlock, exCode } = _allocateCustomExerciseCode(requestedBlock);
+  const primaryLabel = _exlibPrimaryLabel(item.primary);
+  const sanitized = typeof sanitizeFormGuideData === 'function'
+    ? sanitizeFormGuideData(item, item.name, primaryLabel)
+    : {
+        primary: Array.isArray(item.primary) ? item.primary.slice(0, 4) : ['abs'],
+        secondary: Array.isArray(item.secondary) ? item.secondary.slice(0, 4) : [],
+        pattern: item.pattern || 'general',
+        motionKey: item.motionKey || 'squat',
+        setup: item.setup || '',
+        eccentric: item.eccentric || '',
+        concentric: item.concentric || '',
+        mistakes: Array.isArray(item.mistakes) ? item.mistakes.slice(0, 4) : [],
+        instructions: Array.isArray(item.instructions) ? item.instructions.slice(0, 8) : [],
+        equipment: item.equipment || null,
+        force: item.force || null,
+        mechanic: item.mechanic || null,
+        level: item.level || null,
+        tips: item.tips || '',
+        source: item.source || 'offline',
+      };
+
+  let newId = Date.now();
+  if(customExercises.some(cx => cx.id === newId)) {
+    newId = Math.max(...customExercises.map(cx => Number(cx.id) || 0), newId) + 1;
+  }
+
+  const cx = {
+    id: newId,
+    code: exCode,
+    name: item.name,
+    muscle: primaryLabel,
+    tips: item.tips || item.setup || '',
+    block: targetBlock,
+    formGuide: sanitized,
+  };
+  customExercises.push(cx);
+  save('fitdash_custom_ex', customExercises);
+  _cachedFullPlanDeps = '';
+  renderCustomExercises();
+  if(document.getElementById('training-blocks-container') && typeof renderTrainingBlocks === 'function' && typeof LEVEL_CONFIG !== 'undefined') {
+    renderTrainingBlocks(LEVEL_CONFIG[trainingLevel]);
+  }
+  renderExerciseLibraryList();
+  _exlibSetStatus(`Added ${item.name} to Block ${targetBlock} (${exCode}).`);
+  return cx;
+}
+
+async function triggerExerciseDbSync(force = false) {
+  if(typeof syncOnlineExerciseDb !== 'function') {
+    _exlibSetStatus('Online exercise database sync is unavailable.');
+    return { ok: false, error: 'Online exercise database sync is unavailable.' };
+  }
+  const syncBtn = document.getElementById('exlib-sync-btn');
+  if(syncBtn) {
+    syncBtn.disabled = true;
+    syncBtn.textContent = '⏳ Syncing...';
+  }
+  _exlibSetStatus('Syncing online exercise database...');
+  let res;
+  try {
+    res = await syncOnlineExerciseDb({ force: Boolean(force) });
+    if(res && res.ok) {
+      _exlibSetStatus(`Synced! ${res.totalCount} exercises available (${res.offlineCount} offline · ${res.onlineCount} online).`);
+    } else {
+      const errMsg = (res && res.error) ? String(res.error) : 'Could not reach exercise database';
+      _exlibSetStatus(`Sync failed: ${errMsg}. Offline catalog remains available.`);
+      res = res || { ok: false, error: errMsg };
+    }
+  } catch(err) {
+    const errMsg = err && err.message ? String(err.message) : String(err || 'Sync error');
+    _exlibSetStatus(`Sync failed: ${errMsg}. Offline catalog remains available.`);
+    res = { ok: false, error: errMsg };
+  } finally {
+    if(syncBtn) syncBtn.disabled = false;
+    _exlibRefreshHeader();
+    renderExerciseLibraryList();
+  }
+  return res;
 }
 
 // ══ CARDIO ═══════════════════════════════════════════════════
