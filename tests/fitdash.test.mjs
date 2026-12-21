@@ -1704,3 +1704,423 @@ describe('Health Connect Sync Engine (js/health-sync.js)', () => {
     assert.equal(cooled.reason, 'cooldown');
   });
 });
+
+describe('Exercise DB & Form Guide Pipeline', () => {
+  function setupExercisePipeline(extraGlobals = {}) {
+    const elements = new Map();
+    const ctx = createFitDashSandbox(extraGlobals);
+    ctx.document.getElementById = (id) => elements.get(id) || null;
+    ctx.document.createElement = (tag) => {
+      const el = makeElementStub(tag);
+      return el;
+    };
+    ctx.document.body.appendChild = (el) => {
+      if (el && el.id) elements.set(el.id, el);
+      return el;
+    };
+    loadScripts(ctx, ['js/state.js', 'js/anatomy-svg.js', 'js/form-guide.js', 'js/exercise-db.js']);
+    return { ctx, elements };
+  }
+
+  function makeMockIndexedDB() {
+    const stores = new Map();
+    return {
+      _stores: stores,
+      open(name) {
+        const req = {};
+        setTimeout(() => {
+          const db = {
+            objectStoreNames: { contains: (s) => stores.has(s) },
+            createObjectStore(s) {
+              if (!stores.has(s)) stores.set(s, new Map());
+              return {};
+            },
+            transaction(storeName) {
+              if (!stores.has(storeName)) stores.set(storeName, new Map());
+              const map = stores.get(storeName);
+              const tx = {
+                objectStore() {
+                  return {
+                    get(key) {
+                      const getReq = { result: map.has(key) ? map.get(key) : undefined };
+                      setTimeout(() => {
+                        if (getReq.onsuccess) getReq.onsuccess({ target: getReq });
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return getReq;
+                    },
+                    put(val, key) {
+                      map.set(key, JSON.parse(JSON.stringify(val)));
+                      setTimeout(() => {
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return {};
+                    },
+                  };
+                },
+              };
+              return tx;
+            },
+            close() {},
+          };
+          if (req.onupgradeneeded) req.onupgradeneeded({ target: { result: db } });
+          if (req.onsuccess) req.onsuccess({ target: { result: db } });
+        }, 0);
+        return req;
+      },
+    };
+  }
+
+  it('validates OFFLINE_EXERCISES integrity (>= 60 unique entries, valid IDs, all 22 motion rigs & 22 muscles, zero image URLs)', () => {
+    const { ctx } = setupExercisePipeline();
+    const offline = JSON.parse(JSON.stringify(vm.runInContext('OFFLINE_EXERCISES', ctx)));
+    const muscleNames = JSON.parse(JSON.stringify(vm.runInContext('MUSCLE_NAMES', ctx)));
+    const formPatterns = JSON.parse(JSON.stringify(vm.runInContext('FORM_PATTERNS', ctx)));
+    const motionSpecs = JSON.parse(JSON.stringify(vm.runInContext('MOTION_SPECS', ctx)));
+
+    assert.equal(Object.keys(muscleNames).length, 22, 'Expected 22 MUSCLE_NAMES including neck and tibialis');
+    assert.equal(muscleNames.neck, 'Neck / Sternocleidomastoid');
+    assert.equal(muscleNames.tibialis, 'Tibialis Anterior');
+    assert.ok(offline.length >= 60, `Expected >= 60 offline exercises, got ${offline.length}`);
+
+    const seenIds = new Set();
+    const seenNames = new Set();
+    const coveredMotions = new Set();
+    const coveredMuscles = new Set();
+
+    for (const ex of offline) {
+      assert.ok(ex.id && typeof ex.id === 'string', 'Each offline exercise must have an id');
+      assert.ok(ex.name && typeof ex.name === 'string', 'Each offline exercise must have a name');
+      assert.equal(seenIds.has(ex.id), false, `Duplicate id: ${ex.id}`);
+      assert.equal(seenNames.has(ex.name.toLowerCase()), false, `Duplicate name: ${ex.name}`);
+      seenIds.add(ex.id);
+      seenNames.add(ex.name.toLowerCase());
+
+      assert.equal(ex.source, 'offline', `${ex.id} must have source: offline`);
+      assert.equal('images' in ex, false, `${ex.id} must not have images field`);
+      assert.ok(Array.isArray(ex.primary) && ex.primary.length >= 1 && ex.primary.length <= 4, `${ex.id} primary count`);
+      assert.ok(Array.isArray(ex.secondary) && ex.secondary.length <= 4, `${ex.id} secondary count`);
+
+      for (const m of ex.primary) {
+        assert.ok(muscleNames[m], `${ex.id} invalid primary muscle: ${m}`);
+        coveredMuscles.add(m);
+      }
+      for (const m of ex.secondary) {
+        assert.ok(muscleNames[m], `${ex.id} invalid secondary muscle: ${m}`);
+        assert.equal(ex.primary.includes(m), false, `${ex.id} secondary overlaps primary: ${m}`);
+        coveredMuscles.add(m);
+      }
+
+      assert.ok(formPatterns[ex.pattern], `${ex.id} invalid pattern: ${ex.pattern}`);
+      assert.ok(motionSpecs[ex.motionKey], `${ex.id} invalid motionKey: ${ex.motionKey}`);
+      coveredMotions.add(ex.motionKey);
+
+      assert.ok(ex.setup && ex.eccentric && ex.concentric, `${ex.id} must have 3-phase cues`);
+      assert.ok(Array.isArray(ex.mistakes) && ex.mistakes.length >= 2 && ex.mistakes.length <= 4, `${ex.id} mistakes`);
+      assert.ok(Array.isArray(ex.instructions) && ex.instructions.length >= 3 && ex.instructions.length <= 8, `${ex.id} instructions`);
+      assert.equal(typeof ex.tips, 'string');
+    }
+
+    const allMotionKeys = Object.keys(motionSpecs);
+    assert.equal(allMotionKeys.length, 22);
+    for (const mk of allMotionKeys) {
+      assert.ok(coveredMotions.has(mk), `OFFLINE_EXERCISES must cover motion rig: ${mk}`);
+    }
+    for (const m of Object.keys(muscleNames)) {
+      assert.ok(coveredMuscles.has(m), `OFFLINE_EXERCISES must cover muscle: ${m}`);
+    }
+
+    const serialized = JSON.stringify(offline);
+    assert.equal(/https?:\/\/|\.(?:jpg|jpeg|png|webp|gif)\b/i.test(serialized), false, 'OFFLINE_EXERCISES must contain zero image URLs');
+
+    const dbSrc = readFileSync(join(ROOT, 'js/exercise-db.js'), 'utf8');
+    const fgSrc = readFileSync(join(ROOT, 'js/form-guide.js'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(dbSrc), false, 'js/exercise-db.js must not use backdrop-filter');
+    assert.equal(/backdrop-filter/i.test(fgSrc), false, 'js/form-guide.js must not use backdrop-filter');
+  });
+
+  it('normalizeFreeExerciseDbItem maps free-exercise-db muscles, refines shoulders by name+force, and strips images', () => {
+    const { ctx } = setupExercisePipeline();
+
+    const squat = ctx.normalizeFreeExerciseDbItem({
+      id: 'Free_Squat_01',
+      name: 'Zercher Squat',
+      force: 'push',
+      level: 'intermediate',
+      mechanic: 'compound',
+      equipment: 'barbell',
+      primaryMuscles: ['quadriceps', 'glutes'],
+      secondaryMuscles: ['lower back', 'abdominals', 'quadriceps'],
+      instructions: ['Hold bar in elbow crooks.', 'Squat deep with upright chest.'],
+      images: ['Zercher_Squat/0.jpg', 'https://example.com/1.jpg'],
+    });
+    assert.deepEqual(Array.from(squat.primary), ['quads', 'glutes']);
+    assert.deepEqual(Array.from(squat.secondary), ['lower_back', 'abs']);
+    assert.equal('images' in squat, false, 'images property must be stripped');
+    assert.equal(JSON.stringify(squat).includes('.jpg'), false);
+    assert.equal(squat.source, 'online');
+
+    const row = ctx.normalizeFreeExerciseDbItem({
+      id: 'Seal_Row',
+      name: 'Seal Row',
+      force: 'pull',
+      level: 'intermediate',
+      mechanic: 'compound',
+      equipment: 'barbell',
+      primaryMuscles: ['middle back', 'lats'],
+      secondaryMuscles: ['shoulders', 'biceps'],
+      instructions: ['Lie face down on elevated bench.', 'Row bar to underside of bench.'],
+      images: ['Seal_Row/0.jpg'],
+    });
+    assert.deepEqual(Array.from(row.primary), ['mid_back', 'lats']);
+    assert.deepEqual(Array.from(row.secondary), ['rear_delts', 'biceps']);
+
+    const situp = ctx.normalizeFreeExerciseDbItem({
+      name: '3/4 Sit-Up',
+      force: 'pull',
+      level: 'beginner',
+      equipment: 'body only',
+      primaryMuscles: ['abdominals'],
+      secondaryMuscles: [],
+      instructions: ['Lie flat and curl up smoothly.'],
+      images: ['situp/0.jpg'],
+    });
+    assert.deepEqual(Array.from(situp.primary), ['abs']);
+    assert.equal(situp.equipment, 'bodyweight');
+    assert.equal(situp.motionKey, 'crunch');
+
+    const shoulderPush = ctx.normalizeFreeExerciseDbItem({
+      name: 'Seated Barbell Shoulder Press',
+      force: 'push',
+      primaryMuscles: ['shoulders'],
+      secondaryMuscles: ['triceps'],
+      instructions: ['Press overhead smoothly.'],
+    });
+    assert.ok(shoulderPush.primary.includes('front_delts'));
+    assert.ok(shoulderPush.primary.includes('side_delts'));
+
+    const shoulderPull = ctx.normalizeFreeExerciseDbItem({
+      name: 'Cable Rear Delt Pull',
+      force: 'pull',
+      primaryMuscles: ['shoulders'],
+      secondaryMuscles: ['traps'],
+      instructions: ['Pull toward face with elbows high.'],
+    });
+    assert.deepEqual(Array.from(shoulderPull.primary), ['rear_delts']);
+
+    const lateral = ctx.normalizeFreeExerciseDbItem({
+      name: 'Bent-Arm Lateral Raise',
+      force: 'push',
+      primaryMuscles: ['shoulders'],
+      secondaryMuscles: [],
+    });
+    assert.deepEqual(Array.from(lateral.primary), ['side_delts']);
+
+    // inferMotionKeyFromMetadata avoids blind 'squat' fallback for upper-body/core/hip moves
+    assert.equal(ctx.inferMotionKeyFromMetadata('general', 'Standing Cable Fly', ['chest'], 'push'), 'bench');
+    assert.equal(ctx.inferMotionKeyFromMetadata('general', 'Trap Shrug', ['traps'], 'pull'), 'raise');
+    assert.equal(ctx.inferMotionKeyFromMetadata('general', 'Upper Back Pull', ['mid_back', 'traps'], 'pull'), 'row');
+    assert.equal(ctx.inferMotionKeyFromMetadata('general', 'Standing Band Anti-Rotation', ['obliques'], 'static'), 'plank');
+    assert.equal(ctx.inferMotionKeyFromMetadata('abduction', 'Side Clamshell', ['abductors'], 'push'), 'bridge');
+  });
+
+  it('syncOnlineExerciseDb falls back from primary URL error to secondary URL, deduplicates preserving offline cues, and hydrates from IDB', async () => {
+    const mockIdb = makeMockIndexedDB();
+    const { ctx } = setupExercisePipeline({ indexedDB: mockIdb });
+    const urls = JSON.parse(JSON.stringify(vm.runInContext('EXERCISE_DB_URLS', ctx)));
+    const beforeOffline = ctx.findLibraryExerciseByName('Barbell Bench Press');
+    const origSetup = beforeOffline.setup;
+    const origOfflineCount = ctx.getExerciseDbStatus().offlineCount;
+
+    const requestedUrls = [];
+    const mockFetch = async (url) => {
+      requestedUrls.push(url);
+      if (url === urls[0]) {
+        return { ok: false, status: 503, async json() { return []; } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return [
+            {
+              id: 'Barbell_Bench_Press_Online',
+              name: 'Barbell Bench Press',
+              force: 'push',
+              level: 'intermediate',
+              mechanic: 'compound',
+              equipment: 'barbell',
+              primaryMuscles: ['chest'],
+              secondaryMuscles: ['shoulders', 'triceps'],
+              instructions: ['Step 1: Lie back on bench.', 'Step 2: Grip bar evenly.', 'Step 3: Unrack over shoulders.', 'Step 4: Lower to mid-chest.', 'Step 5: Press smoothly to lockout.'],
+              images: ['bench/0.jpg'],
+            },
+            {
+              id: 'Cable_Woodchop',
+              name: 'Cable Woodchop',
+              force: 'pull',
+              level: 'intermediate',
+              mechanic: 'compound',
+              equipment: 'cable',
+              primaryMuscles: ['abdominals'],
+              secondaryMuscles: ['shoulders'],
+              instructions: ['Set pulley high.', 'Rotate torso diagonally down across the body.'],
+              images: ['woodchop/0.jpg'],
+            },
+          ];
+        },
+      };
+    };
+
+    const res = await ctx.syncOnlineExerciseDb({ force: true, fetchImpl: mockFetch });
+    assert.equal(res.ok, true);
+    assert.equal(res.error, null);
+    assert.deepEqual(requestedUrls, [urls[0], urls[1]]);
+    assert.equal(res.offlineCount, origOfflineCount);
+    assert.equal(res.onlineCount, 1, 'Duplicate offline exercise must be merged rather than duplicated');
+    assert.equal(res.totalCount, origOfflineCount + 1);
+    assert.equal(typeof res.syncedAt, 'string');
+
+    const mergedBench = ctx.findLibraryExerciseByName('Barbell Bench Press');
+    assert.equal(mergedBench.source, 'offline');
+    assert.equal(mergedBench.setup, origSetup, 'Curated offline 3-phase cues must be preserved');
+    assert.equal(mergedBench.instructions.length, 5, 'Richer online instructions should enrich offline entry');
+
+    const woodchop = ctx.findLibraryExerciseByName('Cable Woodchop');
+    assert.ok(woodchop);
+    assert.equal(woodchop.source, 'online');
+    assert.equal('images' in woodchop, false);
+
+    // Fresh sandbox hydrates the cached online entry from IndexedDB without hitting the network
+    const { ctx: hydratedCtx } = setupExercisePipeline({ indexedDB: mockIdb });
+    const status = await hydratedCtx.hydrateExerciseDbFromIDB();
+    assert.equal(status.hydrated, true);
+    assert.equal(status.onlineCount, 1);
+    assert.ok(hydratedCtx.findLibraryExerciseByName('Cable Woodchop'));
+  });
+
+  it('searchExerciseLibrary filters cleanly by query, muscle, equipment, and limit', () => {
+    const { ctx } = setupExercisePipeline();
+
+    const benchHits = ctx.searchExerciseLibrary({ query: 'bench', equipment: 'barbell' });
+    assert.ok(benchHits.length >= 2);
+    assert.ok(benchHits.every(e => e.equipment === 'barbell'));
+    assert.ok(benchHits.some(e => e.name === 'Barbell Bench Press'));
+
+    const rearDeltHits = ctx.searchExerciseLibrary({ muscle: 'rear_delts' });
+    assert.ok(rearDeltHits.length >= 3);
+    assert.ok(rearDeltHits.every(e => e.primary.includes('rear_delts') || e.secondary.includes('rear_delts')));
+    assert.ok(rearDeltHits[0].primary.includes('rear_delts'), 'Primary muscle matches should rank first');
+
+    const quadDbHits = ctx.searchExerciseLibrary({ muscle: 'quadriceps', equipment: 'dumbbells', limit: 3 });
+    assert.ok(quadDbHits.length > 0 && quadDbHits.length <= 3);
+    assert.ok(quadDbHits.every(e => e.equipment === 'dumbbell'));
+    assert.ok(quadDbHits.every(e => e.primary.includes('quads') || e.secondary.includes('quads')));
+
+    const bwHits = ctx.searchExerciseLibrary({ equipment: 'body only' });
+    assert.ok(bwHits.length >= 10);
+    assert.ok(bwHits.every(e => e.equipment === 'bodyweight'));
+
+    assert.deepEqual(Array.from(ctx.searchExerciseLibrary({ muscle: 'nonexistent_muscle_xyz' })), []);
+  });
+
+  it('sanitizeFormGuideData rejects invalid muscles/rigs, buildFormGuide honors ex.formGuide & library, and openFormGuide renders safe instructions & neck/tibialis labels', () => {
+    const { ctx, elements } = setupExercisePipeline();
+
+    // sanitizeFormGuideData validation & clamping
+    const clean = ctx.sanitizeFormGuideData({
+      primary: ['invalid_muscle', 'neck', 'tibialis', 'quads', 'glutes', 'calves'],
+      secondary: ['neck', 'bogus', 'traps', 'abs', 'biceps', 'triceps', 'lats'],
+      pattern: 'not_a_pattern',
+      motionKey: 'not_a_rig',
+      equipment: 'dumbbells',
+      level: 'advanced',
+      force: 'pull',
+      mechanic: 'isolation',
+      mistakes: [
+        ['Bad 1', 'Fix 1'],
+        ['Bad 2', 'Fix 2'],
+        ['Bad 3', 'Fix 3'],
+        ['Bad 4', 'Fix 4'],
+        ['Bad 5', 'Fix 5'],
+      ],
+      instructions: Array.from({ length: 10 }, (_, i) => `  Step ${i + 1}  `),
+      source: 'ai',
+    }, 'Custom Neck Drill', '');
+
+    assert.deepEqual(Array.from(clean.primary), ['neck', 'tibialis', 'quads', 'glutes']);
+    assert.deepEqual(Array.from(clean.secondary), ['traps', 'abs', 'biceps', 'triceps']);
+    assert.equal(clean.secondary.includes('neck'), false, 'secondary must be disjoint from primary');
+    assert.ok(vm.runInContext(`Boolean(FORM_PATTERNS[${JSON.stringify(clean.pattern)}])`, ctx));
+    assert.ok(vm.runInContext(`Boolean(MOTION_SPECS[${JSON.stringify(clean.motionKey)}])`, ctx));
+    assert.equal(clean.equipment, 'dumbbell');
+    assert.equal(clean.level, 'expert');
+    assert.equal(clean.mistakes.length, 4);
+    assert.equal(clean.instructions.length, 8);
+    assert.equal(clean.source, 'ai');
+
+    // Tier 1: buildFormGuide honors ex.formGuide directly
+    const aiEx = {
+      name: 'AI Isometric Neck & Shin Drill <img src=x onerror=1>',
+      muscle: 'Neck · Tibialis',
+      formGuide: {
+        primary: ['neck', 'tibialis'],
+        secondary: ['traps'],
+        pattern: 'general',
+        motionKey: 'plank',
+        setup: 'Stand tall with wall support.',
+        eccentric: 'Lower toes slowly.',
+        concentric: 'Pull toes up and tuck chin.',
+        mistakes: [['Rushing', 'Slow down to 3s']],
+        instructions: ['Lean against a wall.', 'Lift toes & <script>alert(1)</script> brace neck.'],
+        equipment: 'bodyweight',
+        level: 'beginner',
+        force: 'static',
+        mechanic: 'isolation',
+        source: 'ai',
+      },
+    };
+    const gAi = ctx.buildFormGuide(aiEx);
+    assert.equal(gAi.motionKey, 'plank');
+    assert.equal(gAi.source, 'ai');
+    assert.deepEqual(Array.from(gAi.primary), ['neck', 'tibialis']);
+    assert.equal(gAi.instructions.length, 2);
+    assert.equal(ctx.motionKeyFor('general', aiEx.name, aiEx), 'plank');
+
+    // Tier 2: buildFormGuide matches curated library by name
+    const gLib = ctx.buildFormGuide({ name: 'Barbell Bench Press', muscle: 'Chest' });
+    assert.equal(gLib.source, 'offline');
+    assert.equal(gLib.motionKey, 'bench');
+    assert.equal(gLib.equipment, 'barbell');
+    assert.equal(gLib.level, 'intermediate');
+    assert.ok(gLib.instructions.length >= 3);
+
+    // Tier 3: fallback for unknown custom move without formGuide
+    const gFallback = ctx.buildFormGuide({ name: 'Mystery Floor Squeeze', muscle: 'Glutes' });
+    assert.equal(gFallback.source, 'fallback');
+    assert.equal(gFallback.motionKey, 'bridge');
+    assert.deepEqual(Array.from(gFallback.primary), ['glutes']);
+
+    // openFormGuide renders safe neck/tibialis labels, metadata badges, and escaped <ol class="fg-steps">
+    ctx.openFormGuide(aiEx);
+    const modal = elements.get('form-guide-modal');
+    assert.ok(modal, 'Expected form-guide-modal to be created');
+    assert.ok(modal.innerHTML.includes('Neck / Sternocleidomastoid'), 'Legend must render neck label');
+    assert.ok(modal.innerHTML.includes('Tibialis Anterior'), 'Legend must render tibialis label');
+    assert.equal(modal.innerHTML.includes('undefined'), false, 'Modal HTML must never render undefined');
+    assert.ok(modal.innerHTML.includes('<ol class="fg-steps"'), 'Expected <ol class="fg-steps"> instructions list');
+    assert.ok(modal.innerHTML.includes('Step-by-Step Instructions'));
+    assert.ok(modal.innerHTML.includes('>Bodyweight<'));
+    assert.ok(modal.innerHTML.includes('>Beginner<'));
+    assert.ok(modal.innerHTML.includes('>AI<'));
+    assert.equal(modal.innerHTML.includes('<script>'), false, 'Dynamic instructions must be HTML-escaped');
+    assert.equal(modal.innerHTML.includes('<img src=x'), false, 'Exercise name must be HTML-escaped');
+
+    // Library exercise renders Library badge and instructions too
+    ctx.openFormGuide({ name: 'Tibialis Raise' });
+    assert.ok(modal.innerHTML.includes('Tibialis Anterior'));
+    assert.ok(modal.innerHTML.includes('>Library<'));
+    assert.ok(modal.innerHTML.includes('<ol class="fg-steps"'));
+    assert.equal(modal.innerHTML.includes('undefined'), false);
+  });
+});

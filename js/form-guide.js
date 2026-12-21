@@ -6,6 +6,7 @@ const MUSCLE_NAMES = {
   lats:'Lats', mid_back:'Mid Back / Rhomboids', lower_back:'Lower Back / Erectors', biceps:'Biceps', triceps:'Triceps',
   forearms:'Forearms / Grip', abs:'Abs / Core', obliques:'Obliques', quads:'Quads', hamstrings:'Hamstrings',
   glutes:'Glutes', adductors:'Adductors', abductors:'Glute Med / Abductors', calves:'Calves', serratus:'Serratus Anterior',
+  neck:'Neck / Sternocleidomastoid', tibialis:'Tibialis Anterior',
 };
 
 const MUSCLE_ALIASES = [
@@ -15,7 +16,7 @@ const MUSCLE_ALIASES = [
   [/lower back|erector/, ['lower_back']], [/bicep|brachialis/, ['biceps']], [/tricep/, ['triceps']], [/forearm|grip/, ['forearms']],
   [/core|\babs?\b|abdominal/, ['abs']], [/oblique/, ['obliques']], [/quad/, ['quads']], [/hamstring/, ['hamstrings']],
   [/glute(?!.*med)|glutes/, ['glutes']], [/adductor|inner thigh/, ['adductors']], [/abductor|outer hip|glute med/, ['abductors']],
-  [/calf|calves|gastrocnemius|soleus/, ['calves']],
+  [/calf|calves|gastrocnemius|soleus/, ['calves']], [/\bneck\b|sternocleidomastoid/, ['neck']], [/tibialis|\bshins?\b/, ['tibialis']],
 ];
 
 // [bad, fix] pairs keep the mistakes list short and scannable.
@@ -154,17 +155,97 @@ function isBodyweightMove(name) {
   return /bodyweight|push-?up|pull-?up|chin-?up|plank|dead bug|inverted|pike|chair dip|bench dip|y-t|hollow|single-leg|towel/i.test(String(name || ''));
 }
 
-function buildFormGuide(ex) {
-  const key = classifyMovement(ex.name, ex.muscle);
-  const pat = FORM_PATTERNS[key] || FORM_PATTERNS.general;
-  const fromText = musclesFromText(ex.muscle);
-  const primary = fromText.length ? fromText.slice(0, 4) : (pat.primary.length ? pat.primary : ['abs']);
-  const secondary = [...pat.primary, ...pat.secondary].filter((m, i, a) => !primary.includes(m) && a.indexOf(m) === i).slice(0, 4);
+function _progressiveEffortCue(key, name, equipment) {
   const compound = ['squat', 'lunge', 'hinge', 'bridge', 'hpush', 'vpush', 'hpull', 'vpull'].includes(key);
-  const cue = isBodyweightMove(ex.name)
+  const isBw = equipment === 'bodyweight' || isBodyweightMove(name);
+  return isBw
     ? 'Target 1–2 reps shy of muscular failure (RIR 1–2) with strict control. When you beat the top of the rep range, add +1–2 reps, a slower 3 s lowering, or a loaded backpack next session.'
     : `Target 1–2 reps shy of muscular failure (RIR 1–2) with strict control before adding ${compound ? '+2.5 kg' : '+1–2 kg'} or +1 rep next session.`;
-  return { key, label: pat.label, primary, secondary, setup: pat.setup, eccentric: pat.eccentric, concentric: pat.concentric, mistakes: pat.mistakes, cue };
+}
+
+function _buildGuideFromStructured(fg, item) {
+  const key = (fg.pattern && FORM_PATTERNS[fg.pattern]) ? fg.pattern : classifyMovement(item.name, item.muscle);
+  const pat = FORM_PATTERNS[key] || FORM_PATTERNS.general;
+  const primary = Array.isArray(fg.primary) && fg.primary.length
+    ? fg.primary.filter(m => Boolean(MUSCLE_NAMES[m])).slice(0, 4)
+    : (pat.primary.length ? pat.primary.slice(0, 4) : ['abs']);
+  const finalPrimary = primary.length ? primary : ['abs'];
+  const secondary = Array.isArray(fg.secondary)
+    ? fg.secondary.filter((m, i, a) => Boolean(MUSCLE_NAMES[m]) && !finalPrimary.includes(m) && a.indexOf(m) === i).slice(0, 4)
+    : [];
+  const motionKey = (fg.motionKey && MOTION_SPECS[fg.motionKey])
+    ? fg.motionKey
+    : motionKeyFor(key, item.name, { ...item, primary: finalPrimary, force: fg.force || null, formGuide: fg });
+  const equipment = fg.equipment || null;
+  return {
+    key,
+    motionKey,
+    label: pat.label,
+    primary: finalPrimary,
+    secondary,
+    setup: fg.setup || pat.setup,
+    eccentric: fg.eccentric || pat.eccentric,
+    concentric: fg.concentric || pat.concentric,
+    mistakes: Array.isArray(fg.mistakes) && fg.mistakes.length ? fg.mistakes : pat.mistakes,
+    cue: _progressiveEffortCue(key, item.name, equipment),
+    instructions: Array.isArray(fg.instructions) ? fg.instructions.slice(0, 8) : [],
+    equipment,
+    level: fg.level || null,
+    force: fg.force || null,
+    mechanic: fg.mechanic || null,
+    source: fg.source || 'custom',
+  };
+}
+
+function buildFormGuide(ex) {
+  const item = ex && typeof ex === 'object' ? ex : {};
+
+  // 1. Structured custom / AI formGuide metadata attached directly to the exercise
+  if(item.formGuide && typeof item.formGuide === 'object' && !Array.isArray(item.formGuide)) {
+    const fg = typeof sanitizeFormGuideData === 'function'
+      ? sanitizeFormGuideData(item.formGuide, item.name, item.muscle)
+      : item.formGuide;
+    if(fg) return _buildGuideFromStructured(fg, item);
+  }
+
+  // 2. Curated offline / synced online Exercise Library lookup by exercise name
+  if(typeof findLibraryExerciseByName === 'function' && item.name) {
+    const lib = findLibraryExerciseByName(item.name);
+    if(lib) {
+      const fg = typeof sanitizeFormGuideData === 'function'
+        ? sanitizeFormGuideData(lib, item.name, item.muscle)
+        : lib;
+      if(fg) return _buildGuideFromStructured({ ...fg, source: fg.source || lib.source || 'offline' }, item);
+    }
+  }
+
+  // 3. Existing regex movement classifier + musclesFromText fallback
+  const key = classifyMovement(item.name, item.muscle);
+  const pat = FORM_PATTERNS[key] || FORM_PATTERNS.general;
+  const fromText = musclesFromText(item.muscle);
+  const primary = fromText.length ? fromText.slice(0, 4) : (pat.primary.length ? pat.primary.slice(0, 4) : ['abs']);
+  const secondary = [...pat.primary, ...pat.secondary].filter((m, i, a) => !primary.includes(m) && a.indexOf(m) === i).slice(0, 4);
+  const equipRaw = Array.isArray(item.equip) ? item.equip[0] : (typeof item.equip === 'string' ? item.equip : null);
+  const equipment = equipRaw && typeof normalizeEquipment === 'function' ? normalizeEquipment(equipRaw) : (equipRaw || null);
+  const motionKey = motionKeyFor(key, item.name, { ...item, primary });
+  return {
+    key,
+    motionKey,
+    label: pat.label,
+    primary,
+    secondary,
+    setup: pat.setup,
+    eccentric: pat.eccentric,
+    concentric: pat.concentric,
+    mistakes: pat.mistakes,
+    cue: _progressiveEffortCue(key, item.name, equipment),
+    instructions: [],
+    equipment,
+    level: null,
+    force: null,
+    mechanic: null,
+    source: 'fallback',
+  };
 }
 
 // ── Muscle map: true anatomical paths live in js/anatomy-svg.js ──
@@ -326,8 +407,11 @@ const MOTION_SPECS = {
     arcs:[['P','K','A','knee']], track:'A', fo:[0,18] },
 };
 
-function motionKeyFor(key, name) {
-  const n = String(name || '').toLowerCase();
+function motionKeyFor(key, name, ex) {
+  if(ex && ex.formGuide && typeof ex.formGuide.motionKey === 'string' && MOTION_SPECS[ex.formGuide.motionKey]) {
+    return ex.formGuide.motionKey;
+  }
+  const n = String(name || (ex && ex.name) || '').toLowerCase();
   if(key === 'hpush') return /push-?up|press-?up/.test(n) ? 'pushup' : /incline/.test(n) ? 'incline' : 'bench';
   if(key === 'vpush') return /incline/.test(n) ? 'incline' : 'ohp';
   if(key === 'core' && /hollow/.test(n)) return 'hollow';
@@ -335,15 +419,25 @@ function motionKeyFor(key, name) {
   if(key === 'core') return /crunch|sit-?up|v-?up|jackknife/.test(n) ? 'crunch' : 'plank';
   if(key === 'triceps') return /pushdown|press-?down/.test(n) ? 'pushdown' : 'overhead';
   if(key === 'legmachine') return /curl/.test(n) ? 'legcurl' : 'legext';
-  return { hpull:'row', reardelt:'row', vpull:'pullup', pullover:'pullup', lateral:'raise', curl:'curl', dip:'dip', calf:'calf',
-    bridge:'bridge', lunge:'lunge', hinge:'hinge', squat:'squat' }[key] || 'squat';
+  const direct = { hpull:'row', reardelt:'row', vpull:'pullup', pullover:'pullup', lateral:'raise', curl:'curl', dip:'dip', calf:'calf',
+    bridge:'bridge', lunge:'lunge', hinge:'hinge', squat:'squat' }[key];
+  if(direct) return direct;
+  if(typeof inferMotionKeyFromMetadata === 'function') {
+    const pri = Array.isArray(ex && ex.primary)
+      ? ex.primary
+      : (ex && ex.formGuide && Array.isArray(ex.formGuide.primary) ? ex.formGuide.primary : musclesFromText(ex && ex.muscle));
+    const force = (ex && ex.force) || (ex && ex.formGuide && ex.formGuide.force) || null;
+    const inferred = inferMotionKeyFromMetadata(key, name || (ex && ex.name) || '', pri, force);
+    if(MOTION_SPECS[inferred]) return inferred;
+  }
+  return 'squat';
 }
 function motionSpec(mkey) { return MOTION_SPECS[mkey] || MOTION_SPECS.squat; }
 
 const MOTION_SEG_MUSCLES = {
-  torsoU:['chest','lats','mid_back','traps','serratus'], torsoL:['abs','obliques','lower_back'],
+  neck:['neck'], torsoU:['chest','lats','mid_back','traps','serratus'], torsoL:['abs','obliques','lower_back'],
   arm:['front_delts','side_delts','rear_delts','biceps','triceps'], fore:['forearms'],
-  thigh:['quads','hamstrings','glutes','adductors','abductors'], shin:['calves'],
+  thigh:['quads','hamstrings','glutes','adductors','abductors'], shin:['calves','tibialis'],
 };
 
 function jointAngle(a, b, c) {
@@ -493,7 +587,7 @@ function playMotionPhase(phase, secs) {
 const FG_ICON = (() => {
   const s = (body, cls = '') => `<svg class="fg-ic ${cls}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
   return {
-    target: formTargetIcon(),
+    target: typeof formTargetIcon === 'function' ? formTargetIcon() : s('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>'),
     setup: s('<path d="M12 9a3 3 0 1 0 0.01 0"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
     down: s('<path d="M12 4v14M6 12l6 6 6-6"/>'), up: s('<path d="M12 20V6M6 12l6-6 6 6"/>'),
     bulb: s('<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>'),
@@ -507,10 +601,19 @@ const FG_ICON = (() => {
 // ── Modal ──
 let formGuideCtx = null;
 
+function _formatFormMetaBadge(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if(!s) return '';
+  if(s === 'ez-bar') return 'EZ-Bar';
+  if(s === 'pullup_bar') return 'Pull-Up Bar';
+  return s.replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
 function openFormGuide(ex) {
   if(!ex || !ex.name) return;
   const g = buildFormGuide(ex);
-  const mkey = motionKeyFor(g.key, ex.name);
+  const fallbackMkey = motionKeyFor(g.key, ex.name, ex);
+  const mkey = (g.motionKey && MOTION_SPECS[g.motionKey]) ? g.motionKey : fallbackMkey;
   let modal = document.getElementById('form-guide-modal');
   if(!modal) {
     modal = document.createElement('div');
@@ -522,16 +625,27 @@ function openFormGuide(ex) {
   const phases = [
     [FG_ICON.setup, 'Setup & Bracing', g.setup, 2], [FG_ICON.down, 'Eccentric (The Stretch)', g.eccentric, 3], [FG_ICON.up, 'Concentric (The Drive)', g.concentric, 1.5],
   ];
+  const sourceBadge = (g.source === 'offline' || g.source === 'online' || g.source === 'library')
+    ? 'Library'
+    : (g.source === 'ai' ? 'AI' : '');
+  const metaBadges = [
+    g.equipment ? _formatFormMetaBadge(g.equipment) : '',
+    g.level ? _formatFormMetaBadge(g.level) : '',
+    sourceBadge,
+  ].filter(Boolean);
+  const coachTip = ex.tips || (ex.formGuide && typeof ex.formGuide.tips === 'string' ? ex.formGuide.tips : '');
+  const steps = Array.isArray(g.instructions) ? g.instructions.filter(Boolean) : [];
   modal.innerHTML = `
     <div class="swap-dialog form-dialog" role="dialog" aria-modal="true" aria-labelledby="fg-title">
       <button class="swap-close" onclick="closeFormGuide()" aria-label="Close">${FG_ICON.close}</button>
       <div class="fg-kicker">${FG_ICON.target} Form &amp; Biomechanics Studio · ${escapeHtml(g.label)}</div>
       <h3 id="fg-title" style="margin:2px 0 6px">${escapeHtml(ex.name)}</h3>
       ${ex.muscle ? `<div style="font-size:12px;color:var(--muted);margin-bottom:8px">${FG_ICON.target} ${escapeHtml(String(ex.muscle).replace(/^[^A-Za-z]+/, ''))}</div>` : ''}
+      ${metaBadges.length ? `<div class="fg-meta" style="display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px">${metaBadges.map(b => `<span class="fg-badge" style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--card2);border:1px solid var(--border);color:var(--muted2)">${escapeHtml(b)}</span>`).join('')}</div>` : ''}
       <div class="fg-visual"><div class="fg-panel"><div class="fg-panel-title"><span>Live biomechanics</span><span class="fg-phase-now" id="fg-phase-now">1 · Setup</span></div>${motionSvg(mkey, g.primary, g.secondary, ex.name)}</div><div class="fg-panel"><div class="fg-panel-title"><span>Muscle activation</span><span>Anterior · Posterior</span></div><div class="fg-map">${muscleMapSvg(g.primary, g.secondary)}</div></div></div>
       <div class="fg-legend">
-        <span><i class="fg-dot fg-dot-primary"></i>Primary: ${g.primary.map(m => escapeHtml(MUSCLE_NAMES[m])).join(', ')}</span>
-        ${g.secondary.length ? `<span><i class="fg-dot fg-dot-secondary"></i>Secondary / stabilisers: ${g.secondary.map(m => escapeHtml(MUSCLE_NAMES[m])).join(', ')}</span>` : ''}
+        <span><i class="fg-dot fg-dot-primary"></i>Primary: ${g.primary.map(m => escapeHtml(MUSCLE_NAMES[m] || m)).join(', ')}</span>
+        ${g.secondary.length ? `<span><i class="fg-dot fg-dot-secondary"></i>Secondary / stabilisers: ${g.secondary.map(m => escapeHtml(MUSCLE_NAMES[m] || m)).join(', ')}</span>` : ''}
       </div>
       <div class="fg-section-title">3-Phase Execution <button class="btn-ghost fg-play" id="fg-play" onclick="toggleFormGuidePlay()" aria-pressed="false">${FG_ICON.play} Play tempo</button></div>
       <div class="fg-phases" role="tablist">
@@ -543,17 +657,19 @@ function openFormGuide(ex) {
           <div class="fg-phase-text">${escapeHtml(text)}</div>
           <div class="fg-tempo"><div class="fg-tempo-fill"></div></div>
         </div>`).join('')}
-      ${ex.tips ? `<div class="fg-cue">${FG_ICON.bulb} <strong>Coach cue:</strong> ${escapeHtml(ex.tips)}</div>` : ''}
+      ${coachTip ? `<div class="fg-cue">${FG_ICON.bulb} <strong>Coach cue:</strong> ${escapeHtml(coachTip)}</div>` : ''}
+      ${steps.length ? `<div class="fg-section-title"><span>Step-by-Step Instructions</span></div><ol class="fg-steps" style="margin:0 0 8px;padding-left:20px;font-size:13px;line-height:1.55;color:var(--muted2)">${steps.map(step => `<li style="margin-bottom:4px">${escapeHtml(step)}</li>`).join('')}</ol>` : ''}
       <div class="fg-section-title"><span>${FG_ICON.warn} Common Mistakes vs. Pro Fixes</span></div>
       <ul class="fg-mistakes">${g.mistakes.map(([bad, fix]) => `<li><span class="fg-bad">${FG_ICON.x} ${escapeHtml(bad)}</span> ${FG_ICON.arrow} <span class="fg-fix">${FG_ICON.check} ${escapeHtml(fix)}</span></li>`).join('')}</ul>
       <div class="fg-section-title"><span>${FG_ICON.trend} Progressive Effort Cue</span></div>
       <div class="fg-progress">${escapeHtml(g.cue)}</div>
     </div>`;
   modal.style.display = 'flex';
-  if(formGuideCtx) { clearTimeout(formGuideCtx.timer); cancelAnimationFrame(formGuideCtx.raf); }
+  if(formGuideCtx) { clearTimeout(formGuideCtx.timer); if(typeof cancelAnimationFrame === 'function') cancelAnimationFrame(formGuideCtx.raf); }
   formGuideCtx = { phase: 0, timer: null, playing: false, key: g.key, motionKey: mkey, q: motionSpec(mkey).poses[0], raf: 0 };
   drawMotionPose(modal.querySelector('.fg-motion'), formGuideCtx.q, motionSpec(mkey), null);
-  modal.querySelector('.swap-close').focus();
+  const closeBtn = modal.querySelector('.swap-close');
+  if(closeBtn) closeBtn.focus();
 }
 
 function selectFormPhase(i) {
