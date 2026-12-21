@@ -141,7 +141,7 @@
     </div>
     <div class="dash-quick" id="dash-quick-recovery" style="display:none;background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:8px">
       <div style="display:flex;align-items:center;margin-bottom:10px">
-        <div class="dash-quick-icon" style="background:rgba(76,175,80,0.15);color:#4CAF50">🧘</div>
+        <div class="dash-quick-icon green">🧘</div>
         <div class="dash-quick-body">
           <div class="dash-quick-title">Active Recovery Day</div>
           <div class="dash-quick-sub">Mobility & Yoga to recharge</div>
@@ -149,14 +149,14 @@
       </div>
       <div style="display:flex;gap:10px;overflow-x:auto;padding-bottom:5px">
         <div class="dash-quick" style="min-width:180px;margin-top:0" onclick="openRecoveryRoutine('mobility', 0)">
-          <div class="dash-quick-icon" style="background:rgba(76,175,80,0.2);color:#4CAF50">🧘</div>
+          <div class="dash-quick-icon green">🧘</div>
           <div class="dash-quick-body">
             <div class="dash-quick-title" style="font-size:12px">5 Min Morning Mobility</div>
             <div class="dash-quick-sub" style="font-size:10px">Guided timer · offline</div>
           </div>
         </div>
         <div class="dash-quick" style="min-width:180px;margin-top:0" onclick="openRecoveryRoutine('stretch', 0)">
-          <div class="dash-quick-icon" style="background:rgba(76,175,80,0.2);color:#4CAF50">🦵</div>
+          <div class="dash-quick-icon green">🦵</div>
           <div class="dash-quick-body">
             <div class="dash-quick-title" style="font-size:12px">8 Min Hips &amp; Hamstrings</div>
             <div class="dash-quick-sub" style="font-size:10px">Guided timer · offline</div>
@@ -284,23 +284,58 @@
       </div>
     </div>
   </div>
-  <!-- Calorie Tracker -->
+  <!-- Nutrition Today Summary -->
   <div style="margin-top:20px">
-    <div class="section-title">Today's Calories</div>
-    <div class="card" style="padding:18px">
+    <div class="dash-section-title">🍽️ Nutrition Today</div>
+    <div class="card dash-nut-card" id="dash-nutrition-summary"></div>
+  </div>
+</div>
+
+<!-- ══ NUTRITION ══════════════════════════════════════════════ -->
+<div id="page-nutrition" class="page" role="main" aria-label="Nutrition">
+  <div class="page-head-row" style="margin-bottom:12px">
+    <div class="page-head-text">
+      <div class="page-head-title" style="margin-bottom:4px">Nutrition</div>
+      <div style="font-size:13px;color:var(--muted)">Log daily meals offline, explore high-volume recipes, or build custom dishes</div>
+    </div>
+    <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Nutrition">✨ Ask AI</button>
+  </div>
+
+  <div id="nut-summary-bar" class="nut-summary-bar">
+    <div id="nut-summary-text" class="nut-summary-text"></div>
+    <button type="button" id="nut-ai-status-pill" class="nut-ai-pill" onclick="openAISettings()"></button>
+  </div>
+
+  <div id="nut-subtabs" class="nut-subtabs" role="tablist" aria-label="Nutrition sections">
+    <button type="button" role="tab" id="nut-tab-btn-log" class="nut-tab-btn active" aria-selected="true" aria-controls="nut-tab-log" onclick="switchNutritionTab('log')">🍽️ Log Today</button>
+    <button type="button" role="tab" id="nut-tab-btn-recipes" class="nut-tab-btn" aria-selected="false" aria-controls="nut-tab-recipes" onclick="switchNutritionTab('recipes')">🥗 Recipes &amp; Plans</button>
+    <button type="button" role="tab" id="nut-tab-btn-builder" class="nut-tab-btn" aria-selected="false" aria-controls="nut-tab-builder" onclick="switchNutritionTab('builder')">🍳 Dish Builder</button>
+  </div>
+
+  <!-- Sub-Tab 1: Log Today -->
+  <div id="nut-tab-log" class="nut-panel" role="tabpanel" aria-labelledby="nut-tab-btn-log">
+    <div class="card">
+      <div class="nut-card-head">
+        <div class="section-title" style="margin-bottom:4px">Add Food</div>
+        <div class="nut-card-sub">Search offline foods, scan a barcode, or quick-log what you ate.</div>
+      </div>
+      <div class="food-db-bar">
+        <button type="button" class="btn-primary" id="open-food-search-btn" onclick="openFoodSearchModal()">🔎 Search Foods &amp; Barcode</button>
+      </div>
       <div class="food-entry-row" style="display:flex;gap:8px;margin-bottom:12px">
         <input type="text" id="food-name-input" placeholder="What did you eat? e.g. 2 parathas, no oil" style="background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:var(--radius-sm);padding:9px 12px;font-size:13px;outline:none">
-        <button class="btn-ghost" onclick="startVoiceFoodInput()" title="Speak food name">🎙️</button>
+        <button type="button" class="btn-ghost" onclick="startVoiceFoodInput()" title="Speak food name" aria-label="Speak food name">🎙️</button>
         <input type="number" id="food-grams-input" placeholder="g (opt.)" title="Grams (optional — AI estimates the portion if left empty)" min="1" style="background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:var(--radius-sm);padding:9px 12px;font-size:13px;outline:none">
-        <button class="btn-ghost" id="food-log-btn" onclick="logQuickFood()">+ Log</button>
+        <button type="button" class="btn-ghost" id="food-log-btn" onclick="logQuickFood()">+ Log</button>
       </div>
-      <div class="food-db-bar"><button type="button" class="btn-ghost" id="open-food-search-btn" onclick="openFoodSearchModal()">🔎 Search Foods &amp; Barcode</button></div>
+      <div id="quick-food-picker"></div>
+      <div class="nut-tool-divider"><span>More tools &amp; optional AI</span></div>
       <div class="cal-ai-actions">
-        <button class="btn-ghost" onclick="askAIToCount()">🤖 Count calories + macros</button>
-        <button class="btn-ghost" onclick="toggleLabelForm()">🏷️ Scan Label</button>
-        <button class="btn-ghost" onclick="suggestFoodSubstitution()">🔄 AI Substitution</button>
+        <button type="button" class="btn-ghost" onclick="toggleLabelForm()">🏷️ Nutrition Label</button>
+        <button type="button" class="btn-ghost" onclick="askAIToCount()">✨ Estimate with AI</button>
+        <button type="button" class="btn-ghost" onclick="suggestFoodSubstitution()">🔄 Healthier Swap (AI)</button>
       </div>
-      <div id="quick-food-picker" style="margin-bottom:16px"></div>
+      <div id="nut-log-ai-hint" class="nut-ai-hint"></div>
       <div id="label-form" class="label-form">
         <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:10px">Branded Product — Nutrition Label</div>
         <div class="label-form-row">
@@ -324,88 +359,104 @@
           <span id="label-photo-status" style="font-size:11px;color:var(--muted)">Gemini can read a clear nutrition-label photo.</span>
         </div>
         <div style="display:flex;gap:8px;margin-top:6px">
-          <button class="btn-red" onclick="logBrandedProduct()" style="flex:1">Log Product</button>
-          <button class="btn-ghost" onclick="toggleLabelForm()" style="color:var(--muted)">Cancel</button>
+          <button type="button" class="btn-red" onclick="logBrandedProduct()" style="flex:1">Log Product</button>
+          <button type="button" class="btn-ghost" onclick="toggleLabelForm()" style="color:var(--muted)">Cancel</button>
         </div>
       </div>
-      <div id="ingredient-builder" style="margin-bottom:16px"></div>
+    </div>
+
+    <div class="card">
+      <div class="nut-card-head">
+        <div class="section-title" style="margin-bottom:0">Today's Summary &amp; Log</div>
+      </div>
       <div id="cal-tracker-content"></div>
     </div>
   </div>
-</div>
 
-<!-- ══ NUTRITION ══════════════════════════════════════════════ -->
-<div id="page-nutrition" class="page" role="main" aria-label="Nutrition">
-  <div class="page-head-row" style="margin-bottom:4px">
-    <div class="page-head-text">
-      <div class="page-head-title" style="margin-bottom:4px">Nutrition</div>
-      <div style="font-size:13px;color:var(--muted)">Reprix High-Volume Satiety Principle: more food, fibre and protein per calorie</div>
+  <!-- Sub-Tab 2: Recipes & Plans -->
+  <div id="nut-tab-recipes" class="nut-panel" role="tabpanel" aria-labelledby="nut-tab-btn-recipes" hidden>
+    <div class="hv-actions">
+      <button type="button" class="btn-primary" id="open-mealdb-explorer-btn" onclick="openMealDbExplorerModal()">🌍 Explore World Recipes</button>
+      <button type="button" class="btn-secondary" id="hv-ai-btn" onclick="generateHVMealAI()">✨ Generate High-Volume Meal (AI)</button>
     </div>
-    <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Nutrition">✨ Ask AI</button>
-  </div>
+    <div id="hv-ai-status" class="hv-ai-status" aria-live="polite"></div>
+    <div id="hv-ai-result"></div>
 
-  <div class="card hv-filter-card" id="hv-filters" role="group" aria-label="Diet personalization filters"></div>
-
-  <div class="hv-actions">
-    <button class="btn-red" id="hv-ai-btn" onclick="generateHVMealAI()">🤖 Generate Custom High-Volume Meal with AI</button>
-    <button type="button" class="btn-primary" id="open-mealdb-explorer-btn" onclick="openMealDbExplorerModal()">🌍 Explore Recipes</button>
-    <button class="btn-ghost" onclick="openDishBuilderFromNutrition()" style="font-size:13px;min-height:36px">🍽️ Open Dish Builder</button>
-  </div>
-  <div id="hv-ai-status" class="hv-ai-status" aria-live="polite"></div>
-  <div id="hv-ai-result"></div>
-
-  <div class="plan-toggle" style="margin:14px 0 18px">
-    <button class="plan-btn active" onclick="switchPlan('hv')" id="btn-hv">🥗 Recipe Engine</button>
-    <button class="plan-btn" onclick="switchPlan('ai')" id="btn-ai">🤖 My AI Plan</button>
-  </div>
-
-  <div id="plan-hv">
-    <div class="hv-principle">
-      <strong>🥗 High-Volume Satiety Principle:</strong> build every plate around lean protein and a big pile of low-calorie vegetables, then add a measured portion of rice, ruti or oats. You eat more food, stay full longer and still hit your calories. Every recipe below has a <strong style="color:var(--green)">Volume Swap</strong> you can use anywhere.
+    <div class="plan-toggle" style="margin:14px 0 16px">
+      <button type="button" class="plan-btn active" onclick="switchPlan('hv')" id="btn-hv">🥗 High-Volume Recipes</button>
+      <button type="button" class="plan-btn" onclick="switchPlan('ai')" id="btn-ai">🤖 My AI Meal Plan</button>
     </div>
-    <div id="hv-recipes"></div>
+
+    <div id="plan-hv">
+      <div class="hv-principle">
+        <strong>🥗 High-Volume Satiety Principle:</strong> build every plate around lean protein and a big pile of low-calorie vegetables, then add a measured portion of rice, ruti or oats. Every recipe below includes a <strong style="color:var(--green)">Volume Swap</strong> you can use anywhere.
+      </div>
+      <details id="hv-filters-wrap" class="nut-collapse">
+        <summary id="hv-filters-summary">🎛️ Filter Recipes (Region, Diet, Budget, Prep)</summary>
+        <div class="hv-filter-inner" id="hv-filters" role="group" aria-label="Diet personalization filters"></div>
+      </details>
+      <div id="hv-recipes"></div>
+    </div>
+
+    <div id="plan-ai" style="display:none">
+      <div id="plan-ai-content"></div>
+      <div class="saved-plans-section" style="margin-top:20px">
+        <div class="section-title" style="margin-bottom:4px">📚 Saved AI Plans</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Plans you save from the AI Coach stay on this device, so they work offline in the gym.</div>
+        <div class="saved-ai-plans" data-plan-type="meal"></div>
+      </div>
+    </div>
+
+    <details id="satiety-tips-wrap" class="nut-collapse" style="margin-top:16px">
+      <summary>💡 Satiety &amp; Low-Oil Tips</summary>
+      <div class="nut-collapse-body">
+        <div class="diet-tip"><strong>Protein + volume first:</strong> fill half the plate with vegetables (lau, cabbage, cauliflower, shak, salad), a quarter with lean protein, then add rice, ruti or potato to fit your calories.</div>
+        <div class="diet-tip"><strong>Track the trend, not the day:</strong> weigh in most mornings and compare weekly averages. Losing 0.25–1% of body weight per week on a cut is on track; if you're losing faster, add a little food.</div>
+        <div class="diet-tip"><strong>Cook low-oil:</strong> 1 tsp of oil is ~45 kcal. Measure it, steam or bhuna with a splash of water, and use non-stick pans or an air fryer.</div>
+        <div class="diet-tip"><strong>Smart extras:</strong> plain strained doi, clear dal soup, cucumber-tomato salad, muri, guava, papaya and black tea or coffee add volume for very few calories.</div>
+      </div>
+    </details>
   </div>
 
-  <div id="plan-ai" style="display:none">
-    <div id="plan-ai-content"></div>
-  </div>
-  <div class="card" style="padding:18px;margin-bottom:20px">
-    <div class="section-title" style="margin-bottom:4px">🍳 Custom Dish Studio</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Describe your ingredients, portions, cooking preferences, budget, or local foods. AI will create an editable recipe with nutrition and cooking steps.</div>
-    <div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;margin-bottom:12px;font-size:12px;line-height:1.55">
-      <strong style="color:var(--text)">How to get the result you want</strong>
-      <div style="margin-top:6px;color:var(--muted2)">1. Give the dish name or main ingredients.</div>
-      <div style="color:var(--muted2)">2. State servings and a calorie or protein target.</div>
-      <div style="color:var(--muted2)">3. Add preferences such as Bangladeshi style, low oil, vegetarian, spicy, budget-friendly, or available equipment.</div>
-      <div style="color:var(--muted2)">4. Review the ingredients, macros, and cooking steps before saving.</div>
-      <button class="btn-ghost" onclick="toggleDishExample()" aria-expanded="false" aria-controls="custom-dish-example" style="margin-top:8px;font-size:12px;padding:4px 8px" title="Show example">ⓘ Example</button>
-      <div id="custom-dish-example" hidden style="margin-top:8px;color:var(--blue)">“Make 2 servings of low-oil Bangladeshi chicken khichuri, under 450 calories each, at least 30g protein, using rice, dal, chicken, and vegetables.”</div>
+  <!-- Sub-Tab 3: Dish Builder -->
+  <div id="nut-tab-builder" class="nut-panel" role="tabpanel" aria-labelledby="nut-tab-btn-builder" hidden>
+    <div class="card">
+      <div class="nut-card-head">
+        <div class="section-title" style="margin-bottom:4px">🥣 Build by Ingredients — Offline-First</div>
+        <div class="nut-card-sub">Pick local or custom ingredients for instant macro math without an AI key.</div>
+      </div>
+      <div id="ingredient-builder"></div>
     </div>
-    <div class="settings-row">
-      <input class="settings-input" id="custom-dish-name" placeholder="Dish name or idea">
-      <input class="settings-input" id="custom-dish-servings" type="number" min="1" value="1" placeholder="Servings">
-    </div>
-    <textarea class="settings-input" id="custom-dish-info" rows="4" placeholder="Ingredients and preferences: chicken, rice, vegetables, low oil, Bangladeshi style, under 500 calories..."></textarea>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
-      <button class="btn-red" onclick="generateCustomDish()">🤖 Create Custom Dish</button>
-      <span id="custom-dish-status" style="font-size:12px;color:var(--muted)"></span>
-    </div>
-    <div id="custom-dish-result" style="margin-top:14px"></div>
-    <div id="saved-custom-dishes" style="margin-top:14px"></div>
-  </div>
 
-  <div class="saved-plans-section" style="margin-top:24px">
-    <div class="section-title" style="margin-bottom:4px">📚 Saved AI Plans</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:12px">Plans you save from the AI Coach stay on this device, so they work offline in the gym.</div>
-    <div class="saved-ai-plans" data-plan-type="meal"></div>
-  </div>
-
-  <div style="margin-top:8px">
-    <div class="section-title">Satiety Tips</div>
-    <div class="diet-tip"><strong>Protein + volume first:</strong> fill half the plate with vegetables (lau, cabbage, cauliflower, shak, salad), a quarter with lean protein, then add rice, ruti or potato to fit your calories.</div>
-    <div class="diet-tip"><strong>Track the trend, not the day:</strong> weigh in most mornings and compare weekly averages. Losing 0.25–1% of body weight per week on a cut is on track; if you're losing faster, add a little food.</div>
-    <div class="diet-tip"><strong>Cook low-oil:</strong> 1 tsp of oil is ~45 kcal. Measure it, steam or bhuna with a splash of water, and use non-stick pans or an air fryer.</div>
-    <div class="diet-tip"><strong>Smart extras:</strong> plain strained doi, clear dal soup, cucumber-tomato salad, muri, guava, papaya and black tea or coffee add volume for very few calories.</div>
+    <div class="card">
+      <div class="nut-card-head">
+        <div class="section-title" style="margin-bottom:4px">🍳 Describe a Dish — AI Generator</div>
+        <div class="nut-card-sub">Describe your ingredients, portions, budget, or local style and let AI create an editable recipe with cooking steps.</div>
+      </div>
+      <details id="custom-dish-guide" class="nut-collapse" style="margin-bottom:12px">
+        <summary>ⓘ Tips &amp; Example Prompt</summary>
+        <div class="nut-collapse-body" style="font-size:12px;line-height:1.55">
+          <strong style="color:var(--text)">How to get the result you want</strong>
+          <div style="margin-top:6px;color:var(--muted2)">1. Give the dish name or main ingredients.</div>
+          <div style="color:var(--muted2)">2. State servings and a calorie or protein target.</div>
+          <div style="color:var(--muted2)">3. Add preferences such as Bangladeshi style, low oil, vegetarian, spicy, budget-friendly, or available equipment.</div>
+          <div style="color:var(--muted2)">4. Review the ingredients, macros, and cooking steps before saving.</div>
+          <button type="button" class="btn-ghost" onclick="toggleDishExample()" aria-expanded="false" aria-controls="custom-dish-example" style="margin-top:8px;font-size:12px;padding:4px 8px" title="Show example">ⓘ Example</button>
+          <div id="custom-dish-example" hidden style="margin-top:8px;color:var(--blue)">“Make 2 servings of low-oil Bangladeshi chicken khichuri, under 450 calories each, at least 30g protein, using rice, dal, chicken, and vegetables.”</div>
+        </div>
+      </details>
+      <div class="settings-row">
+        <input class="settings-input" id="custom-dish-name" placeholder="Dish name or idea">
+        <input class="settings-input" id="custom-dish-servings" type="number" min="1" value="1" placeholder="Servings">
+      </div>
+      <textarea class="settings-input" id="custom-dish-info" rows="4" placeholder="Ingredients and preferences: chicken, rice, vegetables, low oil, Bangladeshi style, under 500 calories..."></textarea>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+        <button type="button" class="btn-red" onclick="generateCustomDish()">✨ Generate Recipe with AI</button>
+        <span id="custom-dish-status" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+      <div id="custom-dish-result" style="margin-top:14px"></div>
+      <div id="saved-custom-dishes" style="margin-top:14px"></div>
+    </div>
   </div>
 </div>
 
@@ -1008,7 +1059,7 @@
   </div>
 
   <!-- AI Provider -->
-  <div class="settings-section">
+  <div class="settings-section" id="s-ai">
     <div class="settings-section-title">🤖 AI Coach Setup</div>
     <div class="settings-card">
       <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.6">

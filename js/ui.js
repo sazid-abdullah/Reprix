@@ -171,6 +171,95 @@ const _cachedDrawerTabs = document.querySelectorAll('.drawer-nav-item');
 const _tabMap = { dashboard:0, training:1, nutrition:2, progress:3, settings:4 };
 const _titleMap = { dashboard:'Dashboard', training:'Training', nutrition:'Nutrition', progress:'Progress', settings:'Settings' };
 let activePageId = 'dashboard'; // tracks current page without DOM queries
+const NUTRITION_TABS = ['log', 'recipes', 'builder'];
+let activeNutritionTab = (() => {
+  const saved = typeof safeLoad === 'function' ? safeLoad('fitdash_nut_tab', 'log') : 'log';
+  return NUTRITION_TABS.includes(saved) ? saved : 'log';
+})();
+
+function switchNutritionTab(tab, opts = {}) {
+  const nextTab = NUTRITION_TABS.includes(tab) ? tab : 'log';
+  activeNutritionTab = nextTab;
+  if (typeof save === 'function') save('fitdash_nut_tab', activeNutritionTab);
+
+  NUTRITION_TABS.forEach(key => {
+    const isActive = (key === activeNutritionTab);
+    const btn = document.getElementById('nut-tab-btn-' + key);
+    if (btn) {
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('active', isActive);
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        btn.setAttribute('tabindex', isActive ? '0' : '-1');
+      }
+    }
+    const panel = document.getElementById('nut-tab-' + key);
+    if (panel) panel.hidden = !isActive;
+  });
+
+  if (activeNutritionTab === 'log') {
+    if (typeof renderCalorieTracker === 'function') renderCalorieTracker();
+  } else if (activeNutritionTab === 'recipes') {
+    if (typeof renderHVFilters === 'function') renderHVFilters();
+    if (typeof renderHVRecipes === 'function') renderHVRecipes();
+    if (typeof applyPlan === 'function') applyPlan(typeof activePlan !== 'undefined' ? activePlan : 'hv');
+    if (typeof renderSavedAIPlans === 'function') renderSavedAIPlans();
+  } else if (activeNutritionTab === 'builder') {
+    if (typeof renderIngredientBuilder === 'function') renderIngredientBuilder();
+    if (typeof renderSavedCustomDishes === 'function') renderSavedCustomDishes();
+  }
+
+  if (typeof renderNutritionSummary === 'function') renderNutritionSummary();
+  if (typeof renderNutritionAIStatus === 'function') renderNutritionAIStatus();
+
+  if (opts && opts.focusInput) {
+    const inputEl = document.getElementById('food-name-input');
+    if (inputEl) {
+      if (!opts.silentScroll && typeof inputEl.scrollIntoView === 'function') {
+        inputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (typeof inputEl.focus === 'function') {
+        try { inputEl.focus(); } catch (_) {}
+      }
+    }
+  }
+
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
+  return activeNutritionTab;
+}
+
+function openNutritionTab(tab, opts = {}) {
+  const nextTab = NUTRITION_TABS.includes(tab) ? tab : 'log';
+  activeNutritionTab = nextTab;
+  showPage('nutrition');
+  return switchNutritionTab(nextTab, opts);
+}
+
+function openAISettings() {
+  showPage('settings');
+  const providerEl = document.getElementById('s-ai-provider');
+  const section = document.getElementById('s-ai')
+    || (providerEl && typeof providerEl.closest === 'function' ? providerEl.closest('.settings-section') : null)
+    || providerEl;
+  if (section && typeof section.scrollIntoView === 'function') {
+    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  const provider = (typeof aiConfig !== 'undefined' && aiConfig && aiConfig.provider) ? aiConfig.provider : 'groq';
+  const keyInput = document.getElementById('s-api-key-' + provider);
+  const focusTarget = (keyInput && !keyInput.disabled) ? keyInput : providerEl;
+  if (focusTarget && typeof focusTarget.focus === 'function') {
+    try { focusTarget.focus(); } catch (_) {}
+  }
+}
+
+// Override legacy js/state.js mobile quick actions to route directly into Nutrition sub-tabs.
+function mobileLogFood() {
+  return openNutritionTab('log', { focusInput: true });
+}
+
+function mobileOpenPlan() {
+  return openNutritionTab('recipes');
+}
+
 function showPage(id) {
   _cachedPages.forEach(p => p.classList.remove('active'));
   _cachedTabs.forEach(t => t.classList.remove('active'));
@@ -205,7 +294,7 @@ function showPage(id) {
     if(typeof renderTrainingReminder === 'function') renderTrainingReminder();
   }
   if(id === 'settings') { renderSettings(); }
-  if(id === 'nutrition') { renderNutrition(); }
+  if(id === 'nutrition') { switchNutritionTab(activeNutritionTab, { silentScroll: true }); }
   if(id === 'dashboard') {
     renderDashboard();
     if(typeof renderCalorieTracker === 'function') renderCalorieTracker();
@@ -288,8 +377,13 @@ function getActiveAppContext() {
     const sodium = Math.round((Number(ps.micros && ps.micros.sodium_mg) || 0) * srvMult);
     const fiber = _ctxRound1((Number(ps.micros && ps.micros.fiber_g) || 0) * srvMult);
 
+    const activeIngsForHealth = recipe
+      ? ((typeof _hasMealDbDraftEdits === 'function' && _hasMealDbDraftEdits() && typeof _buildActiveMealDbIngredients === 'function')
+        ? _buildActiveMealDbIngredients(recipe)
+        : recipe.ingredients)
+      : null;
     const health = (typeof assessRecipeHealth === 'function' && recipe)
-      ? assessRecipeHealth(ev ? { ...recipe, evaluation: ev } : recipe)
+      ? assessRecipeHealth({ ...recipe, ingredients: activeIngsForHealth, ...(ev ? { evaluation: ev } : {}) })
       : null;
     const healthGrade = health && health.grade ? String(health.grade) : '';
     const flagLabels = (health && Array.isArray(health.flags))
@@ -617,26 +711,78 @@ function getActiveAppContext() {
   }
 
   if (page === 'nutrition') {
+    const nutTab = (typeof activeNutritionTab !== 'undefined' && NUTRITION_TABS.includes(activeNutritionTab))
+      ? activeNutritionTab
+      : 'log';
     const planKey = (typeof activePlan !== 'undefined' && activePlan) ? activePlan : 'hv';
     const planLabel = PLAN_LABELS[planKey] || planKey;
     const prefs = typeof getNutritionPrefs === 'function' ? getNutritionPrefs() : null;
     const goalType = (typeof userGoals !== 'undefined' && userGoals && userGoals.goalType) ? userGoals.goalType : 'recomp';
 
+    if (nutTab === 'recipes') {
+      return {
+        module: 'nutrition',
+        view: 'nutrition',
+        subTab: 'recipes',
+        title: 'Nutrition · Recipes & Plans',
+        summary: shareHealth
+          ? `Remaining today: ${nut.remKcal} kcal · ${nut.remProtein}g protein | Plan: ${planLabel}`
+          : `Tab: Recipes & Plans | Plan: ${planLabel} | Goal mode: ${goalType}`,
+        details: [
+          'Active tab: Recipes & Plans',
+          shareHealth ? `Logged today: ${nut.eatenKcal}/${nut.calTarget} kcal, ${nut.eatenProtein}/${nut.proteinTarget}g protein (${nut.entryCount} entries)` : 'Personal daily totals hidden (Privacy Mode)',
+          prefs ? `Filters: region=${prefs.region}, budget=${prefs.budget}, diet=${prefs.diet}, prep=${prefs.prep}` : '',
+        ].filter(Boolean).join('\n'),
+        quickPrompts: [
+          'High-volume dinner idea',
+          'Low-oil cooking swaps',
+          'Build a 1-day meal plan',
+          'High-protein BD meals',
+        ],
+      };
+    }
+
+    if (nutTab === 'builder') {
+      const draftName = (_ctxEl('dish-name')?.value || _ctxEl('custom-dish-name')?.value || '').trim();
+      return {
+        module: 'nutrition',
+        view: 'nutrition',
+        subTab: 'builder',
+        title: 'Nutrition · Dish Builder',
+        summary: shareHealth
+          ? `Dish Builder${draftName ? ` (${draftName})` : ''} | Remaining today: ${nut.remKcal} kcal · ${nut.remProtein}g protein`
+          : `Tab: Dish Builder${draftName ? ` (${draftName})` : ''} | Goal mode: ${goalType}`,
+        details: [
+          'Active tab: Dish Builder',
+          draftName ? `Draft dish: ${draftName}` : '',
+          shareHealth ? `Logged today: ${nut.eatenKcal}/${nut.calTarget} kcal, ${nut.eatenProtein}/${nut.proteinTarget}g protein (${nut.entryCount} entries)` : 'Personal daily totals hidden (Privacy Mode)',
+        ].filter(Boolean).join('\n'),
+        quickPrompts: [
+          'Balance my custom dish',
+          'Boost protein in my recipe',
+          'Cut oil without losing taste',
+          'Suggest healthy side dish',
+        ],
+      };
+    }
+
     return {
       module: 'nutrition',
       view: 'nutrition',
-      title: 'Nutrition',
+      subTab: 'log',
+      title: 'Nutrition · Log Today',
       summary: shareHealth
-        ? `Remaining today: ${nut.remKcal} kcal · ${nut.remProtein}g protein | Plan: ${planLabel}`
-        : `Plan: ${planLabel} | Goal mode: ${goalType}`,
+        ? `Remaining today: ${nut.remKcal} kcal · ${nut.remProtein}g protein | Logged: ${nut.eatenKcal}/${nut.calTarget} kcal`
+        : `Tab: Log Today | Goal mode: ${goalType}`,
       details: [
+        'Active tab: Log Today',
         shareHealth ? `Logged today: ${nut.eatenKcal}/${nut.calTarget} kcal, ${nut.eatenProtein}/${nut.proteinTarget}g protein (${nut.entryCount} entries)` : 'Personal daily totals hidden (Privacy Mode)',
         prefs ? `Filters: region=${prefs.region}, budget=${prefs.budget}, diet=${prefs.diet}, prep=${prefs.prep}` : '',
       ].filter(Boolean).join('\n'),
       quickPrompts: [
+        'Estimate a meal for me',
         'Meal for remaining cals',
         'Hit my protein target',
-        'Low-oil cooking swaps',
         "Review today's macros",
       ],
     };
@@ -759,6 +905,26 @@ function getActiveAppContext() {
   });
 })();
 
+// Keyboard arrow navigation for Nutrition sub-tabs: Left/Right to move and activate
+(() => {
+  const nutTabs = document.getElementById('nut-subtabs');
+  if (!nutTabs) return;
+  nutTabs.addEventListener('keydown', (e) => {
+    const tabs = Array.from(nutTabs.querySelectorAll('.nut-tab-btn'));
+    const idx = tabs.indexOf(document.activeElement);
+    if (idx === -1) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = tabs[(idx + 1) % tabs.length];
+      if (next) { next.focus(); next.click(); }
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+      if (prev) { prev.focus(); prev.click(); }
+    }
+  });
+})();
+
   
 
 function getTodayCalorieTarget() {
@@ -847,6 +1013,7 @@ function renderDashboard() {
   if(typeof CHECKLIST_ITEMS !== 'undefined') renderChecklist();
   if(typeof renderCardio === 'function') renderCardio();
   if(typeof renderWeekStrip === 'function') renderWeekStrip();
+  if(typeof renderDashboardNutritionSummary === 'function') renderDashboardNutritionSummary();
   applyPlan(activePlan); // applyPlan = UI only; switchPlan also saves — don't write localStorage on every render
 }
 
@@ -2010,6 +2177,7 @@ function setActiveModel(model) {
   const stored = safeLoad('fitdash_ai_config', {});
   if(stored && typeof stored === 'object') save('fitdash_ai_config', { ...stored, provider: aiConfig.provider, model });
   if(typeof updateChatModelLabel === 'function') updateChatModelLabel();
+  if(typeof renderNutritionAIStatus === 'function') renderNutritionAIStatus();
   const providerSelect = document.getElementById('s-ai-provider');
   if(providerSelect && providerSelect.value === aiConfig.provider) loadModelOptions(model);
 }
@@ -2210,6 +2378,9 @@ function saveGoalSettings() {
     waterTarget: parseInt(document.getElementById('s-water-target').value) || null,
   };
   save('fitdash_goals', userGoals);
+  if(typeof renderNutritionSummary === 'function') renderNutritionSummary();
+  if(typeof renderDashboardNutritionSummary === 'function') renderDashboardNutritionSummary();
+  notifyAppContextChange();
   alert('Goals saved!');
 }
 
@@ -2324,6 +2495,8 @@ function saveAISettings() {
   save('fitdash_ai_config', { ...aiConfig, apiKeys: savedApiKeys });
   
   if(typeof updateChatModelLabel === 'function') updateChatModelLabel();
+  if(typeof renderNutritionAIStatus === 'function') renderNutritionAIStatus();
+  notifyAppContextChange();
 
   alert('AI config saved! ' + (providerRequiresApiKey(aiConfig.provider) ? 'API key ' + (storeKey ? 'stored in browser' : 'kept for this session only') + '.' : 'Ollama uses your local model and needs no API key.'));
 }
@@ -2386,6 +2559,8 @@ function clearStoredApiKey() {
       if(inp) inp.value = '';
     });
     const cb = document.getElementById('s-api-store'); if(cb) cb.checked = false;
+    if(typeof renderNutritionAIStatus === 'function') renderNutritionAIStatus();
+    notifyAppContextChange();
     alert('Stored API keys cleared from this browser.');
   } catch(err) {
     console.error('Failed clearing API key', err);
@@ -2691,17 +2866,21 @@ const PLAN_LABELS = {
 // Called by renderDashboard() (which runs on every interaction) to avoid
 // writing the same plan value to localStorage dozens of times per session.
 function applyPlan(p) {
+  const planKey = (p === 'ai') ? 'ai' : 'hv';
   // Only show the full plan details when Dashboard or Nutrition pages are active.
   const showOnCurrent = (activePageId === 'dashboard' || activePageId === 'nutrition');
   ['hv','ai'].forEach(id => {
     const planEl = document.getElementById('plan-'+id);
     const btnEl  = document.getElementById('btn-'+id);
-    if(planEl) planEl.style.display = (id === p && showOnCurrent) ? '' : 'none';
-    if(btnEl)  btnEl.classList.toggle('active', id === p);
+    if(planEl) planEl.style.display = (id === planKey && showOnCurrent) ? '' : 'none';
+    if(btnEl)  btnEl.classList.toggle('active', id === planKey);
   });
   const dashLabel = document.getElementById('dash-plan-label');
-  if(dashLabel) dashLabel.textContent = PLAN_LABELS[p] || p;
-  if(p === 'ai' && typeof renderAIPlan === 'function') renderAIPlan();
+  if(dashLabel) dashLabel.textContent = PLAN_LABELS[planKey] || planKey;
+  if(planKey === 'ai') {
+    if(typeof renderAIPlan === 'function') renderAIPlan();
+    if(typeof renderSavedAIPlans === 'function') renderSavedAIPlans();
+  }
   // update compact preview on dashboard
   if(typeof renderPlanPreview === 'function') renderPlanPreview();
 }
@@ -2722,7 +2901,7 @@ function renderPlanPreview() {
     const kcal = kcalEl ? kcalEl.textContent.trim() : '';
     html += `<div style="display:flex;justify-content:space-between"><span style="font-weight:700">${escapeHtml(title)}</span><span style="color:var(--muted)">${escapeHtml(kcal)}</span></div>`;
   }
-  html += `<div style="margin-top:6px"><a href="#" onclick="showPage('nutrition');return false;" style="font-size:13px;color:var(--blue)">Open full plan ›</a></div>`;
+  html += `<div style="margin-top:6px"><a href="#" onclick="openNutritionTab('recipes');return false;" style="font-size:13px;color:var(--blue)">Open full plan ›</a></div>`;
   html += '</div>';
   preview.innerHTML = html;
   preview.style.display = '';
@@ -2730,22 +2909,18 @@ function renderPlanPreview() {
 
 // switchPlan is called by the user tapping a plan button — it saves AND updates UI.
 function switchPlan(p) {
-  activePlan = p;
-  save('fitdash_plan', p);
-  applyPlan(p);
+  activePlan = (p === 'ai') ? 'ai' : 'hv';
+  save('fitdash_plan', activePlan);
+  applyPlan(activePlan);
+  notifyAppContextChange();
 }
 
 function openDishBuilderFromNutrition() {
-  showPage('dashboard');
-  setTimeout(() => {
-    const el = document.getElementById('ingredient-builder');
-    if(el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, 120);
+  return openNutritionTab('builder');
 }
 
 function renderNutrition() {
-  if(typeof renderHVFilters === 'function') renderHVFilters();
-  if(typeof renderHVRecipes === 'function') renderHVRecipes();
+  return switchNutritionTab(activeNutritionTab, { silentScroll: true });
 }
 
 // ══ BODY RECOMPOSITION ═══════════════════════════════════

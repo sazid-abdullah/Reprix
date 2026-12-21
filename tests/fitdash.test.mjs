@@ -2870,7 +2870,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v26'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4606,9 +4606,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v26 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v27 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v26'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -5860,7 +5860,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v26', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v27', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -5959,8 +5959,556 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v26
+    // 5. service-worker.js at fitdash-shell-v27
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v26'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
+  });
+});
+
+describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Clarity', () => {
+  const DYNAMIC_MODAL_IDS = new Set([
+    'ndb-recipe-detail-modal',
+    'mealdb-explorer-modal',
+    'food-search-modal',
+    'exercise-library-modal',
+    'form-guide-modal',
+    'wo-ai-btn',
+  ]);
+
+  function setupNutritionRedesignSandbox(extraGlobals = {}, preSeedStorage = {}) {
+    const els = new Map();
+    const focusedIds = [];
+    const scrolledIds = [];
+    const makeRichEl = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      const attrs = new Map();
+      el.checked = false;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.setAttribute = (k, v) => { attrs.set(String(k), String(v)); };
+      el.getAttribute = (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null);
+      el.focus = () => { focusedIds.push(id); };
+      el.scrollIntoView = () => { scrolledIds.push(id); };
+      el.closest = () => null;
+      el.querySelector = () => null;
+      el.querySelectorAll = () => [];
+      let html = '';
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return html; },
+        set(val) {
+          html = String(val || '');
+          for (const m of html.matchAll(/<([a-z0-9-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)) {
+            const attrStr = m[2];
+            const childId = m[3];
+            let child = els.get(childId);
+            if (!child) {
+              child = makeRichEl(childId);
+              els.set(childId, child);
+            }
+            const valMatch = attrStr.match(/\bvalue="([^"]*)"/i);
+            if (valMatch) child.value = valMatch[1];
+            child.checked = /\bchecked\b/i.test(attrStr);
+            child.disabled = /\bdisabled\b/i.test(attrStr);
+          }
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      return el;
+    };
+
+    const getEl = (id) => {
+      if (els.has(id)) return els.get(id);
+      if (DYNAMIC_MODAL_IDS.has(id)) return null;
+      const el = makeRichEl(id);
+      if (id === 's-api-key-ollama') el.disabled = true;
+      els.set(id, el);
+      return el;
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isFavoriteFood() { return false; },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+      ...extraGlobals,
+    });
+    for (const [k, v] of Object.entries(preSeedStorage)) {
+      ctx.localStorage.setItem(k, v);
+    }
+    ctx.document.getElementById = getEl;
+    ctx.document.createElement = (tag) => makeRichEl(tag);
+    ctx.document.body.appendChild = (el) => {
+      if (el && el.id) els.set(el.id, el);
+      return el;
+    };
+    ctx.document.querySelector = (sel) => {
+      if (sel === '#ai-chat-panel .chat-chips') return getEl('chat-chips');
+      return makeRichEl();
+    };
+    ctx.document.querySelectorAll = () => [];
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/nutrition-db.js',
+      'js/nutrition.js',
+      'js/ai.js',
+      'js/anatomy-svg.js',
+      'js/form-guide.js',
+      'js/exercise-db.js',
+    ]);
+    ctx.renderBFChart = () => {};
+    ctx.renderWeightChart = () => {};
+    ctx.renderCircChart = () => {};
+    ctx.renderPRVolumeChart = () => {};
+    return { ctx, els, getEl, focusedIds, scrolledIds };
+  }
+
+  it('separates Dashboard summary from Nutrition tools, enforces unique DOM IDs & contract IDs in index.html, and renders #dash-nutrition-summary cleanly', () => {
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+
+    // 1. All DOM IDs across index.html must be unique
+    const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    const idCounts = new Map();
+    for (const id of allIds) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+    const duplicates = [...idCounts.entries()].filter(([, count]) => count > 1).map(([id]) => id);
+    assert.deepEqual(duplicates, [], `Duplicate DOM IDs found in index.html: ${duplicates.join(', ')}`);
+
+    // 2. All preserved IDs and new contract IDs must exist in index.html
+    const preservedIds = [
+      'food-name-input', 'food-grams-input', 'food-log-btn', 'open-food-search-btn',
+      'quick-food-picker', 'label-form', 'label-name', 'label-cals', 'label-serving',
+      'label-servings-used', 'label-protein', 'label-carbs', 'label-fat', 'label-country',
+      'label-photo', 'label-photo-status', 'ingredient-builder', 'cal-tracker-content',
+      'hv-filters', 'hv-ai-btn', 'open-mealdb-explorer-btn', 'plan-hv', 'plan-ai',
+      'plan-ai-content', 'btn-hv', 'btn-ai', 'hv-recipes', 'hv-ai-status', 'hv-ai-result',
+      'custom-dish-name', 'custom-dish-servings', 'custom-dish-info', 'custom-dish-example',
+      'custom-dish-status', 'custom-dish-result', 'saved-custom-dishes',
+    ];
+    const contractIds = [
+      'dash-nutrition-summary', 'nut-summary-bar', 'nut-summary-text', 'nut-ai-status-pill',
+      'nut-subtabs', 'nut-tab-btn-log', 'nut-tab-btn-recipes', 'nut-tab-btn-builder',
+      'nut-tab-log', 'nut-tab-recipes', 'nut-tab-builder', 'nut-log-ai-hint',
+      'hv-filters-wrap', 'hv-filters-summary', 'custom-dish-guide', 'satiety-tips-wrap', 's-ai',
+    ];
+    for (const id of [...preservedIds, ...contractIds]) {
+      assert.ok(idCounts.has(id), `Expected DOM id="${id}" in index.html`);
+    }
+    assert.match(html, /class="saved-ai-plans"[^>]*data-plan-type="meal"/);
+
+    // 3. Dashboard vs Nutrition containment check
+    const dashStart = html.indexOf('<div id="page-dashboard"');
+    const nutStart = html.indexOf('<div id="page-nutrition"');
+    const trainStart = html.indexOf('<div id="page-training"');
+    assert.ok(dashStart >= 0 && nutStart > dashStart && trainStart > nutStart, 'Expected #page-dashboard -> #page-nutrition -> #page-training order');
+    const dashboardSlice = html.slice(dashStart, nutStart);
+    const nutritionSlice = html.slice(nutStart, trainStart);
+
+    assert.ok(dashboardSlice.includes('id="dash-nutrition-summary"'), '#dash-nutrition-summary must live in #page-dashboard');
+    assert.equal(nutritionSlice.includes('id="dash-nutrition-summary"'), false, '#dash-nutrition-summary must not live in #page-nutrition');
+    for (const nutOnlyId of ['cal-tracker-content', 'ingredient-builder', 'label-form']) {
+      assert.equal(dashboardSlice.includes(`id="${nutOnlyId}"`), false, `#${nutOnlyId} must NOT live inside #page-dashboard`);
+      assert.ok(nutritionSlice.includes(`id="${nutOnlyId}"`), `#${nutOnlyId} must live inside #page-nutrition`);
+    }
+
+    // Verify 3 sub-tab panels place tools in their proper panels
+    const tabLogStart = nutritionSlice.indexOf('id="nut-tab-log"');
+    const tabRecipesStart = nutritionSlice.indexOf('id="nut-tab-recipes"');
+    const tabBuilderStart = nutritionSlice.indexOf('id="nut-tab-builder"');
+    assert.ok(tabLogStart > 0 && tabRecipesStart > tabLogStart && tabBuilderStart > tabRecipesStart);
+    const logPanel = nutritionSlice.slice(tabLogStart, tabRecipesStart);
+    const recipesPanel = nutritionSlice.slice(tabRecipesStart, tabBuilderStart);
+    const builderPanel = nutritionSlice.slice(tabBuilderStart);
+    assert.ok(logPanel.includes('id="cal-tracker-content"') && logPanel.includes('id="label-form"'));
+    assert.ok(recipesPanel.includes('id="hv-filters-wrap"') && recipesPanel.includes('id="hv-filters-summary"') && recipesPanel.includes('id="satiety-tips-wrap"'));
+    assert.ok(builderPanel.includes('id="ingredient-builder"') && builderPanel.includes('id="custom-dish-guide"'));
+
+    // 4. Runtime #dash-nutrition-summary rendering (empty, under-target, over-target)
+    const { ctx, getEl } = setupNutritionRedesignSandbox();
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      userGoals = { calTarget: 2000, proteinTarget: 140, carbTarget: 200, fatTarget: 60 };
+      calorieLog = { '${today}': [] };
+    `, ctx);
+    ctx.renderDashboardNutritionSummary();
+    let dashHtml = getEl('dash-nutrition-summary').innerHTML;
+    assert.ok(dashHtml.includes('<strong class="dash-nut-eaten">0</strong>'));
+    assert.ok(dashHtml.includes('/ 2000 kcal'));
+    assert.ok(dashHtml.includes('2000 kcal left'));
+    assert.ok(dashHtml.includes('role="progressbar"') && dashHtml.includes('aria-valuenow="0"'));
+    assert.ok(dashHtml.includes('P 0/140g') && dashHtml.includes('C 0g') && dashHtml.includes('F 0g'));
+    assert.ok(dashHtml.includes('Nothing logged yet today'));
+    assert.ok(dashHtml.includes("openNutritionTab('log', { focusInput: true })"));
+    assert.ok(dashHtml.includes("openNutritionTab('recipes')"));
+    assert.ok(dashHtml.includes("openNutritionTab('builder')"));
+
+    // Under-target state (1200 / 2000 kcal)
+    vm.runInContext(`
+      calorieLog['${today}'] = [
+        { name: 'Oats & Whey', calories: 550, protein: 42, carbs: 65, fat: 12 },
+        { name: 'Grilled Chicken Rice', calories: 650, protein: 48, carbs: 70, fat: 16 },
+      ];
+    `, ctx);
+    ctx.renderDashboardNutritionSummary();
+    dashHtml = getEl('dash-nutrition-summary').innerHTML;
+    assert.ok(dashHtml.includes('<strong class="dash-nut-eaten">1200</strong>'));
+    assert.ok(dashHtml.includes('800 kcal left'));
+    assert.ok(dashHtml.includes('aria-valuenow="60"') && dashHtml.includes('width:60%;background:var(--green)'));
+    assert.ok(dashHtml.includes('P 90/140g') && dashHtml.includes('C 135g') && dashHtml.includes('F 28g'));
+    assert.ok(dashHtml.includes('2 items logged'));
+    assert.equal(dashHtml.includes('is-over'), false);
+
+    // Over-target state (2350 / 2000 kcal)
+    vm.runInContext(`
+      calorieLog['${today}'].push({ name: 'Dinner Biryani', calories: 1150, protein: 45, carbs: 120, fat: 52 });
+    `, ctx);
+    ctx.renderDashboardNutritionSummary();
+    dashHtml = getEl('dash-nutrition-summary').innerHTML;
+    assert.ok(dashHtml.includes('<strong class="dash-nut-eaten">2350</strong>'));
+    assert.ok(dashHtml.includes('350 kcal over'));
+    assert.ok(dashHtml.includes('dash-nut-remaining is-over'));
+    assert.ok(dashHtml.includes('aria-valuenow="100"') && dashHtml.includes('width:100%;background:var(--red)'));
+    assert.ok(dashHtml.includes('3 items logged'));
+  });
+
+  it('drives 3-tab Nutrition workflow, persists fitdash_nut_tab, updates getActiveAppContext per sub-tab, and routes all cross-module jumps cleanly', () => {
+    const { ctx, getEl, focusedIds, scrolledIds } = setupNutritionRedesignSandbox();
+
+    // Enter Nutrition page and cycle all 3 sub-tabs + invalid fallback
+    ctx.showPage('nutrition');
+    assert.equal(vm.runInContext('activePageId', ctx), 'nutrition');
+
+    const tabSpecs = [
+      {
+        tab: 'recipes',
+        title: 'Nutrition · Recipes & Plans',
+        prompts: ['High-volume dinner idea', 'Low-oil cooking swaps', 'Build a 1-day meal plan', 'High-protein BD meals'],
+      },
+      {
+        tab: 'builder',
+        title: 'Nutrition · Dish Builder',
+        prompts: ['Balance my custom dish', 'Boost protein in my recipe', 'Cut oil without losing taste', 'Suggest healthy side dish'],
+      },
+      {
+        tab: 'log',
+        title: 'Nutrition · Log Today',
+        prompts: ['Estimate a meal for me', 'Meal for remaining cals', 'Hit my protein target', "Review today's macros"],
+      },
+    ];
+
+    for (const spec of tabSpecs) {
+      const returned = ctx.switchNutritionTab(spec.tab);
+      assert.equal(returned, spec.tab);
+      assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_nut_tab')), spec.tab);
+
+      for (const key of ['log', 'recipes', 'builder']) {
+        const isActive = (key === spec.tab);
+        const btn = getEl('nut-tab-btn-' + key);
+        const panel = getEl('nut-tab-' + key);
+        assert.equal(panel.hidden, !isActive, `#nut-tab-${key}.hidden mismatch when active=${spec.tab}`);
+        assert.equal(btn.classList.contains('active'), isActive, `#nut-tab-btn-${key}.active mismatch when active=${spec.tab}`);
+        assert.equal(btn.getAttribute('aria-selected'), isActive ? 'true' : 'false');
+        assert.equal(btn.getAttribute('tabindex'), isActive ? '0' : '-1');
+      }
+
+      const activeCtx = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+      assert.equal(activeCtx.module, 'nutrition');
+      assert.equal(activeCtx.view, 'nutrition');
+      assert.equal(activeCtx.subTab, spec.tab);
+      assert.equal(activeCtx.title, spec.title);
+      assert.deepEqual(activeCtx.quickPrompts, spec.prompts);
+    }
+
+    // Invalid sub-tab falls back safely to 'log'
+    ctx.switchNutritionTab('recipes');
+    assert.equal(ctx.switchNutritionTab('nonexistent-tab'), 'log');
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_nut_tab')), 'log');
+    assert.equal(getEl('nut-tab-log').hidden, false);
+    assert.equal(getEl('nut-tab-recipes').hidden, true);
+    assert.equal(getEl('nut-tab-btn-log').classList.contains('active'), true);
+    assert.equal(getEl('nut-tab-btn-log').getAttribute('aria-selected'), 'true');
+    assert.equal(ctx.switchNutritionTab(null), 'log');
+
+    // Fresh boot restores valid persisted fitdash_nut_tab and sanitizes corrupt values
+    const restored = setupNutritionRedesignSandbox({}, { fitdash_nut_tab: JSON.stringify('builder') });
+    assert.equal(vm.runInContext('activeNutritionTab', restored.ctx), 'builder');
+    const corrupt = setupNutritionRedesignSandbox({}, { fitdash_nut_tab: JSON.stringify('bogus') });
+    assert.equal(vm.runInContext('activeNutritionTab', corrupt.ctx), 'log');
+
+    // Cross-module routing helpers
+    ctx.showPage('dashboard');
+    assert.equal(vm.runInContext('activePageId', ctx), 'dashboard');
+
+    assert.equal(ctx.openNutritionTab('recipes'), 'recipes');
+    assert.equal(vm.runInContext('activePageId', ctx), 'nutrition');
+    assert.equal(getEl('nut-tab-recipes').hidden, false);
+
+    assert.equal(ctx.openDishBuilderFromNutrition(), 'builder');
+    assert.equal(vm.runInContext('activePageId', ctx), 'nutrition', 'openDishBuilderFromNutrition must stay on nutrition, not jump to dashboard');
+    assert.equal(getEl('nut-tab-builder').hidden, false);
+
+    focusedIds.length = 0;
+    scrolledIds.length = 0;
+    ctx.showPage('dashboard');
+    assert.equal(ctx.mobileLogFood(), 'log');
+    assert.equal(vm.runInContext('activePageId', ctx), 'nutrition');
+    assert.equal(getEl('nut-tab-log').hidden, false);
+    assert.ok(focusedIds.includes('food-name-input'), 'mobileLogFood must focus #food-name-input');
+    assert.ok(scrolledIds.includes('food-name-input'), 'mobileLogFood must scroll #food-name-input into view');
+
+    ctx.showPage('dashboard');
+    assert.equal(ctx.mobileOpenPlan(), 'recipes');
+    assert.equal(vm.runInContext('activePageId', ctx), 'nutrition');
+    assert.equal(getEl('nut-tab-recipes').hidden, false);
+
+    // openAISettings jumps to Settings -> #s-ai and focuses provider key (or falls back to #s-ai-provider for ollama)
+    focusedIds.length = 0;
+    scrolledIds.length = 0;
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} };", ctx);
+    ctx.openAISettings();
+    assert.equal(vm.runInContext('activePageId', ctx), 'settings');
+    assert.ok(scrolledIds.includes('s-ai'), 'openAISettings must scroll to #s-ai');
+    assert.ok(focusedIds.includes('s-api-key-groq'), 'openAISettings must focus active provider API key input');
+
+    focusedIds.length = 0;
+    scrolledIds.length = 0;
+    vm.runInContext("aiConfig = { provider: 'ollama', model: 'llama3.2', apiKeys: {} };", ctx);
+    ctx.openAISettings();
+    assert.equal(vm.runInContext('activePageId', ctx), 'settings');
+    assert.ok(scrolledIds.includes('s-ai'));
+    assert.ok(focusedIds.includes('s-ai-provider'), 'openAISettings must fall back to #s-ai-provider when ollama key input is disabled');
+  });
+
+  it('shows clear AI readiness states, keeps #nut-summary-bar & #dash-nutrition-summary live-synced on log/delete, updates #hv-filters-summary, and gives friendly offline-first missing-key guidance', async () => {
+    const undoCallbacks = [];
+    let aiCallCount = 0;
+    const { ctx, getEl } = setupNutritionRedesignSandbox();
+    ctx.showUndoToast = (_msg, undoFn) => { undoCallbacks.push(undoFn); };
+    ctx.callAI = async () => { aiCallCount++; return '{}'; };
+
+    // 1. renderNutritionAIStatus(): Offline Mode vs API key Ready vs Ollama Ready
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} };", ctx);
+    ctx.renderNutritionAIStatus();
+    const pill = getEl('nut-ai-status-pill');
+    const hint = getEl('nut-log-ai-hint');
+    assert.equal(pill.textContent, '⚡ Offline Mode · Set up AI →');
+    assert.equal(pill.classList.contains('is-offline'), true);
+    assert.equal(pill.classList.contains('is-ready'), false);
+    assert.match(hint.textContent, /without a key/i);
+
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'gsk_valid_key' } };", ctx);
+    ctx.renderNutritionAIStatus();
+    assert.equal(pill.textContent, '✨ AI Ready');
+    assert.equal(pill.classList.contains('is-ready'), true);
+    assert.equal(pill.classList.contains('is-offline'), false);
+    assert.match(hint.textContent, /AI buttons can estimate/i);
+
+    vm.runInContext("aiConfig = { provider: 'ollama', model: 'llama3.2', apiKeys: {} };", ctx);
+    ctx.renderNutritionAIStatus();
+    assert.equal(pill.textContent, '✨ AI Ready');
+    assert.equal(pill.classList.contains('is-ready'), true);
+    assert.equal(pill.classList.contains('is-offline'), false);
+
+    // 2. Live sync of #nut-summary-text and #dash-nutrition-summary on addFoodEntry / deleteFoodEntry / renderCalorieTracker
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      userGoals = { calTarget: 2000, proteinTarget: 150, carbTarget: 200, fatTarget: 60 };
+      calorieLog = { '${today}': [] };
+      renderCalorieTracker();
+    `, ctx);
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>0</strong> / 2000 kcal'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('2000 left'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('2000 kcal left'));
+
+    ctx.addFoodEntry('Grilled Chicken Breast', 200, 330, 62, 0, 7, 'manual', 'INT');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>330</strong> / 2000 kcal'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('1670 left'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('P <strong>62</strong>/150g'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('<strong class="dash-nut-eaten">330</strong>'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('1670 kcal left'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('P 62/150g'));
+
+    ctx.addFoodEntry('Post-Workout Feast', 600, 1900, 95, 200, 65, 'manual', 'INT');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>2230</strong> / 2000 kcal'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('nut-summary-rem is-over'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('230 over'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('230 kcal over'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('dash-nut-remaining is-over'));
+
+    ctx.deleteFoodEntry(1);
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>330</strong> / 2000 kcal'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('1670 left'));
+    assert.equal(getEl('nut-summary-text').innerHTML.includes('is-over'), false);
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('1670 kcal left'));
+    assert.equal(getEl('dash-nutrition-summary').innerHTML.includes('is-over'), false);
+
+    // Undo deletion immediately re-syncs both summaries
+    assert.equal(undoCallbacks.length, 1);
+    undoCallbacks[0]();
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('230 over'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('230 kcal over'));
+
+    // 3. renderHVFilters() updates #hv-filters-summary with active filter labels
+    ctx.localStorage.removeItem('fitdash_nutrition_prefs');
+    vm.runInContext("userGoals.cuisinePref = 'both';", ctx);
+    ctx.renderHVFilters();
+    assert.equal(getEl('hv-filters-summary').textContent, '🎛️ Filter Recipes (All)');
+
+    ctx.setNutritionPref('region', 'bd');
+    ctx.setNutritionPref('diet', 'veg');
+    ctx.setNutritionPref('budget', 'budget');
+    ctx.setNutritionPref('prep', 'quick');
+    assert.equal(getEl('hv-filters-summary').textContent, '🎛️ Filters · Bangladesh · Vegetarian · Budget · Under 10m');
+
+    ctx.setNutritionPref('region', 'all');
+    ctx.setNutritionPref('diet', 'halal');
+    ctx.setNutritionPref('budget', 'all');
+    ctx.setNutritionPref('prep', 'all');
+    assert.equal(getEl('hv-filters-summary').textContent, '🎛️ Filter Recipes (All)');
+
+    // 4. Missing-key AI triggers show friendly offline-first guidance + openAISettings() CTA
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} };", ctx);
+
+    getEl('food-name-input').value = '2 parathas';
+    ctx.askAIToCount();
+    assert.ok(getEl('nut-log-ai-hint').innerHTML.includes('openAISettings()'), 'askAIToCount must offer openAISettings() CTA');
+    assert.match(getEl('nut-log-ai-hint').innerHTML, /Offline food search/i);
+    assert.equal(getEl('ai-chat-panel').classList.contains('open'), false);
+
+    await ctx.generateHVMealAI();
+    assert.ok(getEl('hv-ai-status').innerHTML.includes('openAISettings()'), 'generateHVMealAI must offer openAISettings() CTA');
+    assert.match(getEl('hv-ai-status').innerHTML, /built-in recipes/i);
+
+    getEl('custom-dish-name').value = 'Chicken Khichuri';
+    getEl('custom-dish-info').value = 'Chicken, rice, dal, low oil';
+    await ctx.generateCustomDish();
+    assert.ok(getEl('custom-dish-status').innerHTML.includes('openAISettings()'), 'generateCustomDish must offer openAISettings() CTA');
+    assert.match(getEl('custom-dish-status').innerHTML, /build &amp; log dishes offline/i);
+
+    getEl('nut-log-ai-hint').innerHTML = '';
+    ctx.suggestFoodSubstitution();
+    assert.ok(getEl('nut-log-ai-hint').innerHTML.includes('openAISettings()'), 'suggestFoodSubstitution must offer openAISettings() CTA');
+    assert.match(getEl('nut-log-ai-hint').innerHTML, /AI food swaps need an AI key/i);
+    assert.equal(getEl('ai-chat-panel').classList.contains('open'), false);
+
+    assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
+  });
+
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v27, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+    // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
+    const { ctx } = setupNutritionRedesignSandbox();
+    const kfcIngs = [
+      { name: 'Neutral Frying', measure: '2 quarts' },
+      { name: 'Chicken', measure: '1 whole' },
+      { name: 'All-Purpose Flour', measure: '2 cups' },
+      { name: 'Celery Salt', measure: '1 tbsp' },
+    ];
+    const kfcRecipe = {
+      id: 'mealdb_77701',
+      idMeal: '77701',
+      name: 'Crispy Fried Chicken',
+      category: 'Chicken',
+      area: 'American',
+      servings: 4,
+      halal: true,
+      contains: ['meat'],
+      thumb: '',
+      youtube: '',
+      ingredients: kfcIngs,
+      steps: ['Dredge in seasoned flour.', 'Deep fry in neutral frying oil until golden.'],
+      evaluation: ctx.evaluateIngredientsOffline(kfcIngs, {
+        servings: 4,
+        recipeContext: { name: 'Crispy Fried Chicken', steps: ['Deep fry in neutral frying oil until golden.'] },
+      }),
+    };
+    vm.runInContext('_mealDbItems.set("77701", globalThis._ctxSwapRecipe);', Object.assign(ctx, { _ctxSwapRecipe: kfcRecipe }));
+    await ctx.openMealDbRecipeDetail('77701');
+
+    const ctxBefore = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(ctxBefore.view, 'recipe-detail');
+    assert.ok(ctxBefore.summary.includes('Deep-fried / heavy oil'), `Expected deep-fried flag before swap, got: ${ctxBefore.summary}`);
+    assert.ok(ctxBefore.summary.includes('Refined flour / added sugar'), `Expected refined carbs flag before exclude, got: ${ctxBefore.summary}`);
+
+    // Swap deep-frying oil -> 15g Olive Oil (Air-Fry / Bake) & exclude All-Purpose Flour
+    ctx.swapMealDbIngredient(0, '0');
+    ctx.toggleMealDbIngredient(2);
+
+    const ctxAfter = JSON.parse(JSON.stringify(ctx.getActiveAppContext()));
+    assert.equal(ctxAfter.view, 'recipe-detail');
+    assert.equal(ctxAfter.summary.includes('Deep-fried / heavy oil'), false, `deep_fried should clear in AI context after oil swap, got: ${ctxAfter.summary}`);
+    assert.equal(ctxAfter.summary.includes('Refined flour / added sugar'), false, `refined_carbs should clear in AI context after flour exclusion, got: ${ctxAfter.summary}`);
+    assert.ok(ctxAfter.summary.includes('Draft edits: 1 swapped, 1 excluded'));
+    assert.ok(ctxAfter.details.includes('(swapped from Neutral Frying)'));
+    assert.ok(ctxAfter.details.includes('All-Purpose Flour [excluded]'));
+
+    // 2. Static guardrails: zero backdrop-filter across CSS, HTML & JS
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    assert.equal(/backdrop-filter/i.test(html), false, 'index.html must have zero backdrop-filter');
+    const jsFiles = readdirSync(join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+    for (const file of jsFiles) {
+      const src = readFileSync(join(ROOT, 'js', file), 'utf8');
+      assert.equal(/backdrop-filter/i.test(src), false, `js/${file} must have zero backdrop-filter`);
+    }
+
+    // 3. Single top-level initAIChatHistory() in js/ai.js
+    const aiSrc = readFileSync(join(ROOT, 'js/ai.js'), 'utf8');
+    const initCalls = aiSrc.match(/(?<!function\s)initAIChatHistory\s*\(\s*\)/g) || [];
+    assert.equal(initCalls.length, 1, `Expected 1 top-level initAIChatHistory() call, found ${initCalls.length}`);
+
+    // 4. Clean UTF-8 & no broken/private-use glyphs across all shipped files
+    const shippedFiles = [
+      'index.html', 'privacy.html', 'manifest.webmanifest', 'service-worker.js',
+      ...['js', 'css'].flatMap(d => readdirSync(join(ROOT, d)).map(f => join(d, f))),
+    ];
+    const badGlyph = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uFFFD\u25AF\uE000-\uF8FF]/;
+    for (const rel of shippedFiles) {
+      const raw = readFileSync(join(ROOT, rel));
+      const text = raw.toString('utf8');
+      assert.equal(Buffer.from(text, 'utf8').equals(raw), true, `${rel} must be valid UTF-8`);
+      assert.equal(badGlyph.test(text), false, `${rel} must not contain broken or private-use glyphs`);
+    }
+
+    // 5. No hardcoded #4CAF50 or rgba(76,175,80,...) on #dash-quick-recovery in index.html
+    const recoveryStart = html.indexOf('id="dash-quick-recovery"');
+    assert.ok(recoveryStart > 0, 'Expected #dash-quick-recovery in index.html');
+    const recoveryNext = html.indexOf('id="dash-plan-label"', recoveryStart);
+    const recoverySlice = html.slice(recoveryStart, recoveryNext);
+    assert.equal(/#4caf50/i.test(recoverySlice), false, '#dash-quick-recovery must not hardcode #4CAF50');
+    assert.equal(/rgba\s*\(\s*76\s*,\s*175\s*,\s*80/i.test(recoverySlice), false, '#dash-quick-recovery must not hardcode rgba(76,175,80,...)');
+    assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
+    assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
+
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v27
+    for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
+      assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
+    }
+    assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v27'/);
   });
 });

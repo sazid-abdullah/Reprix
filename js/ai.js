@@ -577,6 +577,7 @@ function toggleChat() {
 }
 
 function updateChatModelLabel() {
+  if(typeof renderNutritionAIStatus === 'function') renderNutritionAIStatus();
   const el = document.getElementById('chat-model-label');
   if(!el) return;
   const models = getModelsForProvider(aiConfig.provider);
@@ -592,6 +593,7 @@ function updateChatModelLabel() {
 
 function onChatModelChange(model) {
   if(model) setActiveModel(model);
+  if(typeof renderNutritionAIStatus === 'function') renderNutritionAIStatus();
 }
 
 function renderChatMessages() {
@@ -1288,7 +1290,38 @@ function handleQuickChip(action) {
   input.focus();
 }
 
+function _isAICoachReady() {
+  if(typeof isNutritionAIReady === 'function') return isNutritionAIReady();
+  if(typeof aiConfig === 'undefined' || !aiConfig) return false;
+  const provider = aiConfig.provider || 'groq';
+  if(provider === 'ollama' || (typeof providerRequiresApiKey === 'function' && !providerRequiresApiKey(provider))) {
+    return true;
+  }
+  if(typeof getProviderApiKey === 'function') {
+    return Boolean(String(getProviderApiKey(provider) || '').trim());
+  }
+  const perProviderKey = aiConfig.apiKeys && aiConfig.apiKeys[provider];
+  return Boolean(String(perProviderKey || aiConfig.apiKey || '').trim());
+}
+
 function suggestFoodSubstitution() {
+  if(!_isAICoachReady()) {
+    const hintEl = document.getElementById('nut-log-ai-hint');
+    const msg = 'AI food swaps need an AI key. Offline food search, barcode & quick logging work without one — add a free AI key in Settings to unlock swaps.';
+    if(typeof renderNutritionMissingKeyNotice === 'function' && renderNutritionMissingKeyNotice(hintEl, 'AI food swaps', msg)) {
+      if(hintEl && typeof hintEl.scrollIntoView === 'function') {
+        hintEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      return;
+    }
+    if(hintEl) {
+      hintEl.innerHTML = `<span>${escapeHtml(msg)}</span> <button type="button" class="btn-ghost nut-inline-setup-btn" onclick="if(typeof openAISettings==='function')openAISettings()" style="font-size:11px;padding:3px 8px;margin-left:4px">Set up AI →</button>`;
+      if(hintEl.style) hintEl.style.color = 'var(--orange)';
+      return;
+    }
+    alert(msg);
+    return;
+  }
   const today = getLocalDateStr();
   const entries = calorieLog[today] || [];
   const input = document.getElementById('chat-input');
@@ -1299,7 +1332,9 @@ function suggestFoodSubstitution() {
     const foods = entries.map(entry => `${entry.name} (${entry.grams || '?'}g, ${Math.round(entry.calories || 0)} cal)`).join('; ');
     input.value = `Suggest practical substitutions for these foods while preserving similar protein and improving my calorie or micronutrient balance: ${foods}. Give 3 alternatives with approximate calories and macros.`;
   }
-  toggleChat();
+  const panel = document.getElementById('ai-chat-panel');
+  if(!panel || !panel.classList.contains('open')) toggleChat();
+  if(typeof setChatHistoryView === 'function') setChatHistoryView(false);
   input.focus();
 }
 
@@ -1342,9 +1377,18 @@ async function generateCustomDish() {
   const servings = (Number.isFinite(rawServings) && rawServings > 0) ? Math.min(20, rawServings) : 1;
   const status = document.getElementById('custom-dish-status');
   const result = document.getElementById('custom-dish-result');
-  if(!info) { status.textContent = 'Describe the ingredients or dish first.'; status.style.color = 'var(--orange)'; return; }
-  if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) { status.textContent = 'Set up an AI provider in Settings first.'; status.style.color = 'var(--orange)'; return; }
-  if(aiConfig.shareHealthData === false) { status.textContent = 'Enable health-data sharing for personalized nutrition generation.'; status.style.color = 'var(--orange)'; return; }
+  if(!_isAICoachReady()) {
+    const msg = 'AI recipe generation needs an AI key. You can still build & log dishes offline by ingredients above — or add a free AI key in Settings.';
+    if(typeof renderNutritionMissingKeyNotice === 'function') {
+      renderNutritionMissingKeyNotice(status, 'AI recipe generation', msg);
+    } else if(status) {
+      status.innerHTML = `<span>${escapeHtml(msg)}</span> <button type="button" class="btn-ghost nut-inline-setup-btn" onclick="if(typeof openAISettings==='function')openAISettings()" style="font-size:11px;padding:3px 8px;margin-left:4px">Set up AI →</button>`;
+      if(status.style) status.style.color = 'var(--orange)';
+    }
+    return;
+  }
+  if(!info) { if(status) { status.textContent = 'Describe the ingredients or dish first.'; if(status.style) status.style.color = 'var(--orange)'; } return; }
+  if(aiConfig.shareHealthData === false) { if(status) { status.textContent = 'Enable health-data sharing for personalized nutrition generation.'; if(status.style) status.style.color = 'var(--orange)'; } return; }
   _customDishBusy = true;
   status.textContent = 'Creating recipe...'; status.style.color = 'var(--muted)';
   try {

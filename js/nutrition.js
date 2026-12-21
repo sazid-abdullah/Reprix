@@ -54,7 +54,7 @@ function renderIngredientBuilder() {
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <div>
           <div style="font-size:13px;font-weight:700">Build a dish from ingredients</div>
-          <div style="font-size:11px;color:var(--muted);margin-top:4px">Choose ingredients, add grams, and create a logged dish.</div>
+          <div style="font-size:11px;color:var(--muted);margin-top:4px">Offline math totals calories &amp; macros automatically. Optionally use AI to estimate all 15 micronutrients.</div>
         </div>
         <button class="btn-ghost" onclick="clearIngredientBuilder()" style="font-size:11px;color:var(--muted);padding:6px 10px">Clear</button>
       </div>
@@ -75,7 +75,7 @@ function renderIngredientBuilder() {
         <button class="btn-ghost" onclick="saveCurrentRecipe()" style="justify-content:center">Save recipe</button>
         <button type="button" class="btn-ghost" onclick="openFoodSearchModal('ingredient')" style="justify-content:center">Search DB</button>
         <button class="btn-ghost" onclick="lookupIngredientMacros(this)" style="justify-content:center">AI macros</button>
-        ${ingredientBuilder.items.length ? '<button type="button" class="btn-ghost" id="ib-ai-eval-btn" onclick="evaluateBuilderDishWithAI()" style="justify-content:center">✨ AI Micros</button>' : ''}
+        ${ingredientBuilder.items.length ? '<button type="button" class="btn-ghost" id="ib-ai-eval-btn" onclick="evaluateBuilderDishWithAI()" title="Optionally estimate all 15 micronutrients for this dish using AI" style="justify-content:center">✨ Estimate 15 Micros (AI)</button>' : ''}
         <button class="btn-red" onclick="addIngredientToDish('custom')" style="justify-content:center">Add ingredient</button>
         <button class="btn-ghost" onclick="createIngredientDish()" style="justify-content:center">Log dish</button>
       </div>
@@ -199,8 +199,12 @@ async function lookupIngredientMacros(button) {
     alert('Enter a custom ingredient name first.');
     return;
   }
-  if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) {
-    alert(missingApiKeyMessage());
+  if(!isNutritionAIReady()) {
+    const statusEl = document.getElementById('ib-ai-status');
+    const msg = 'AI macro lookup needs an AI key. You can enter macros manually or use Search DB offline — add a free AI key in Settings to unlock AI lookups.';
+    if(!renderNutritionMissingKeyNotice(statusEl, 'AI macro lookup', msg)) {
+      alert(msg);
+    }
     return;
   }
   const btn = button || { disabled: false, textContent: 'AI macros' };
@@ -277,6 +281,10 @@ async function evaluateBuilderDishWithAI() {
       statusEl.textContent = 'AI nutrition evaluator is unavailable right now.';
       statusEl.style.color = 'var(--orange)';
     }
+    return null;
+  }
+  if(!isNutritionAIReady()) {
+    renderNutritionMissingKeyNotice(statusEl, 'AI 15-micronutrient estimation', 'Offline calorie & macro math already works. Add a free AI key in Settings to estimate all 15 micronutrients.');
     return null;
   }
 
@@ -507,8 +515,13 @@ async function logQuickFood() {
   const gramsText = parseGramsFromText(name);
   const grams = Number.isFinite(gramsInput) && gramsInput > 0 ? gramsInput : gramsText;
   if(!name) { alert('Enter a food name.'); return; }
-  if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) {
-    alert(missingApiKeyMessage());
+  if(!isNutritionAIReady()) {
+    const hintEl = document.getElementById('nut-log-ai-hint');
+    if(!renderNutritionMissingKeyNotice(hintEl, 'AI Quick Log')) {
+      alert(_nutritionMissingKeyText('AI Quick Log'));
+    } else if(typeof hintEl.scrollIntoView === 'function') {
+      hintEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
     return;
   }
 
@@ -611,6 +624,15 @@ async function estimateFoodMacros(name, grams, country) {
 }
 
 function askAIToCount() {
+  if(!isNutritionAIReady()) {
+    const hintEl = document.getElementById('nut-log-ai-hint');
+    if(!renderNutritionMissingKeyNotice(hintEl, 'AI meal estimation')) {
+      alert(_nutritionMissingKeyText('AI meal estimation'));
+    } else if(typeof hintEl.scrollIntoView === 'function') {
+      hintEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    return;
+  }
   const desc = document.getElementById('food-name-input').value.trim();
   const gramsInput = parseFloat(document.getElementById('food-grams-input').value);
   const gramsText = parseGramsFromText(desc);
@@ -699,7 +721,167 @@ function logBrandedProduct() {
   toggleLabelForm();
 }
 
+function isNutritionAIReady() {
+  if (typeof aiConfig === 'undefined' || !aiConfig) return false;
+  const provider = aiConfig.provider || 'groq';
+  if (provider === 'ollama' || (typeof providerRequiresApiKey === 'function' && !providerRequiresApiKey(provider))) {
+    return true;
+  }
+  if (typeof getProviderApiKey === 'function') {
+    return Boolean(String(getProviderApiKey(provider) || '').trim());
+  }
+  const perProviderKey = aiConfig.apiKeys && aiConfig.apiKeys[provider];
+  return Boolean(String(perProviderKey || aiConfig.apiKey || '').trim());
+}
+
+function _nutritionMissingKeyText(featureLabel, detailOverride) {
+  if (detailOverride) return detailOverride;
+  const label = featureLabel || 'This AI feature';
+  return `${label} needs an AI key. Offline food search, barcode & quick logging work without one — add a free AI key in Settings to unlock it.`;
+}
+
+function renderNutritionMissingKeyNotice(el, featureLabel, detailOverride) {
+  if (!el) return false;
+  const text = _nutritionMissingKeyText(featureLabel, detailOverride);
+  el.innerHTML = `<span>${escapeHtml(text)}</span> <button type="button" class="btn-ghost nut-inline-setup-btn" onclick="if(typeof openAISettings==='function')openAISettings()" style="font-size:11px;padding:3px 8px;margin-left:4px">Set up AI →</button>`;
+  if (el.style) el.style.color = 'var(--orange)';
+  return true;
+}
+
+function renderNutritionAIStatus() {
+  const ready = isNutritionAIReady();
+  const pill = document.getElementById('nut-ai-status-pill');
+  if (pill) {
+    if (ready) {
+      pill.textContent = '✨ AI Ready';
+      if (pill.classList) {
+        pill.classList.add('is-ready');
+        pill.classList.remove('is-offline');
+      }
+      pill.title = 'AI Coach ready — tap to manage settings';
+      if (typeof pill.setAttribute === 'function') {
+        pill.setAttribute('aria-label', 'AI Coach ready — tap to manage settings');
+      }
+    } else {
+      pill.textContent = '⚡ Offline Mode · Set up AI →';
+      if (pill.classList) {
+        pill.classList.add('is-offline');
+        pill.classList.remove('is-ready');
+      }
+      pill.title = 'All core tracking works offline — tap to set up an AI key';
+      if (typeof pill.setAttribute === 'function') {
+        pill.setAttribute('aria-label', 'All core tracking works offline — tap to set up an AI key');
+      }
+    }
+  }
+  const hint = document.getElementById('nut-log-ai-hint');
+  if (hint) {
+    hint.textContent = ready
+      ? 'Offline search & logging work anytime. AI buttons can estimate text meals, label photos, and healthier swaps.'
+      : 'Offline food search, barcode & quick log work without a key. Add a free AI key in Settings to unlock meal estimates & swaps.';
+    if (hint.style) hint.style.color = '';
+  }
+}
+
+function _getTodayNutritionTotals() {
+  const today = getLocalDateStr();
+  const entries = (calorieLog && Array.isArray(calorieLog[today])) ? calorieLog[today] : [];
+  const rawTarget = typeof getTodayCalorieTarget === 'function' ? Number(getTodayCalorieTarget()) : 0;
+  const target = (Number.isFinite(rawTarget) && rawTarget > 0) ? Math.round(rawTarget) : 2000;
+  const totalCals = Math.round(entries.reduce((s, e) => s + (Number(e && e.calories) || 0), 0));
+  const totalP = Math.round(entries.reduce((s, e) => s + (Number(e && e.protein) || 0), 0));
+  const totalC = Math.round(entries.reduce((s, e) => s + (Number(e && e.carbs) || 0), 0));
+  const totalF = Math.round(entries.reduce((s, e) => s + (Number(e && e.fat) || 0), 0));
+  const wList = (typeof weights !== 'undefined' && Array.isArray(weights)) ? weights : [];
+  const latestWeight = wList.length
+    ? wList.reduce((latest, entry) => (!latest || entry.date > latest.date) ? entry : latest, null)
+    : null;
+  const goals = (typeof userGoals !== 'undefined' && userGoals && typeof userGoals === 'object') ? userGoals : {};
+  const explicitProtein = Number(goals.proteinTarget);
+  const proteinTarget = (Number.isFinite(explicitProtein) && explicitProtein > 0)
+    ? Math.round(explicitProtein)
+    : (latestWeight && Number.isFinite(Number(latestWeight.val)) && Number(latestWeight.val) > 0
+      ? Math.round(Number(latestWeight.val) * 1.6)
+      : null);
+  const diff = target - totalCals;
+  const rawPct = target > 0 ? Math.round((totalCals / target) * 100) : 0;
+  return {
+    today,
+    entries,
+    target,
+    totalCals,
+    totalP,
+    totalC,
+    totalF,
+    proteinTarget,
+    remainingCals: Math.max(0, diff),
+    overCals: diff < 0 ? Math.abs(diff) : 0,
+    isOver: diff < 0,
+    rawPct,
+    barPct: Math.min(100, Math.max(0, rawPct)),
+  };
+}
+
+function renderNutritionSummary() {
+  const el = document.getElementById('nut-summary-text');
+  if (!el) return;
+  const s = _getTodayNutritionTotals();
+  const remainHtml = s.isOver
+    ? `<span class="nut-summary-rem is-over">${escapeHtml(String(s.overCals))} over</span>`
+    : `<span class="nut-summary-rem">${escapeHtml(String(s.remainingCals))} left</span>`;
+  const proteinHtml = s.proteinTarget
+    ? `P <strong>${escapeHtml(String(s.totalP))}</strong>/${escapeHtml(String(s.proteinTarget))}g`
+    : `P <strong>${escapeHtml(String(s.totalP))}g</strong>`;
+  el.innerHTML = `<span class="nut-summary-kcal"><strong>${escapeHtml(String(s.totalCals))}</strong> / ${escapeHtml(String(s.target))} kcal</span><span class="nut-summary-sep">·</span>${remainHtml}<span class="nut-summary-sep">·</span><span class="nut-summary-pro">${proteinHtml}</span>`;
+}
+
+function renderDashboardNutritionSummary() {
+  const el = document.getElementById('dash-nutrition-summary');
+  if (!el) return;
+  const s = _getTodayNutritionTotals();
+  const isClose = !s.isOver && s.rawPct > 80;
+  const statusCls = s.isOver ? ' is-over' : (isClose ? ' is-close' : '');
+  const barColor = s.rawPct > 100 ? 'var(--red)' : s.rawPct > 80 ? 'var(--yellow)' : 'var(--green)';
+  const remainText = s.isOver
+    ? `${s.overCals} kcal over`
+    : `${s.remainingCals} kcal left`;
+  const proteinPillText = s.proteinTarget
+    ? `P ${s.totalP}/${s.proteinTarget}g`
+    : `P ${s.totalP}g`;
+  const countNote = s.entries.length
+    ? `${s.entries.length} item${s.entries.length === 1 ? '' : 's'} logged`
+    : 'Nothing logged yet today';
+
+  el.innerHTML = `
+    <div class="dash-nut-head">
+      <div class="dash-nut-kcal">
+        <strong class="dash-nut-eaten">${escapeHtml(String(s.totalCals))}</strong>
+        <span class="dash-nut-target">/ ${escapeHtml(String(s.target))} kcal</span>
+      </div>
+      <span class="dash-nut-remaining${statusCls}">${escapeHtml(remainText)}</span>
+    </div>
+    <div class="dash-nut-bar cardio-bar" role="progressbar" aria-valuenow="${escapeHtml(String(s.barPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Daily calorie progress">
+      <div class="dash-nut-fill cardio-fill${statusCls}" style="width:${escapeHtml(String(s.barPct))}%;background:${barColor}"></div>
+    </div>
+    <div class="dash-nut-meta">
+      <div class="cal-macro-pills dash-nut-macros">
+        <span class="cal-macro-pill p">${escapeHtml(proteinPillText)}</span>
+        <span class="cal-macro-pill c">C ${escapeHtml(String(s.totalC))}g</span>
+        <span class="cal-macro-pill f">F ${escapeHtml(String(s.totalF))}g</span>
+      </div>
+      <span class="dash-nut-count">${escapeHtml(countNote)}</span>
+    </div>
+    <div class="dash-nut-actions">
+      <button type="button" class="btn-red dash-nut-btn" onclick="openNutritionTab('log', { focusInput: true })">+ Log Food</button>
+      <button type="button" class="btn-ghost dash-nut-btn" onclick="openNutritionTab('recipes')">🌍 Recipes</button>
+      <button type="button" class="btn-ghost dash-nut-btn" onclick="openNutritionTab('builder')">🍳 Dish Builder</button>
+    </div>`;
+}
+
 function renderCalorieTracker() {
+  renderNutritionSummary();
+  renderDashboardNutritionSummary();
+  renderNutritionAIStatus();
   const el = document.getElementById('cal-tracker-content');
   if(!el) return;
 
@@ -880,9 +1062,8 @@ async function estimateDailyMicronutrients() {
     status.style.color = 'var(--orange)';
     return;
   }
-  if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) {
-    status.textContent = 'Set up an AI provider in Settings first.';
-    status.style.color = 'var(--orange)';
+  if(!isNutritionAIReady()) {
+    renderNutritionMissingKeyNotice(status, 'AI micronutrient estimation', 'Offline food tracking works without a key. Add a free AI key in Settings to estimate daily micronutrients.');
     return;
   }
   if(aiConfig.shareHealthData === false) {
@@ -1088,10 +1269,32 @@ function hvCostLabel(costBdt, costUsd, region) {
   return '';
 }
 
+const HV_SUMMARY_LABELS = {
+  region: { bd: 'Bangladesh', sa: 'South Asian', med: 'Mediterranean', west: 'Western' },
+  budget: { budget: 'Budget', moderate: 'Moderate', premium: 'Flexible' },
+  diet:   { veg: 'Vegetarian', pesc: 'Eggetarian + Fish', dairyfree: 'Dairy-Free' },
+  prep:   { quick: 'Under 10m', medium: '15–25m', prep: 'Meal Prep' },
+};
+
+function updateHVFiltersSummary(prefs) {
+  const summaryEl = document.getElementById('hv-filters-summary');
+  if (!summaryEl) return;
+  const p = prefs || getNutritionPrefs();
+  const active = [];
+  if (p.region && p.region !== 'all') active.push(HV_SUMMARY_LABELS.region[p.region] || p.region);
+  if (p.diet && p.diet !== 'halal') active.push(HV_SUMMARY_LABELS.diet[p.diet] || p.diet);
+  if (p.budget && p.budget !== 'all') active.push(HV_SUMMARY_LABELS.budget[p.budget] || p.budget);
+  if (p.prep && p.prep !== 'all') active.push(HV_SUMMARY_LABELS.prep[p.prep] || p.prep);
+  summaryEl.textContent = active.length
+    ? `🎛️ Filters · ${active.join(' · ')}`
+    : '🎛️ Filter Recipes (All)';
+}
+
 function renderHVFilters() {
+  const prefs = getNutritionPrefs();
+  updateHVFiltersSummary(prefs);
   const el = document.getElementById('hv-filters');
   if(!el) return;
-  const prefs = getNutritionPrefs();
   el.innerHTML = Object.entries(HV_FILTERS).map(([group, f]) => `
     <div class="hv-filter-group">
       <div class="hv-filter-label">${f.label}</div>
@@ -1225,7 +1428,14 @@ function setHVStatus(text, color) {
 }
 
 async function generateHVMealAI() {
-  if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) { setHVStatus('⚠️ ' + missingApiKeyMessage(), 'var(--orange)'); return; }
+  if(!isNutritionAIReady()) {
+    const statusEl = document.getElementById('hv-ai-status');
+    const msg = 'AI meal generation needs an AI key. All built-in recipes & offline food tracking work without one — add a free AI key in Settings to unlock it.';
+    if(!renderNutritionMissingKeyNotice(statusEl, 'AI meal generation', msg)) {
+      setHVStatus(msg, 'var(--orange)');
+    }
+    return;
+  }
   if(aiOfflineBlocked()) { setHVStatus(AI_OFFLINE_MESSAGE, 'var(--orange)'); return; }
   const prefs = getNutritionPrefs();
   const label = (group) => (HV_FILTERS[group].options.find(([v]) => v === prefs[group]) || [,''])[1].replace(/^[^A-Za-z]+/, '');
