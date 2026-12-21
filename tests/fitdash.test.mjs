@@ -2870,7 +2870,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4606,9 +4606,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v28 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v29 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -5860,7 +5860,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v28', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v29', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -5959,9 +5959,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v28
+    // 5. service-worker.js at fitdash-shell-v29
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
   });
 });
 
@@ -6417,7 +6417,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v28, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v29, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6503,13 +6503,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v28
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v29
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v28'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
   });
 });
 
@@ -6763,5 +6763,247 @@ describe('AI Meal Plan Generation, Resilient Parsing, Applying & Saving', () => 
     ctx.openAIPlanChat();
     assert.ok(getEl('chat-input').value.includes('|||FITDASH_PLAN|||'), 'openAIPlanChat prompt must instruct FITDASH_PLAN JSON block');
     assert.ok(getEl('chat-input').value.includes('|||END_PLAN|||'), 'openAIPlanChat prompt must include END_PLAN delimiter');
+  });
+
+  it('enriches compact meal offline with P/C/F pills, ingredients, 15-micronutrient grid, oil swap, and logs full macros + 15 micros via logAIMealPlanItem', () => {
+    const { ctx, getEl, makeBtnHost } = setupMealPlanSandbox();
+
+    // Verify compact parenthetical + "+" ingredient extraction without double-counting dish titles
+    const curryIngs = JSON.parse(JSON.stringify(ctx._extractInlineIngredientsFromMeal({
+      name: 'Chicken Curry (180g chicken, 2 tsp oil) + 270g cooked rice + 100g lal shak',
+    })));
+    assert.deepEqual(
+      curryIngs.map(i => i.name.toLowerCase()),
+      ['chicken', 'oil', 'cooked rice', 'lal shak'],
+      'Should extract parenthetical ingredients + split "+" segments without double-counting Chicken Curry'
+    );
+    assert.equal(curryIngs[0].grams, 180);
+    assert.equal(curryIngs[2].grams, 270);
+    assert.equal(curryIngs[3].grams, 100);
+
+    // Compact Dim Vaja meal with kcal + protein only
+    const compactPlan = {
+      dailyCal: 540,
+      meals: {
+        breakfast: [{ name: 'Dim Vaja (3 eggs, 30g onion, 2 tsp oil) + 2 Rotis', emoji: '🍳', kcal: 540, desc: '25P' }],
+        lunch: [],
+        dinner: [],
+        snacks: [],
+      },
+    };
+    ctx.applyAIPlan(compactPlan);
+
+    const enriched = JSON.parse(JSON.stringify(ctx.enrichAIMealDetails(vm.runInContext('aiPlan.meals.breakfast[0]', ctx))));
+    assert.equal(enriched.kcal, 540, 'Must preserve explicit kcal');
+    assert.equal(enriched.protein, 25, 'Must preserve explicit protein parsed from 25P');
+    assert.ok(enriched.carbs > 0, `Expected offline-estimated carbs > 0, got ${enriched.carbs}`);
+    assert.ok(enriched.fat > 0, `Expected offline-estimated fat > 0, got ${enriched.fat}`);
+    assert.equal(enriched.macrosEstimated, true, 'Missing C/F filled offline must flag macrosEstimated');
+    assert.equal(enriched.ingredients.length, 4, 'Expected 4 extracted ingredients (eggs, onion, oil, Rotis)');
+    assert.ok(enriched.micros && enriched.micros.iron_mg > 0 && enriched.micros.vitamin_b12_mcg > 0, 'Expected non-zero 15 micros from offline eval');
+    assert.ok(enriched.swaps.some(s => /oil|spray/i.test(s)), `Expected oil swap suggestion, got: ${JSON.stringify(enriched.swaps)}`);
+
+    // Rendered card includes macro pills, Est. offline badge, ingredients list, 15-micro grid, swaps, and actions
+    const html = getEl('plan-ai-content').innerHTML;
+    assert.ok(html.includes('id="mc-ai-breakfast-0"'));
+    assert.ok(html.includes('cal-macro-pill p'));
+    assert.ok(html.includes('cal-macro-pill c'));
+    assert.ok(html.includes('cal-macro-pill f'));
+    assert.ok(html.includes('Est. offline'));
+    assert.ok(html.includes('class="hv-ingredients"'));
+    assert.ok(html.includes('🧪 Micronutrients (15)'));
+    assert.ok(html.includes('class="ndb-micro-grid"'));
+    assert.ok(html.includes('Vitamin B12'));
+    assert.ok(html.includes('Possible Swaps'));
+    assert.ok(html.includes('Olive Oil (Light Spray)'));
+    assert.ok(html.includes("logAIMealPlanItem('breakfast', 0, this)"));
+    assert.ok(html.includes("enrichAIMealWithAI('breakfast', 0, this)"));
+    assert.ok(html.includes("swapAIMealWithAI('breakfast', 0, this)"));
+
+    // logAIMealPlanItem logs full macros + 15 micros to calorieLog
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`calorieLog = { '${today}': [] };`, ctx);
+    const logBtn = makeBtnHost('log-btn');
+    ctx.logAIMealPlanItem('breakfast', 0, logBtn);
+    assert.equal(logBtn.textContent, '✓ Logged');
+    assert.equal(logBtn.disabled, true);
+
+    const loggedList = JSON.parse(vm.runInContext(`JSON.stringify(calorieLog['${today}'])`, ctx));
+    assert.equal(loggedList.length, 1);
+    assert.equal(loggedList[0].source, 'ai-plan');
+    assert.equal(loggedList[0].calories, 540);
+    assert.equal(loggedList[0].protein, 25);
+    assert.ok(loggedList[0].carbs > 0 && loggedList[0].fat > 0);
+    assert.ok(loggedList[0].micros && loggedList[0].micros.iron_mg > 0 && loggedList[0].micros.vitamin_b12_mcg > 0);
+  });
+
+  it('enrichAIMealWithAI and swapAIMealWithAI persist updates, keep card open, ignore stale responses, and guard missing key / errors without mutating aiPlan', async () => {
+    const { ctx, getEl, makeBtnHost } = setupMealPlanSandbox();
+
+    const basePlan = {
+      dailyCal: 1240,
+      meals: {
+        breakfast: [{ name: 'Dim Vaja (3 eggs, 30g onion, 2 tsp oil) + 2 Rotis', emoji: '🍳', kcal: 540, desc: '25P' }],
+        lunch: [{ name: 'Chicken Curry + Rice', emoji: '🍛', kcal: 700, protein: 48, carbs: 80, fat: 18 }],
+        dinner: [],
+        snacks: [],
+      },
+    };
+    ctx.applyAIPlan(basePlan);
+    const snapshotBefore = vm.runInContext('JSON.stringify(aiPlan)', ctx);
+
+    // 1. Missing API key: shows friendly notice with openAISettings(), never calls callAI, never mutates aiPlan
+    let aiCalls = 0;
+    ctx.callAI = async () => { aiCalls++; return '{}'; };
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} };", ctx);
+
+    const resNoKey1 = await ctx.enrichAIMealWithAI('breakfast', 0, makeBtnHost('b1'));
+    const resNoKey2 = await ctx.swapAIMealWithAI('breakfast', 0, makeBtnHost('b2'));
+    assert.equal(resNoKey1, null);
+    assert.equal(resNoKey2, null);
+    assert.equal(aiCalls, 0);
+    assert.equal(vm.runInContext('JSON.stringify(aiPlan)', ctx), snapshotBefore);
+    assert.ok(getEl('ai-meal-status-breakfast-0').innerHTML.includes('openAISettings()'));
+
+    // 2. AI error: leaves aiPlan untouched and reports friendly error
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'gsk_valid_key' } };", ctx);
+    ctx.callAI = async () => { aiCalls++; throw new Error('Simulated rate limit'); };
+    const resErr1 = await ctx.enrichAIMealWithAI('breakfast', 0, makeBtnHost('b3'));
+    const resErr2 = await ctx.swapAIMealWithAI('breakfast', 0, makeBtnHost('b4'));
+    assert.equal(resErr1, null);
+    assert.equal(resErr2, null);
+    assert.equal(vm.runInContext('JSON.stringify(aiPlan)', ctx), snapshotBefore);
+    assert.match(getEl('ai-meal-status-breakfast-0').textContent, /failed|Could not update/i);
+
+    // 3. enrichAIMealWithAI succeeds: updates aiPlan, persists fitdash_ai_plan, renders steps/micros/swaps, re-opens card
+    ctx.callAI = async () => JSON.stringify({
+      kcal: 530,
+      protein: 27,
+      carbs: 46,
+      fat: 24,
+      desc: 'High-protein Bangladeshi egg scramble with whole-wheat rotis',
+      ingredients: [
+        { name: 'Whole Eggs', measure: '3 large', grams: 150 },
+        { name: 'Onion', measure: '30g', grams: 30 },
+        { name: 'Soybean Oil', measure: '2 tsp', grams: 9 },
+        { name: 'Atta Ruti', measure: '2 pieces', grams: 100 },
+      ],
+      steps: ['Whisk eggs with chopped onion and chili.', 'Cook on non-stick pan with minimal oil for 3 minutes.', 'Serve hot with 2 warm atta rutis.'],
+      volumeSwap: 'Use 1 tsp oil spray and add 80g tomato + spinach for extra satiety.',
+      micros: {
+        fiber_g: 6.4, sodium_mg: 380, potassium_mg: 420, calcium_mg: 115, iron_mg: 3.9,
+        magnesium_mg: 62, zinc_mg: 2.6, phosphorus_mg: 390, folate_mcg: 98, vitamin_a_mcg: 260,
+        vitamin_c_mg: 5.5, vitamin_d_mcg: 3.3, vitamin_e_mg: 2.8, vitamin_k_mcg: 19, vitamin_b12_mcg: 1.7,
+      },
+    });
+    const enrichedMeal = await ctx.enrichAIMealWithAI('breakfast', 0, makeBtnHost('b5'));
+    assert.ok(enrichedMeal);
+    assert.equal(vm.runInContext('aiPlan.meals.breakfast[0].kcal', ctx), 530);
+    assert.equal(vm.runInContext('aiPlan.meals.breakfast[0].protein', ctx), 27);
+    assert.equal(vm.runInContext('aiPlan.meals.breakfast[0].steps.length', ctx), 3);
+    assert.equal(vm.runInContext('aiPlan.dailyCal', ctx), 1230);
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_ai_plan')).meals.breakfast[0].steps.length, 3);
+    assert.equal(getEl('mc-ai-breakfast-0').classList.contains('open'), true, 'Card must stay open after enrichAIMealWithAI');
+    const htmlAfterEnrich = getEl('plan-ai-content').innerHTML;
+    assert.ok(htmlAfterEnrich.includes('Whisk eggs with chopped onion and chili.'));
+    assert.ok(htmlAfterEnrich.includes('Use 1 tsp oil spray'));
+    assert.ok(htmlAfterEnrich.includes('6.4g'));
+
+    // 4. swapAIMealWithAI succeeds: replaces meal, recalculates dailyCal, persists, keeps card open
+    ctx.callAI = async () => JSON.stringify({
+      name: 'Greek Yogurt & Berry Protein Oats',
+      emoji: '🥣',
+      kcal: 490,
+      protein: 38,
+      carbs: 58,
+      fat: 10,
+      desc: 'Creamy high-volume protein oats',
+      ingredients: [
+        { name: 'Rolled Oats', measure: '60g', grams: 60 },
+        { name: 'Greek Yogurt', measure: '200g', grams: 200 },
+        { name: 'Blueberries', measure: '80g', grams: 80 },
+      ],
+      steps: ['Cook oats in water for 4 minutes.', 'Fold in Greek yogurt and top with berries.'],
+      volumeSwap: 'Add grated zucchini while simmering oats for 2x bowl volume.',
+      micros: {
+        fiber_g: 8.2, sodium_mg: 110, potassium_mg: 510, calcium_mg: 240, iron_mg: 3.1,
+        magnesium_mg: 95, zinc_mg: 2.9, phosphorus_mg: 410, folate_mcg: 52, vitamin_a_mcg: 45,
+        vitamin_c_mg: 12, vitamin_d_mcg: 0.4, vitamin_e_mg: 1.1, vitamin_k_mcg: 16, vitamin_b12_mcg: 1.2,
+      },
+    });
+    const swappedMeal = await ctx.swapAIMealWithAI('breakfast', 0, makeBtnHost('b6'));
+    assert.ok(swappedMeal);
+    assert.equal(vm.runInContext('aiPlan.meals.breakfast[0].name', ctx), 'Greek Yogurt & Berry Protein Oats');
+    assert.equal(vm.runInContext('aiPlan.dailyCal', ctx), 1190, 'dailyCal should recalculate (490 + 700)');
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_ai_plan')).meals.breakfast[0].name, 'Greek Yogurt & Berry Protein Oats');
+    assert.equal(getEl('mc-ai-breakfast-0').classList.contains('open'), true, 'Card must stay open after swapAIMealWithAI');
+    assert.ok(getEl('plan-ai-content').innerHTML.includes('Greek Yogurt &amp; Berry Protein Oats'));
+
+    // 5. Stale request guard: if aiPlan is replaced mid-request, stale completion is ignored
+    let resolveDeferred;
+    ctx.callAI = () => new Promise(res => { resolveDeferred = res; });
+    const pendingSwap = ctx.swapAIMealWithAI('breakfast', 0, makeBtnHost('b7'));
+    ctx.applyAIPlan({
+      dailyCal: 1600,
+      meals: { breakfast: [{ name: 'Brand New Plan Meal', kcal: 400 }], lunch: [{ name: 'Dal Bowl', kcal: 600 }], dinner: [{ name: 'Fish', kcal: 600 }], snacks: [] },
+    });
+    resolveDeferred(JSON.stringify({ name: 'Stale Swapped Meal', kcal: 500 }));
+    const staleResult = await pendingSwap;
+    assert.equal(staleResult, null, 'Stale AI response must be ignored after aiPlan replacement');
+    assert.equal(vm.runInContext('aiPlan.meals.breakfast[0].name', ctx), 'Brand New Plan Meal');
+  });
+
+  it('renders Snacks as full expandable .meal-card entries, includes rich schema fields in prompts, and styles .ai-meal-* + #nut-summary-bar wallpaper contrast', () => {
+    const { ctx, getEl } = setupMealPlanSandbox();
+
+    // 1. Prompts include protein, carbs, fat, ingredients, steps, and volumeSwap
+    const sysPrompt = ctx.buildSystemPrompt();
+    for (const token of ['"protein"', '"carbs"', '"fat"', '"ingredients"', '"steps"', '"volumeSwap"']) {
+      assert.ok(sysPrompt.includes(token), `buildSystemPrompt must include ${token} in FITDASH_PLAN schema`);
+    }
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'gsk_valid_key' } };", ctx);
+    ctx.openAIPlanChat();
+    const chatPrompt = getEl('chat-input').value;
+    for (const token of ['"protein"', '"carbs"', '"fat"', '"ingredients"', '"steps"', '"volumeSwap"']) {
+      assert.ok(chatPrompt.includes(token), `openAIPlanChat prompt must include ${token} in FITDASH_PLAN schema`);
+    }
+
+    // 2. Snacks render as full expandable .meal-card entries (not compact .snack-item tiles)
+    ctx.applyAIPlan({
+      dailyCal: 850,
+      meals: {
+        breakfast: [{ name: 'Oats Bowl', kcal: 450, protein: 30, carbs: 55, fat: 10 }],
+        lunch: [],
+        dinner: [],
+        snacks: [{
+          name: 'Roasted Chola & Boiled Egg (2 eggs, 50g chickpeas)',
+          emoji: '🍎',
+          kcal: 400,
+          protein: 24,
+          carbs: 38,
+          fat: 14,
+          steps: ['Boil 2 eggs for 9 minutes.', 'Serve with lightly spiced roasted chola.'],
+          volumeSwap: 'Add 100g diced cucumber & tomato to double snack volume.',
+        }],
+      },
+    });
+    const html = getEl('plan-ai-content').innerHTML;
+    assert.ok(html.includes('id="mc-ai-snacks-0"'), 'Snacks must render with expandable mc-ai-snacks-0 .meal-card');
+    assert.equal(html.includes('class="snack-item"'), false, 'Snacks must no longer render as legacy compact .snack-item tiles');
+    assert.ok(html.includes("toggleMeal('mc-ai-snacks-0')"));
+    assert.ok(html.includes("logAIMealPlanItem('snacks', 0, this)"));
+    assert.ok(html.includes("enrichAIMealWithAI('snacks', 0, this)"));
+    assert.ok(html.includes("swapAIMealWithAI('snacks', 0, this)"));
+    assert.ok(html.includes('Boil 2 eggs for 9 minutes.'));
+    assert.ok(html.includes('Add 100g diced cucumber &amp; tomato'));
+
+    // 3. CSS includes AI meal card classes, mobile 44px tap targets, #nut-summary-bar wallpaper contrast, and zero backdrop-filter
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    for (const cls of ['.ai-meal-sub', '.ai-meal-est-badge', '.ai-meal-micros', '.ai-meal-swaps', '.ai-meal-actions', '.ai-meal-status']) {
+      assert.ok(css.includes(cls), `css/style.css must define ${cls}`);
+    }
+    assert.match(css, /\[data-wallpaper="on"\]\s*#nut-summary-bar[\s\S]*background:\s*var\(--card\)/);
+    assert.match(css, /\[data-wallpaper="on"\]\s*#nut-summary-bar\s*\.nut-summary-text[\s\S]*color:\s*var\(--text\)/);
+    assert.equal(/backdrop-filter/i.test(css), false);
   });
 });

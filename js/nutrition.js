@@ -693,7 +693,7 @@ function openAIPlanChat() {
     : '';
   const input = document.getElementById('chat-input');
   if(input) {
-    input.value = `Create a personalized daily meal plan based on my current goals, profile, and cuisine preference. ${preferenceHint} ${recentHint} Include breakfast, lunch, dinner, and snacks with calories, macros, ingredients, and concise cooking steps for each item. Include the structured |||FITDASH_PLAN|||{"dailyCal":2000,"meals":{"breakfast":[{"name":"...","emoji":"🍳","kcal":500,"desc":"25g P · 55g C · 15g F","recipe":"ingredients with grams","steps":["step 1"]}],"lunch":[...],"dinner":[...],"snacks":[...]}}|||END_PLAN||| JSON block so I can apply and save the plan directly.`;
+    input.value = `Create a personalized daily meal plan based on my current goals, profile, and cuisine preference. ${preferenceHint} ${recentHint} Include breakfast, lunch, dinner, and snacks with calories, protein, carbs, fat, ingredients ([{name, measure, grams}]), numbered cooking steps, and a volumeSwap for every item. Include the structured |||FITDASH_PLAN|||{"dailyCal":2000,"meals":{"breakfast":[{"name":"...","emoji":"🍳","kcal":500,"protein":35,"carbs":55,"fat":14,"desc":"High-protein start","ingredients":[{"name":"Eggs","measure":"3","grams":150}],"steps":["Step 1","Step 2"],"volumeSwap":"Swap 1 tsp oil for cooking spray and add 100g spinach"}],"lunch":[...],"dinner":[...],"snacks":[...]}}|||END_PLAN||| JSON block so I can apply and save the plan directly.`;
     if(typeof input.focus === 'function') input.focus();
   }
   setTimeout(() => sendChatMessage(), 600);

@@ -798,7 +798,7 @@ INSTRUCTIONS:
 - When the user asks to personalize app data, propose changes using approval markers only. Never claim a change was applied until the user presses Apply.
 - For goal edits, output |||FITDASH_GOALS|||JSON|||END_GOALS||| with only requested fields: calTarget, proteinTarget, carbTarget, fatTarget, waterTarget, goalType.
 - Nutrition follows Reprix's High-Volume Satiety Principle: lean protein, lots of low-calorie vegetables, measured starch, minimal oil.
-- For a daily meal plan (breakfast, lunch, dinner, snacks), output |||FITDASH_PLAN|||{"dailyCal":2000,"meals":{"breakfast":[{"name":"...","emoji":"🍳","kcal":500,"desc":"25g P · 55g C · 15g F","recipe":"ingredients with grams","steps":["step 1"]}],"lunch":[...],"dinner":[...],"snacks":[...]}}|||END_PLAN||| as strict valid JSON. Never put meal plans inside FITDASH_FOOD.
+- For a daily meal plan (breakfast, lunch, dinner, snacks), output |||FITDASH_PLAN|||{"dailyCal":2000,"meals":{"breakfast":[{"name":"...","emoji":"🍳","kcal":500,"protein":35,"carbs":55,"fat":14,"desc":"High-protein start","ingredients":[{"name":"Eggs","measure":"3","grams":150}],"steps":["Step 1","Step 2"],"volumeSwap":"Swap 1 tsp oil for cooking spray and add 100g spinach"}],"lunch":[...],"dinner":[...],"snacks":[...]}}|||END_PLAN||| as strict valid JSON. Include protein, carbs, fat, ingredients ([{name, measure, grams}]), numbered steps, and volumeSwap on every breakfast, lunch, dinner, and snack item. Never put meal plans inside FITDASH_FOOD.
 - Use |||FITDASH_FOOD|||JSON|||END_FOOD||| only for logging already-eaten food entries as a JSON array of {"name","grams","calories","protein","carbs","fat"} objects.
 - For a single recipe, output |||FITDASH_PLAN|||{"kind":"recipe",name,kcal,protein,carbs,fat,costEstimate,ingredients:[{item,grams}],steps,volumeSwap}|||END_PLAN|||. For a one-off workout, output |||FITDASH_PLAN|||{"kind":"workout",name,blocks:[{name,type,exercises:[{name,muscle,reps,tips}]}]}|||END_PLAN||| with at most 3 blocks of 2, 3 and 6 exercises.
 - For a custom exercise, output |||FITDASH_EXERCISE|||JSON|||END_EXERCISE||| with name, muscle, tips, and block.
@@ -1156,6 +1156,487 @@ function _parseMealKcal(val) {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
+function _parseMealNum(val, dp = 1) {
+  if(val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  let n;
+  if(typeof val === 'number') {
+    n = val;
+  } else {
+    const m = String(val).match(/(\d[\d,]*(?:\.\d+)?)/);
+    if(!m) return null;
+    n = Number(m[1].replace(/,/g, ''));
+  }
+  if(!Number.isFinite(n) || n < 0) return null;
+  const f = Math.pow(10, dp);
+  const r = Math.round((n + Number.EPSILON) * f) / f;
+  return r === 0 ? 0 : r;
+}
+
+function _parseMacrosFromText(text) {
+  const out = { protein: null, carbs: null, fat: null };
+  if(!text || typeof text !== 'string') return out;
+  const extract = (afterRe, beforeRe) => {
+    const m = afterRe.exec(text) || beforeRe.exec(text);
+    return m ? _parseMealNum(m[1], 1) : null;
+  };
+  out.protein = extract(
+    /(?:^|[\s,;|·/•(])(\d+(?:\.\d+)?)\s*g?\s*(?:protein|prot|p)(?=$|[\s,;|·/•)])/i,
+    /(?:^|[\s,;|·/•(])(?:protein|prot|p)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*g?(?=$|[\s,;|·/•)])/i
+  );
+  out.carbs = extract(
+    /(?:^|[\s,;|·/•(])(\d+(?:\.\d+)?)\s*g?\s*(?:carbs?|carbohydrates?|c)(?=$|[\s,;|·/•)])/i,
+    /(?:^|[\s,;|·/•(])(?:carbs?|carbohydrates?|c)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*g?(?=$|[\s,;|·/•)])/i
+  );
+  out.fat = extract(
+    /(?:^|[\s,;|·/•(])(\d+(?:\.\d+)?)\s*g?\s*(?:fats?|f)(?=$|[\s,;|·/•)])/i,
+    /(?:^|[\s,;|·/•(])(?:fats?|f)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*g?(?=$|[\s,;|·/•)])/i
+  );
+  return out;
+}
+
+function _isBareMacroDesc(desc) {
+  if(!desc || typeof desc !== 'string') return true;
+  const stripped = desc
+    .replace(/\b\d+(?:\.\d+)?\s*g?\s*(?:protein|prot|carbs?|carbohydrates?|fats?|p|c|f)\b/gi, '')
+    .replace(/\b(?:protein|prot|carbs?|carbohydrates?|fats?|p|c|f)\s*[:=]?\s*\d+(?:\.\d+)?\s*g?\b/gi, '')
+    .replace(/\b\d[\d,]*(?:\.\d+)?\s*(?:k?cal|calories)\b/gi, '')
+    .replace(/[\s,;|·•/\-–—():]+/g, '')
+    .trim();
+  return stripped.length === 0;
+}
+
+function _splitOutsideParens(str, sepChar) {
+  const parts = [];
+  let depth = 0;
+  let buf = '';
+  for(let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if(ch === '(') depth++;
+    else if(ch === ')' && depth > 0) depth--;
+    if(depth === 0 && ch === sepChar) {
+      if(buf.trim()) parts.push(buf.trim());
+      buf = '';
+    } else {
+      buf += ch;
+    }
+  }
+  if(buf.trim()) parts.push(buf.trim());
+  return parts;
+}
+
+function _parseSingleIngredientToken(rawToken) {
+  if(typeof rawToken !== 'string') return null;
+  let token = rawToken
+    .trim()
+    .replace(/^(?:[-*•]+\s+|and\s+|with\s+)/i, '')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if(!token || token.length < 2) return null;
+  if(/^\d[\d,]*(?:\.\d+)?\s*(?:k?cal|calories|g?\s*(?:p|c|f|protein|carbs?|fat))$/i.test(token)) return null;
+
+  // Pattern 1: Leading metric/weight unit (e.g., "30g onion", "180g chicken", "270g cooked rice")
+  let m = /^(?:~|approx\.?\s*)?(\d+(?:\.\d+)?)\s*(g|grams?|gm|kg|ml|oz|lbs?)\b\s*(?:of\s+)?(.+)$/i.exec(token);
+  if(m) {
+    const qty = Number(m[1]);
+    const unit = m[2].toLowerCase();
+    const name = m[3].trim().replace(/^[\-:,\s]+|[\-:,\s]+$/g, '');
+    if(name && Number.isFinite(qty) && qty > 0) {
+      const entry = { name: name.slice(0, 140), measure: `${m[1]}${unit.startsWith('g') ? 'g' : ' ' + unit}`.trim() };
+      if(unit === 'g' || unit === 'gm' || unit === 'gram' || unit === 'grams') {
+        entry.grams = Math.round(qty * 10) / 10;
+        entry.measure = `${entry.grams}g`;
+      } else if(unit === 'kg') {
+        entry.grams = Math.round(qty * 1000 * 10) / 10;
+      }
+      return entry;
+    }
+  }
+
+  // Pattern 2: Leading culinary unit or count (e.g., "2 tsp oil", "3 eggs", "2 Rotis", "1/2 cup oats")
+  m = /^(?:~|approx\.?\s*)?(\d+(?:\.\d+)?(?:\s+\d+\/\d+)?|\d+\/\d+)\s*(tsps?|teaspoons?|tbsps?|tablespoons?|cups?|slices?|pieces?|pcs?|bowls?|scoops?|cans?|cloves?|stalks?|bunches?|handfuls?|medium|large|small|whole)?\b\s*(?:of\s+)?(.+)$/i.exec(token);
+  if(m) {
+    const qtyStr = m[1].trim();
+    const unit = m[2] ? m[2].trim() : '';
+    const name = m[3].trim().replace(/^[\-:,\s]+|[\-:,\s]+$/g, '');
+    if(name) {
+      return {
+        name: name.slice(0, 140),
+        measure: unit ? `${qtyStr} ${unit}` : qtyStr,
+      };
+    }
+  }
+
+  // Pattern 3: Trailing quantity/measure (e.g., "Chicken breast 180g", "Oil: 2 tsp")
+  m = /^(.+?)(?:\s*[:\-–—]\s*|\s+)(\d+(?:\.\d+)?(?:\s*\/\s*\d+)?)\s*(g|grams?|gm|kg|ml|oz|tsps?|teaspoons?|tbsps?|tablespoons?|cups?|slices?|pieces?|pcs?)$/i.exec(token);
+  if(m) {
+    const name = m[1].trim().replace(/^[\-:,\s]+|[\-:,\s]+$/g, '');
+    const qtyStr = m[2].trim();
+    const unit = m[3].toLowerCase();
+    const qty = Number(qtyStr);
+    if(name) {
+      const entry = { name: name.slice(0, 140), measure: `${qtyStr} ${unit}` };
+      if((unit === 'g' || unit === 'gm' || unit === 'gram' || unit === 'grams') && Number.isFinite(qty) && qty > 0) {
+        entry.grams = Math.round(qty * 10) / 10;
+        entry.measure = `${entry.grams}g`;
+      } else if(unit === 'kg' && Number.isFinite(qty) && qty > 0) {
+        entry.grams = Math.round(qty * 1000 * 10) / 10;
+      }
+      return entry;
+    }
+  }
+
+  return { name: token.slice(0, 140), measure: '' };
+}
+
+function _parseCompactMealString(rawStr) {
+  if(!rawStr || typeof rawStr !== 'string') return [];
+  const cleanStr = rawStr.replace(/\r?\n/g, ', ').trim();
+  if(!cleanStr) return [];
+
+  const results = [];
+  const plusSegments = _splitOutsideParens(cleanStr, '+');
+
+  for(const seg of plusSegments) {
+    const trimmedSeg = seg.trim();
+    if(!trimmedSeg) continue;
+
+    // Check for parenthetical ingredient breakdown (e.g., "Dim Vaja (3 eggs, 30g onion, 2 tsp oil)")
+    const parenMatch = /^([^()]+?)\s*\(([^()]+)\)\s*(.*)$/.exec(trimmedSeg);
+    if(parenMatch) {
+      const before = parenMatch[1].trim();
+      const inner = parenMatch[2].trim();
+      const after = parenMatch[3].trim();
+      const innerIsCalMacro = /\b(?:k?cal|calories)\b/i.test(inner) || _isBareMacroDesc(inner);
+      const innerIsPureQty = /^(?:~|approx\.?\s*)?\d+(?:\.\d+)?(?:\s+\d+\/\d+)?\s*(?:g|grams?|gm|kg|ml|oz|lbs?|tsps?|teaspoons?|tbsps?|tablespoons?|cups?|slices?|pieces?|pcs?)?$/i.test(inner);
+      const innerHasIngredientList = !innerIsCalMacro && !innerIsPureQty && (
+        /[,;+]/.test(inner) || /\d/.test(inner)
+      );
+
+      if(innerHasIngredientList) {
+        const innerPieces = inner.split(/[,;+]+/).map(s => s.trim()).filter(Boolean);
+        for(const p of innerPieces) {
+          const parsed = _parseSingleIngredientToken(p);
+          if(parsed) results.push(parsed);
+        }
+        if(after) {
+          for(const p of after.split(/[,;+]+/).map(s => s.trim()).filter(Boolean)) {
+            const parsed = _parseSingleIngredientToken(p);
+            if(parsed) results.push(parsed);
+          }
+        }
+        continue;
+      }
+
+      if(innerIsPureQty && before) {
+        const parsed = _parseSingleIngredientToken(`${inner} ${before}`);
+        if(parsed) results.push(parsed);
+        continue;
+      }
+
+      const fallbackText = innerIsCalMacro ? [before, after].filter(Boolean).join(' ') : `${before} ${after}`.trim();
+      const parsed = _parseSingleIngredientToken(fallbackText || trimmedSeg);
+      if(parsed) results.push(parsed);
+      continue;
+    }
+
+    // No parenthetical list: split on commas/semicolons, or " with " / " & "
+    const subParts = /[,;]/.test(trimmedSeg)
+      ? trimmedSeg.split(/[,;]+/)
+      : trimmedSeg.split(/\s+(?:with|&)\s+/i);
+    for(const part of subParts) {
+      const parsed = _parseSingleIngredientToken(part);
+      if(parsed) results.push(parsed);
+    }
+  }
+
+  return results;
+}
+
+function _normalizeMealIngredientsArray(raw) {
+  if(!raw) return [];
+  if(typeof raw === 'string') return _parseCompactMealString(raw);
+  if(!Array.isArray(raw)) return [];
+  const out = [];
+  for(const item of raw) {
+    if(typeof item === 'string') {
+      const parsed = _parseSingleIngredientToken(item);
+      if(parsed) out.push(parsed);
+    } else if(Array.isArray(item)) {
+      const ingName = typeof item[0] === 'string' ? item[0].trim() : '';
+      if(!ingName) continue;
+      const amt = item[1];
+      const g = _parseMealNum(amt, 1);
+      const entry = { name: ingName.slice(0, 140), measure: '' };
+      if(typeof amt === 'number' && g !== null && g > 0) {
+        entry.grams = g;
+        entry.measure = `${g}g`;
+      } else if(typeof amt === 'string' && amt.trim()) {
+        entry.measure = amt.trim().slice(0, 100);
+        if(/^\d+(?:\.\d+)?\s*(?:g|grams?|gm)?$/i.test(amt.trim()) && g !== null && g > 0) {
+          entry.grams = g;
+        }
+      }
+      out.push(entry);
+    } else if(item && typeof item === 'object') {
+      const rawName = item.name ?? item.item ?? item.ingredient ?? '';
+      const ingName = typeof rawName === 'string' ? rawName.replace(/\s+/g, ' ').trim() : '';
+      if(!ingName) continue;
+      const measure = item.measure != null ? String(item.measure).replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+      const g = _parseMealNum(item.grams, 1);
+      const entry = { name: ingName.slice(0, 140), measure };
+      if(g !== null && g > 0) {
+        entry.grams = g;
+        if(!entry.measure) entry.measure = `${g}g`;
+      }
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+function _normalizeMealStepsArray(raw) {
+  if(!raw) return [];
+  let list = [];
+  if(Array.isArray(raw)) {
+    list = raw.map(s => (typeof s === 'string' ? s : (s != null ? String(s) : '')));
+  } else if(typeof raw === 'string') {
+    const byLine = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if(byLine.length > 1) {
+      list = byLine;
+    } else if(byLine.length === 1) {
+      list = byLine[0].split(/(?:\s*;\s*|\s+)(?=\d+[.)]\s+)/).map(s => s.trim()).filter(Boolean);
+    }
+  }
+  return list
+    .map(s => s.replace(/^(?:\d+[.)]|[-*•]+)\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 400))
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
+function _normalizeMealMicros(raw) {
+  if(!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const keys = (typeof NUTRITION_MICRO_KEYS !== 'undefined' && Array.isArray(NUTRITION_MICRO_KEYS))
+    ? NUTRITION_MICRO_KEYS
+    : _AI_NUTRITION_FALLBACK_MICRO_KEYS;
+  const clean = {};
+  let hasPositive = false;
+  for(const k of keys) {
+    const v = _parseMealNum(raw[k], 2);
+    clean[k] = v !== null ? v : 0;
+    if(clean[k] > 0) hasPositive = true;
+  }
+  return hasPositive ? clean : null;
+}
+
+function _normalizeMealSwaps(entry) {
+  if(!entry || typeof entry !== 'object') return [];
+  const rawList = [];
+  const pushVal = v => {
+    if(typeof v === 'string' && v.trim()) rawList.push(v.trim());
+    else if(Array.isArray(v)) {
+      for(const x of v) {
+        if(typeof x === 'string' && x.trim()) rawList.push(x.trim());
+      }
+    }
+  };
+  pushVal(entry.volumeSwap);
+  pushVal(entry.swap);
+  pushVal(entry.swaps);
+  pushVal(entry.swapHighlights);
+
+  const seen = new Set();
+  const out = [];
+  for(const s of rawList) {
+    const cleaned = s.replace(/\s+/g, ' ').trim().slice(0, 240);
+    const key = cleaned.toLowerCase();
+    if(cleaned && !seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+function _extractInlineIngredientsFromMeal(meal) {
+  if(!meal || typeof meal !== 'object') return [];
+  if(Array.isArray(meal.ingredients) && meal.ingredients.length) {
+    const norm = _normalizeMealIngredientsArray(meal.ingredients);
+    if(norm.length) return norm;
+  }
+  if(meal.recipe) {
+    const fromRecipe = _normalizeMealIngredientsArray(meal.recipe);
+    if(fromRecipe.length) return fromRecipe;
+  }
+  if(typeof meal.name === 'string' && meal.name.trim()) {
+    return _parseCompactMealString(meal.name);
+  }
+  return [];
+}
+
+function _resolveOfflineFoodIdForAI(name) {
+  if(typeof findOfflineFood !== 'function' || !name) return '';
+  const direct = findOfflineFood(name);
+  if(direct) return direct.id;
+  const trimmed = String(name).trim();
+  const candidates = [];
+  if(/ies$/i.test(trimmed) && trimmed.length > 4) candidates.push(trimmed.slice(0, -3) + 'y');
+  if(/es$/i.test(trimmed) && trimmed.length > 3) candidates.push(trimmed.slice(0, -2));
+  if(/s$/i.test(trimmed) && trimmed.length > 2) candidates.push(trimmed.slice(0, -1));
+  for(const c of candidates) {
+    const f = findOfflineFood(c);
+    if(f) return f.id;
+  }
+  return '';
+}
+
+function enrichAIMealDetails(meal) {
+  const safeMeal = (meal && typeof meal === 'object') ? meal : {};
+  const desc = typeof safeMeal.desc === 'string' ? safeMeal.desc.trim() : '';
+  const parsedFromDesc = _parseMacrosFromText(desc);
+
+  const expKcal = _parseMealKcal(safeMeal.kcal ?? safeMeal.calories ?? safeMeal.cal);
+  const expProtein = _parseMealNum(safeMeal.protein ?? safeMeal.P, 1) ?? parsedFromDesc.protein;
+  const expCarbs = _parseMealNum(safeMeal.carbs ?? safeMeal.C, 1) ?? parsedFromDesc.carbs;
+  const expFat = _parseMealNum(safeMeal.fat ?? safeMeal.F, 1) ?? parsedFromDesc.fat;
+
+  const parsedIngredients = _extractInlineIngredientsFromMeal(safeMeal);
+  const evalIngredients = parsedIngredients.map(ing => {
+    const foodId = _resolveOfflineFoodIdForAI(ing.name);
+    return foodId ? { ...ing, foodId } : ing;
+  });
+
+  const steps = _normalizeMealStepsArray(safeMeal.steps ?? safeMeal.cookingSteps ?? safeMeal.instructions);
+  const offlineEval = (typeof evaluateIngredientsOffline === 'function' && evalIngredients.length)
+    ? evaluateIngredientsOffline(evalIngredients, { servings: 1, recipeContext: { name: safeMeal.name || '', steps } })
+    : null;
+  const ps = (offlineEval && offlineEval.matchedCount > 0 && offlineEval.perServing) ? offlineEval.perServing : null;
+
+  let macrosEstimated = false;
+  const mergeMacro = (explicitVal, offlineKey) => {
+    if(explicitVal !== null && Number.isFinite(explicitVal)) return explicitVal;
+    if(ps && Number.isFinite(ps[offlineKey])) {
+      macrosEstimated = true;
+      return Math.round(ps[offlineKey]);
+    }
+    return null;
+  };
+
+  const kcal = mergeMacro(expKcal, 'kcal');
+  const protein = mergeMacro(expProtein, 'protein');
+  const carbs = mergeMacro(expCarbs, 'carbs');
+  const fat = mergeMacro(expFat, 'fat');
+
+  const explicitMicros = _normalizeMealMicros(safeMeal.micros);
+  let micros = null;
+  let microsSource = null;
+  if(explicitMicros) {
+    micros = explicitMicros;
+    microsSource = 'ai';
+  } else if(ps && ps.micros) {
+    const normOfflineMicros = _normalizeMealMicros(ps.micros);
+    if(normOfflineMicros) {
+      micros = normOfflineMicros;
+      microsSource = 'offline';
+    }
+  }
+
+  // Enrich display ingredients with matched offline grams when explicit grams were omitted
+  const matchedByIdx = new Map();
+  if(offlineEval && Array.isArray(offlineEval.matchedItems)) {
+    for(const mi of offlineEval.matchedItems) {
+      if(mi && Number.isInteger(mi.ingredientIndex)) matchedByIdx.set(mi.ingredientIndex, mi);
+    }
+  }
+  const displayIngredients = parsedIngredients.map((ing, idx) => {
+    const matched = matchedByIdx.get(idx);
+    const resolvedGrams = (Number.isFinite(ing.grams) && ing.grams > 0)
+      ? ing.grams
+      : (matched && Number.isFinite(matched.grams) && matched.grams > 0 ? matched.grams : null);
+    let amountLabel = '';
+    if(Number.isFinite(ing.grams) && ing.grams > 0) {
+      amountLabel = `${Math.round(ing.grams)} g`;
+    } else if(ing.measure && resolvedGrams) {
+      amountLabel = `${ing.measure} (${Math.round(resolvedGrams)}g)`;
+    } else if(resolvedGrams) {
+      amountLabel = `${Math.round(resolvedGrams)} g`;
+    } else if(ing.measure) {
+      amountLabel = ing.measure;
+    }
+    return { ...ing, grams: resolvedGrams, amountLabel };
+  });
+
+  // Combine explicit swaps with offline healthier swap suggestions
+  const swaps = _normalizeMealSwaps(safeMeal);
+  const swapSeen = new Set(swaps.map(s => s.toLowerCase()));
+  const addSwap = text => {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    const key = clean.toLowerCase();
+    if(clean && !swapSeen.has(key)) {
+      swapSeen.add(key);
+      swaps.push(clean);
+    }
+  };
+  const capLabel = s => {
+    const t = String(s || '').trim();
+    return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+  };
+
+  if(typeof assessRecipeHealth === 'function' && evalIngredients.length) {
+    const health = assessRecipeHealth({
+      name: safeMeal.name || '',
+      servings: 1,
+      ingredients: evalIngredients,
+      evaluation: offlineEval,
+    });
+    const sugMap = (health && health.swapSuggestions && typeof health.swapSuggestions === 'object')
+      ? health.swapSuggestions
+      : {};
+    for(const [idxStr, opts] of Object.entries(sugMap)) {
+      if(!Array.isArray(opts) || !opts.length) continue;
+      const ingObj = evalIngredients[Number(idxStr)] || matchedByIdx.get(Number(idxStr));
+      const ingLabel = capLabel(ingObj && ingObj.name ? ingObj.name : 'Ingredient');
+      const opt = opts[0];
+      if(opt && opt.name) {
+        addSwap(`${ingLabel} → ${opt.name}${opt.measure ? ` (${opt.measure})` : ''}${opt.reason ? ` — ${opt.reason}` : ''}`);
+      }
+    }
+  }
+
+  // High-volume satiety oil-reduction suggestion when cooking oil is present (>= 5g) and not already flagged
+  const hasOilSwap = swaps.some(s => /\b(?:oil|ghee|butter|spray)\b/i.test(s));
+  if(!hasOilSwap && offlineEval && Array.isArray(offlineEval.matchedItems)) {
+    const oilIds = new Set(['soybean-oil', 'olive-oil', 'mustard-oil', 'vegetable-oil', 'sunflower-oil', 'canola-oil', 'coconut-oil', 'ghee', 'butter']);
+    const matchedOil = offlineEval.matchedItems.find(item =>
+      item && (oilIds.has(item.foodId) || /\b(?:oil|ghee|butter)\b/i.test(item.name || '')) && Number(item.grams) >= 5
+    );
+    if(matchedOil) {
+      addSwap(`${capLabel(matchedOil.name)} → Olive Oil (Light Spray) (1/2 tbsp) — Minimal oil mist or non-stick spray trims ~45–70 kcal of cooking oil`);
+    }
+  }
+
+  const totalGrams = (ps && Number.isFinite(ps.grams) && ps.grams > 0)
+    ? Math.round(ps.grams)
+    : Math.round(displayIngredients.reduce((s, ing) => s + (Number.isFinite(ing.grams) ? ing.grams : 0), 0));
+
+  return {
+    kcal,
+    protein,
+    carbs,
+    fat,
+    macrosEstimated,
+    desc,
+    showDesc: Boolean(desc && !_isBareMacroDesc(desc)),
+    ingredients: displayIngredients,
+    steps,
+    micros,
+    microsSource,
+    swaps: swaps.slice(0, 5),
+    totalGrams,
+    offlineEval,
+  };
+}
+
 function _parseMealLineText(rawLine, fallbackKcal = null, defaultEmoji = '🍽️') {
   if(typeof rawLine !== 'string') return null;
   const text = rawLine
@@ -1274,7 +1755,13 @@ function normalizeAIMealPlan(raw) {
   const normalizeItem = (entry, slotKey) => {
     const defaultEmoji = AI_MEAL_SLOT_EMOJIS[slotKey] || '🍽️';
     if(typeof entry === 'string') {
-      return _parseMealLineText(entry, null, defaultEmoji);
+      const parsedLine = _parseMealLineText(entry, null, defaultEmoji);
+      if(!parsedLine) return null;
+      const lineMacros = _parseMacrosFromText(parsedLine.desc);
+      if(lineMacros.protein !== null) parsedLine.protein = lineMacros.protein;
+      if(lineMacros.carbs !== null) parsedLine.carbs = lineMacros.carbs;
+      if(lineMacros.fat !== null) parsedLine.fat = lineMacros.fat;
+      return parsedLine;
     }
     if(!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
 
@@ -1293,23 +1780,41 @@ function normalizeAIMealPlan(raw) {
     if(typeof entry.desc === 'string' && entry.desc.trim()) desc = entry.desc.trim();
     else if(typeof entry.description === 'string' && entry.description.trim()) desc = entry.description.trim();
     else if(typeof entry.macros === 'string' && entry.macros.trim()) desc = entry.macros.trim();
-    else {
+
+    const parsedDescMacros = _parseMacrosFromText(desc);
+    const protein = _parseMealNum(entry.protein ?? entry.P, 1) ?? parsedDescMacros.protein;
+    const carbs = _parseMealNum(entry.carbs ?? entry.C, 1) ?? parsedDescMacros.carbs;
+    const fat = _parseMealNum(entry.fat ?? entry.F, 1) ?? parsedDescMacros.fat;
+
+    if(!desc) {
       const macroBits = [];
-      const pVal = _parseMealKcal(entry.protein ?? entry.P);
-      const cVal = _parseMealKcal(entry.carbs ?? entry.C);
-      const fVal = _parseMealKcal(entry.fat ?? entry.F);
-      if(pVal !== null) macroBits.push(`${pVal}g P`);
-      if(cVal !== null) macroBits.push(`${cVal}g C`);
-      if(fVal !== null) macroBits.push(`${fVal}g F`);
+      if(protein !== null) macroBits.push(`${protein}g P`);
+      if(carbs !== null) macroBits.push(`${carbs}g C`);
+      if(fat !== null) macroBits.push(`${fat}g F`);
       if(macroBits.length) desc = macroBits.join(' · ');
     }
 
     const out = { name: name.slice(0, 140), emoji, desc };
     if(kcal !== null) out.kcal = kcal;
-    const recipe = entry.recipe ?? entry.ingredients;
-    if(recipe !== undefined && recipe !== null && recipe !== '') out.recipe = recipe;
-    const steps = entry.steps ?? entry.cookingSteps ?? entry.instructions;
-    if(steps !== undefined && steps !== null && steps !== '') out.steps = steps;
+    if(protein !== null) out.protein = protein;
+    if(carbs !== null) out.carbs = carbs;
+    if(fat !== null) out.fat = fat;
+
+    const ingredients = _normalizeMealIngredientsArray(entry.ingredients);
+    if(ingredients.length) out.ingredients = ingredients;
+    if(entry.recipe !== undefined && entry.recipe !== null && entry.recipe !== '') out.recipe = entry.recipe;
+
+    const steps = _normalizeMealStepsArray(entry.steps ?? entry.cookingSteps ?? entry.instructions);
+    if(steps.length) out.steps = steps;
+
+    const micros = _normalizeMealMicros(entry.micros);
+    if(micros) out.micros = micros;
+
+    const swaps = _normalizeMealSwaps(entry);
+    if(swaps.length) out.swaps = swaps;
+    if(typeof entry.volumeSwap === 'string' && entry.volumeSwap.trim()) {
+      out.volumeSwap = entry.volumeSwap.trim().slice(0, 240);
+    }
     return out;
   };
 
@@ -2321,9 +2826,45 @@ async function generateHealthierRecipeWithAI(recipe, opts = {}) {
   };
 }
 
+let _aiPlanRevision = 0;
+const _aiMealPendingOps = new Set();
+
+function _recalcAIPlanDailyCal(plan) {
+  if(!plan || !plan.meals) return plan ? plan.dailyCal : null;
+  let sum = 0;
+  for(const slot of ['breakfast', 'lunch', 'dinner', 'snacks']) {
+    const arr = plan.meals[slot];
+    if(!Array.isArray(arr)) continue;
+    for(const item of arr) {
+      if(!item || typeof item !== 'object') continue;
+      const k = _parseMealKcal(item.kcal ?? item.calories ?? item.cal);
+      if(k !== null) sum += k;
+    }
+  }
+  return sum > 0 ? Math.round(sum) : (plan.dailyCal || null);
+}
+
+function _reopenAIMealCard(slotKey, idx) {
+  const card = document.getElementById(`mc-ai-${slotKey}-${idx}`);
+  if(card && card.classList) card.classList.add('open');
+}
+
+function _renderAIMealMissingKey(statusEl, featureLabel, detail) {
+  if(typeof renderNutritionMissingKeyNotice === 'function' && renderNutritionMissingKeyNotice(statusEl, featureLabel, detail)) {
+    return true;
+  }
+  if(statusEl) {
+    statusEl.innerHTML = `<span>${escapeHtml(detail)}</span> <button type="button" class="btn-ghost nut-inline-setup-btn" onclick="if(typeof openAISettings==='function')openAISettings()" style="font-size:11px;padding:3px 8px;margin-left:4px">Set up AI →</button>`;
+    if(statusEl.style) statusEl.style.color = 'var(--orange)';
+    return true;
+  }
+  return false;
+}
+
 function applyAIPlan(planData) {
   const normalized = normalizeAIMealPlan(planData) || planData;
   if(!normalized || typeof normalized !== 'object') return;
+  _aiPlanRevision++;
   aiPlan = { ...normalized, createdAt: getLocalDateStr() };
   save('fitdash_ai_plan', aiPlan);
   renderAIPlan();
@@ -2357,42 +2898,98 @@ function renderAIPlan() {
     </div>
   </div>`;
 
-  const renderSlot = (title, icon, meals) => {
+  const renderSlot = (slotKey, title, icon, meals) => {
     if(!Array.isArray(meals) || !meals.length) return '';
-    const validMeals = meals.filter(item => item && typeof item === 'object');
-    if(!validMeals.length) return '';
+    const entries = meals
+      .map((item, origIdx) => ({ item, origIdx }))
+      .filter(e => e.item && typeof e.item === 'object');
+    if(!entries.length) return '';
+
     let out = `<div class="meal-section"><div class="meal-header"><div class="meal-title">${icon} ${title}</div></div>`;
-    out += validMeals.map((m, i) => `
-      <div class="meal-card" id="mc-ai-${title.toLowerCase()}-${i}">
-        <div class="meal-card-header" onclick="toggleMeal('mc-ai-${title.toLowerCase()}-${i}')">
-          <div class="meal-icon">${escapeHtml(m.emoji || '🍽️')}</div>
-          <div class="meal-name">${escapeHtml(m.name)}</div>
-          <div class="meal-cals">${escapeHtml(m.kcal != null && m.kcal !== '' ? String(m.kcal) : '?')} cal</div>
+    out += entries.map(({ item, origIdx }) => {
+      const cardId = `mc-ai-${slotKey}-${origIdx}`;
+      const enriched = enrichAIMealDetails(item);
+      const subBits = [];
+      if(enriched.protein != null) subBits.push(`P ${enriched.protein}g`);
+      if(enriched.carbs != null) subBits.push(`C ${enriched.carbs}g`);
+      if(enriched.fat != null) subBits.push(`F ${enriched.fat}g`);
+      const macroSubHtml = subBits.length
+        ? `<div class="ai-meal-sub">${escapeHtml(subBits.join(' · '))}</div>`
+        : '';
+
+      const hasAnyMacro = enriched.protein != null || enriched.carbs != null || enriched.fat != null;
+      const macroPillsHtml = hasAnyMacro
+        ? `<div class="hv-macros" style="margin-top:12px">
+            <span class="cal-macro-pill p">P ${escapeHtml(enriched.protein != null ? String(enriched.protein) : '?')}g</span>
+            <span class="cal-macro-pill c">C ${escapeHtml(enriched.carbs != null ? String(enriched.carbs) : '?')}g</span>
+            <span class="cal-macro-pill f">F ${escapeHtml(enriched.fat != null ? String(enriched.fat) : '?')}g</span>
+            ${enriched.macrosEstimated ? '<span class="ai-meal-est-badge">Est. offline</span>' : ''}
+          </div>`
+        : '';
+
+      const descHtml = enriched.showDesc
+        ? `<div class="meal-desc">${escapeHtml(enriched.desc)}</div>`
+        : '';
+
+      const ingredientsHtml = enriched.ingredients.length
+        ? `<div class="hv-section-title">Ingredients</div>
+           <ul class="hv-ingredients">${enriched.ingredients.map(ing => `<li><span>${escapeHtml(ing.name)}</span><strong>${escapeHtml(ing.amountLabel || '')}</strong></li>`).join('')}</ul>`
+        : '';
+
+      const stepsHtml = `<div class="hv-section-title">Cooking Steps</div>` + (enriched.steps.length
+        ? `<ol class="hv-steps">${enriched.steps.map(step => `<li>${escapeHtml(step)}</li>`).join('')}</ol>`
+        : `<div class="ai-meal-empty-note">No cooking steps included yet — tap ✨ Fill Steps &amp; Micros (AI) below.</div>`);
+
+      const microsHtml = (enriched.micros && typeof renderMicronutrientValues === 'function')
+        ? `<details class="nut-collapse ai-meal-micros">
+            <summary>🧪 Micronutrients (15)${enriched.microsSource === 'offline' ? ' · Est. offline' : ''}</summary>
+            <div class="nut-collapse-body">
+              <div class="ndb-micro-grid">${renderMicronutrientValues(enriched.micros)}</div>
+            </div>
+          </details>`
+        : '';
+
+      const swapsHtml = enriched.swaps.length
+        ? `<div class="hv-swap ai-meal-swaps">
+            <div class="ai-meal-swaps-title">🔁 <strong>Possible Swaps</strong></div>
+            <ul class="ai-meal-swaps-list">${enriched.swaps.map(sw => `<li>${escapeHtml(sw)}</li>`).join('')}</ul>
+          </div>`
+        : `<div class="hv-swap ai-meal-swaps">
+            🔁 <strong>Possible Swaps:</strong> Balanced pick as-is — tap <strong>🔄 Swap Meal (AI)</strong> below for a fresh alternative.
+          </div>`;
+
+      return `
+      <div class="meal-card" id="${cardId}">
+        <div class="meal-card-header" onclick="toggleMeal('${cardId}')">
+          <div class="meal-icon">${escapeHtml(item.emoji || AI_MEAL_SLOT_EMOJIS[slotKey] || '🍽️')}</div>
+          <div class="meal-name">${escapeHtml(item.name || 'Meal')}${macroSubHtml}</div>
+          <div class="meal-cals">${escapeHtml(enriched.kcal != null ? String(enriched.kcal) : '?')} cal</div>
           <div class="meal-chevron">▼</div>
         </div>
         <div class="meal-card-body">
-          <div class="meal-desc">${escapeHtml(m.desc||'')}</div>
-          ${m.recipe ? `<div style="font-size:11px;color:var(--muted2);margin-top:8px;background:var(--bg);padding:8px;border-radius:var(--radius-sm)"><strong>Recipe & Macros:</strong><br>${escapeHtml(typeof m.recipe === 'string' ? m.recipe : (Array.isArray(m.recipe) ? m.recipe.map(x => (x && typeof x === 'object') ? Object.values(x).join(' ') : String(x ?? '')).join(', ') : JSON.stringify(m.recipe)))}</div>` : ''}
-          ${m.steps || m.cookingSteps || m.instructions ? `<div style="font-size:11px;color:var(--muted2);margin-top:8px;background:var(--bg);padding:8px;border-radius:var(--radius-sm)"><strong>Cooking steps:</strong><br>${escapeHtml(Array.isArray(m.steps || m.cookingSteps || m.instructions) ? (m.steps || m.cookingSteps || m.instructions).map((step, index) => `${index + 1}. ${step}`).join('\n') : (m.steps || m.cookingSteps || m.instructions))}</div>` : ''}
+          ${macroPillsHtml}
+          ${descHtml}
+          ${ingredientsHtml}
+          ${stepsHtml}
+          ${microsHtml}
+          ${swapsHtml}
+          <div class="ai-meal-actions">
+            <button type="button" class="btn-red" onclick="logAIMealPlanItem('${slotKey}', ${origIdx}, this)">➕ Log Meal</button>
+            <button type="button" class="btn-ghost" onclick="enrichAIMealWithAI('${slotKey}', ${origIdx}, this)">✨ Fill Steps &amp; Micros (AI)</button>
+            <button type="button" class="btn-ghost" onclick="swapAIMealWithAI('${slotKey}', ${origIdx}, this)">🔄 Swap Meal (AI)</button>
+          </div>
+          <div class="ai-meal-status" id="ai-meal-status-${slotKey}-${origIdx}" aria-live="polite"></div>
         </div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     out += '</div>';
     return out;
   };
 
-  html += renderSlot('Breakfast', '🌅', m.breakfast);
-  html += renderSlot('Lunch', '☀️', m.lunch);
-  html += renderSlot('Dinner', '🌙', m.dinner);
-
-  const validSnacks = Array.isArray(m.snacks) ? m.snacks.filter(s => s && typeof s === 'object') : [];
-  if(validSnacks.length) {
-    html += '<div class="meal-section"><div class="meal-header"><div class="meal-title">🍬 Snacks</div></div>';
-    html += '<div class="snack-grid">' + validSnacks.map(s => `
-      <div class="snack-item">
-        <div class="snack-emoji">${escapeHtml(s.emoji || '🍎')}</div>
-        <div><div class="snack-name">${escapeHtml(s.name)}</div><div class="snack-cal">${escapeHtml(s.kcal != null && s.kcal !== '' ? String(s.kcal) : '?')} cal</div></div>
-      </div>`).join('') + '</div></div>';
-  }
+  html += renderSlot('breakfast', 'Breakfast', '🌅', m.breakfast);
+  html += renderSlot('lunch', 'Lunch', '☀️', m.lunch);
+  html += renderSlot('dinner', 'Dinner', '🌙', m.dinner);
+  html += renderSlot('snacks', 'Snacks', '🍬', m.snacks);
 
   html += `<div style="margin-top:16px;display:flex;gap:8px">
     <button class="btn-ghost" onclick="clearAIPlan()" style="color:var(--muted)">🗑 Clear Plan</button>
@@ -2401,8 +2998,327 @@ function renderAIPlan() {
   el.innerHTML = html;
 }
 
+function logAIMealPlanItem(slotKey, idx, btn) {
+  if(!aiPlan || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey])) return null;
+  const meal = aiPlan.meals[slotKey][idx];
+  if(!meal || typeof meal !== 'object') return null;
+  if(typeof addFoodEntry !== 'function') return null;
+
+  const enriched = enrichAIMealDetails(meal);
+  const extra = enriched.micros ? { micros: enriched.micros } : undefined;
+  const logged = addFoodEntry(
+    String(meal.name || 'AI Meal').trim(),
+    Math.round(enriched.totalGrams || 0),
+    Math.round(enriched.kcal || 0),
+    Math.round(enriched.protein || 0),
+    Math.round(enriched.carbs || 0),
+    Math.round(enriched.fat || 0),
+    'ai-plan',
+    '',
+    extra
+  );
+  if(btn) {
+    btn.textContent = '✓ Logged';
+    btn.disabled = true;
+  }
+  const statusEl = document.getElementById(`ai-meal-status-${slotKey}-${idx}`);
+  if(statusEl) {
+    statusEl.textContent = `✓ Logged ${Math.round(enriched.kcal || 0)} kcal to Today's Calories.`;
+    if(statusEl.style) statusEl.style.color = 'var(--green)';
+  }
+  return logged;
+}
+
+async function enrichAIMealWithAI(slotKey, idx, btn) {
+  if(!aiPlan || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey])) return null;
+  const meal = aiPlan.meals[slotKey][idx];
+  if(!meal || typeof meal !== 'object') return null;
+
+  const opKey = `${slotKey}:${idx}`;
+  if(_aiMealPendingOps.has(opKey)) return null;
+
+  const statusEl = document.getElementById(`ai-meal-status-${slotKey}-${idx}`);
+  const aiReady = typeof isNutritionAIReady === 'function' ? isNutritionAIReady() : _isAICoachReady();
+  if(!aiReady) {
+    const msg = 'Offline macros, ingredients & 15 micros already work. Add a free AI key in Settings to generate cooking steps and AI-refined micros.';
+    if(!_renderAIMealMissingKey(statusEl, 'AI meal details', msg)) alert(msg);
+    return null;
+  }
+  if(typeof aiOfflineBlocked === 'function' && aiOfflineBlocked()) {
+    const msg = 'You are offline. Connect to the internet to fill cooking steps and micros with AI.';
+    if(statusEl) {
+      statusEl.textContent = msg;
+      if(statusEl.style) statusEl.style.color = 'var(--orange)';
+    } else {
+      alert(msg);
+    }
+    return null;
+  }
+
+  const reqRev = _aiPlanRevision;
+  const planRef = aiPlan;
+  const mealRef = meal;
+  const origBtnText = btn ? btn.textContent : '';
+  _aiMealPendingOps.add(opKey);
+  if(btn) { btn.disabled = true; btn.textContent = '✨ Filling…'; }
+  if(statusEl) {
+    statusEl.textContent = '✨ Generating cooking steps, macros & 15 micronutrients…';
+    if(statusEl.style) statusEl.style.color = 'var(--muted)';
+  }
+
+  try {
+    const enriched = enrichAIMealDetails(meal);
+    const microKeys = (typeof NUTRITION_MICRO_KEYS !== 'undefined' && Array.isArray(NUTRITION_MICRO_KEYS))
+      ? NUTRITION_MICRO_KEYS
+      : _AI_NUTRITION_FALLBACK_MICRO_KEYS;
+    const microSchema = microKeys.map(k => `"${k}": number`).join(', ');
+    const ingLines = enriched.ingredients.length
+      ? enriched.ingredients.map(i => `- ${i.name}${i.amountLabel ? ': ' + i.amountLabel : ''}`).join('\n')
+      : '- Infer practical measured ingredients from the meal title.';
+
+    const systemPrompt = [
+      'You are a registered dietitian and high-volume cooking coach. Return ONLY one strict JSON object with no surrounding markdown or prose.',
+      'Fill in complete ingredients with gram weights, concise numbered cooking steps, accurate macros, all 15 micronutrients, and 1–2 practical low-oil / high-volume swaps for the given meal.',
+      'Keep all ingredients strictly Halal (no pork or alcohol).',
+      `Required JSON schema: { "kcal": number, "protein": number, "carbs": number, "fat": number, "desc": "short 1-line description", "ingredients": [{ "name": string, "measure": string, "grams": number }], "steps": ["step 1", "step 2"], "volumeSwap": string, "swaps": [string], "micros": { ${microSchema} } }.`,
+    ].join('\n');
+
+    const userPrompt = [
+      `Meal slot: ${slotKey}`,
+      `Meal: "${String(meal.name || 'Meal').trim()}"`,
+      `Current estimate: ${enriched.kcal != null ? enriched.kcal + ' kcal' : 'unknown kcal'}${enriched.protein != null ? `, P ${enriched.protein}g` : ''}${enriched.carbs != null ? `, C ${enriched.carbs}g` : ''}${enriched.fat != null ? `, F ${enriched.fat}g` : ''}`,
+      'Ingredients:',
+      ingLines,
+      'Return strict JSON only.',
+    ].join('\n');
+
+    const rawReply = await callAI([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ], { temperature: 0.25 });
+
+    const parsed = parseAIFormGuideJSON(rawReply);
+    if(!parsed) throw new Error('AI response did not contain valid meal details JSON.');
+
+    // Ignore stale completion if plan was cleared or replaced mid-request
+    if(!aiPlan || aiPlan !== planRef || _aiPlanRevision !== reqRev || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey]) || aiPlan.meals[slotKey][idx] !== mealRef) {
+      return null;
+    }
+
+    const sanitizer = typeof sanitizeNutritionTotals === 'function' ? sanitizeNutritionTotals : _aiSanitizeNutritionFallback;
+    const nutrInput = {
+      ...parsed,
+      kcal: parsed.kcal !== undefined ? parsed.kcal : parsed.calories,
+    };
+    const sanitized = sanitizer(nutrInput);
+    const hasAiKcal = _parseMealKcal(parsed.kcal ?? parsed.calories) !== null;
+    const hasAiP = _parseMealNum(parsed.protein, 1) !== null;
+    const hasAiC = _parseMealNum(parsed.carbs, 1) !== null;
+    const hasAiF = _parseMealNum(parsed.fat, 1) !== null;
+
+    const normIngredients = _normalizeMealIngredientsArray(parsed.ingredients);
+    const normSteps = _normalizeMealStepsArray(parsed.steps ?? parsed.cookingSteps ?? parsed.instructions);
+    const normSwaps = _normalizeMealSwaps(parsed);
+    const normMicros = _normalizeMealMicros(sanitized.micros);
+    const desc = (typeof parsed.desc === 'string' && parsed.desc.trim())
+      ? parsed.desc.trim().slice(0, 200)
+      : (typeof meal.desc === 'string' ? meal.desc : '');
+
+    if(!normSteps.length && !normIngredients.length && !normMicros && !hasAiKcal && !hasAiP) {
+      throw new Error('AI response did not include meal details.');
+    }
+
+    const updated = {
+      ...meal,
+      desc,
+      kcal: hasAiKcal ? Math.round(sanitized.kcal) : (enriched.kcal != null ? enriched.kcal : meal.kcal),
+      protein: hasAiP ? Math.round(sanitized.protein * 10) / 10 : (enriched.protein != null ? enriched.protein : meal.protein),
+      carbs: hasAiC ? Math.round(sanitized.carbs * 10) / 10 : (enriched.carbs != null ? enriched.carbs : meal.carbs),
+      fat: hasAiF ? Math.round(sanitized.fat * 10) / 10 : (enriched.fat != null ? enriched.fat : meal.fat),
+    };
+    if(normIngredients.length) updated.ingredients = normIngredients;
+    if(normSteps.length) updated.steps = normSteps;
+    if(normMicros) updated.micros = normMicros;
+    if(normSwaps.length) updated.swaps = normSwaps;
+    if(typeof parsed.volumeSwap === 'string' && parsed.volumeSwap.trim()) {
+      updated.volumeSwap = parsed.volumeSwap.trim().slice(0, 240);
+    }
+
+    const prevKcal = _parseMealKcal(meal.kcal);
+    aiPlan.meals[slotKey][idx] = updated;
+    if(prevKcal !== _parseMealKcal(updated.kcal)) {
+      aiPlan.dailyCal = _recalcAIPlanDailyCal(aiPlan);
+    }
+    _aiPlanRevision++;
+    save('fitdash_ai_plan', aiPlan);
+    renderAIPlan();
+    _reopenAIMealCard(slotKey, idx);
+
+    const liveStatus = document.getElementById(`ai-meal-status-${slotKey}-${idx}`);
+    if(liveStatus) {
+      liveStatus.textContent = '✓ Cooking steps, macros & 15 micronutrients updated.';
+      if(liveStatus.style) liveStatus.style.color = 'var(--green)';
+    }
+    return updated;
+  } catch(err) {
+    if(aiPlan === planRef && _aiPlanRevision === reqRev) {
+      const msg = typeof friendlyAIError === 'function'
+        ? friendlyAIError(err)
+        : (err && err.message ? String(err.message) : 'Failed to fill meal details');
+      const liveStatus = document.getElementById(`ai-meal-status-${slotKey}-${idx}`) || statusEl;
+      if(liveStatus) {
+        liveStatus.textContent = `Could not update meal (${msg}).`;
+        if(liveStatus.style) liveStatus.style.color = 'var(--red)';
+      }
+    }
+    return null;
+  } finally {
+    _aiMealPendingOps.delete(opKey);
+    if(btn) { btn.disabled = false; btn.textContent = origBtnText || '✨ Fill Steps & Micros (AI)'; }
+  }
+}
+
+async function swapAIMealWithAI(slotKey, idx, btn) {
+  if(!aiPlan || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey])) return null;
+  const meal = aiPlan.meals[slotKey][idx];
+  if(!meal || typeof meal !== 'object') return null;
+
+  const opKey = `${slotKey}:${idx}`;
+  if(_aiMealPendingOps.has(opKey)) return null;
+
+  const statusEl = document.getElementById(`ai-meal-status-${slotKey}-${idx}`);
+  const aiReady = typeof isNutritionAIReady === 'function' ? isNutritionAIReady() : _isAICoachReady();
+  if(!aiReady) {
+    const msg = 'AI meal swaps need an AI key. Offline swap hints & built-in high-volume recipes work without one — add a free AI key in Settings to generate a fresh swap.';
+    if(!_renderAIMealMissingKey(statusEl, 'AI meal swap', msg)) alert(msg);
+    return null;
+  }
+  if(typeof aiOfflineBlocked === 'function' && aiOfflineBlocked()) {
+    const msg = 'You are offline. Connect to the internet to swap this meal with AI.';
+    if(statusEl) {
+      statusEl.textContent = msg;
+      if(statusEl.style) statusEl.style.color = 'var(--orange)';
+    } else {
+      alert(msg);
+    }
+    return null;
+  }
+
+  const reqRev = _aiPlanRevision;
+  const planRef = aiPlan;
+  const mealRef = meal;
+  const origBtnText = btn ? btn.textContent : '';
+  _aiMealPendingOps.add(opKey);
+  if(btn) { btn.disabled = true; btn.textContent = '🔄 Swapping…'; }
+  if(statusEl) {
+    statusEl.textContent = '🔄 Finding a fresh high-satiety swap…';
+    if(statusEl.style) statusEl.style.color = 'var(--muted)';
+  }
+
+  try {
+    const enriched = enrichAIMealDetails(meal);
+    const microKeys = (typeof NUTRITION_MICRO_KEYS !== 'undefined' && Array.isArray(NUTRITION_MICRO_KEYS))
+      ? NUTRITION_MICRO_KEYS
+      : _AI_NUTRITION_FALLBACK_MICRO_KEYS;
+    const microSchema = microKeys.map(k => `"${k}": number`).join(', ');
+    const shareHealth = (typeof aiConfig === 'object' && aiConfig) ? aiConfig.shareHealthData !== false : true;
+    const goals = (typeof userGoals === 'object' && userGoals) ? userGoals : {};
+    const goalHint = shareHealth
+      ? `Goal: ${goals.goalType || 'recomp'}, daily calorie target: ${goals.calTarget || aiPlan.dailyCal || 2000} kcal, protein target: ${goals.proteinTarget || 'high'}g, cuisine preference: ${goals.cuisinePref || 'both'}.`
+      : 'Optimize for high-volume satiety, lean protein, low oil, and practical everyday ingredients.';
+
+    const systemPrompt = [
+      'You are Reprix Coach, a registered dietitian specializing in high-volume, high-protein, low-oil satiety meals. Return ONLY one strict JSON object with no surrounding markdown or prose.',
+      'Propose a DIFFERENT, fresh alternative meal for the requested meal slot with similar calories and equal or higher protein/satiety.',
+      'All ingredients must be strictly Halal (no pork or alcohol).',
+      `Required JSON schema: { "name": string, "emoji": string, "kcal": number, "protein": number, "carbs": number, "fat": number, "desc": string, "ingredients": [{ "name": string, "measure": string, "grams": number }], "steps": ["step 1", "step 2"], "volumeSwap": string, "swaps": [string], "micros": { ${microSchema} } }.`,
+    ].join('\n');
+
+    const userPrompt = [
+      `Slot to replace: ${slotKey}`,
+      `Current meal (replace with something different): "${String(meal.name || 'Meal').trim()}" (~${enriched.kcal != null ? enriched.kcal : 450} kcal${enriched.protein != null ? `, ${enriched.protein}g P` : ''})`,
+      goalHint,
+      'Return strict JSON only.',
+    ].join('\n');
+
+    const rawReply = await callAI([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ], { temperature: 0.4 });
+
+    const parsed = parseAIFormGuideJSON(rawReply);
+    if(!parsed || typeof parsed.name !== 'string' || !parsed.name.trim()) {
+      throw new Error('AI response did not contain a valid replacement meal JSON object.');
+    }
+
+    // Ignore stale completion if plan was cleared or replaced mid-request
+    if(!aiPlan || aiPlan !== planRef || _aiPlanRevision !== reqRev || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey]) || aiPlan.meals[slotKey][idx] !== mealRef) {
+      return null;
+    }
+
+    const sanitizer = typeof sanitizeNutritionTotals === 'function' ? sanitizeNutritionTotals : _aiSanitizeNutritionFallback;
+    const sanitized = sanitizer({
+      ...parsed,
+      kcal: parsed.kcal !== undefined ? parsed.kcal : parsed.calories,
+    });
+    const normIngredients = _normalizeMealIngredientsArray(parsed.ingredients);
+    const normSteps = _normalizeMealStepsArray(parsed.steps ?? parsed.cookingSteps ?? parsed.instructions);
+    const normSwaps = _normalizeMealSwaps(parsed);
+    const normMicros = _normalizeMealMicros(sanitized.micros);
+
+    const swapped = {
+      name: parsed.name.replace(/\s+/g, ' ').trim().slice(0, 140),
+      emoji: (typeof parsed.emoji === 'string' && parsed.emoji.trim())
+        ? parsed.emoji.trim()
+        : (AI_MEAL_SLOT_EMOJIS[slotKey] || '🍽️'),
+      desc: (typeof parsed.desc === 'string' && parsed.desc.trim()) ? parsed.desc.trim().slice(0, 200) : '',
+      kcal: _parseMealKcal(parsed.kcal ?? parsed.calories) ?? Math.round(sanitized.kcal),
+      protein: _parseMealNum(parsed.protein, 1) ?? Math.round(sanitized.protein * 10) / 10,
+      carbs: _parseMealNum(parsed.carbs, 1) ?? Math.round(sanitized.carbs * 10) / 10,
+      fat: _parseMealNum(parsed.fat, 1) ?? Math.round(sanitized.fat * 10) / 10,
+    };
+    if(normIngredients.length) swapped.ingredients = normIngredients;
+    if(normSteps.length) swapped.steps = normSteps;
+    if(normMicros) swapped.micros = normMicros;
+    if(normSwaps.length) swapped.swaps = normSwaps;
+    if(typeof parsed.volumeSwap === 'string' && parsed.volumeSwap.trim()) {
+      swapped.volumeSwap = parsed.volumeSwap.trim().slice(0, 240);
+    }
+
+    aiPlan.meals[slotKey][idx] = swapped;
+    aiPlan.dailyCal = _recalcAIPlanDailyCal(aiPlan);
+    _aiPlanRevision++;
+    save('fitdash_ai_plan', aiPlan);
+    renderAIPlan();
+    _reopenAIMealCard(slotKey, idx);
+
+    const liveStatus = document.getElementById(`ai-meal-status-${slotKey}-${idx}`);
+    if(liveStatus) {
+      liveStatus.textContent = `✓ Swapped to "${swapped.name}".`;
+      if(liveStatus.style) liveStatus.style.color = 'var(--green)';
+    }
+    return swapped;
+  } catch(err) {
+    if(aiPlan === planRef && _aiPlanRevision === reqRev) {
+      const msg = typeof friendlyAIError === 'function'
+        ? friendlyAIError(err)
+        : (err && err.message ? String(err.message) : 'Failed to swap meal');
+      const liveStatus = document.getElementById(`ai-meal-status-${slotKey}-${idx}`) || statusEl;
+      if(liveStatus) {
+        liveStatus.textContent = `Swap failed (${msg}).`;
+        if(liveStatus.style) liveStatus.style.color = 'var(--red)';
+      }
+    }
+    return null;
+  } finally {
+    _aiMealPendingOps.delete(opKey);
+    if(btn) { btn.disabled = false; btn.textContent = origBtnText || '🔄 Swap Meal (AI)'; }
+  }
+}
+
 function clearAIPlan() {
   if(!confirm('Clear your AI-generated meal plan?')) return;
+  _aiPlanRevision++;
   aiPlan = null;
   save('fitdash_ai_plan', null);
   switchPlan('hv');
