@@ -753,39 +753,47 @@ function getNutritionDbStatus() {
   };
 }
 
+let _ndbHydratePromise = null;
+
 async function hydrateNutritionDbFromIDB() {
-  try {
-    const [foods, recipes] = await Promise.all([
-      _ndbReadAllIDB(NUTRITION_DB_FOODS_STORE),
-      _ndbReadAllIDB(NUTRITION_DB_RECIPES_STORE),
-    ]);
-    for (const item of foods) {
-      if (!item || typeof item !== 'object' || !item.id || !item.name) continue;
-      const totals = sanitizeNutritionTotals(item);
-      _ndbUpsertCachedFood({
-        ...item,
-        kcal: totals.kcal,
-        protein: totals.protein,
-        carbs: totals.carbs,
-        fat: totals.fat,
-        micros: totals.micros,
-        thumb: _ndbSanitizeHttpsUrl(item.thumb || ''),
-        source: item.source || 'openfoodfacts',
-      });
+  if (_ndbHydratePromise) return _ndbHydratePromise;
+  _ndbHydratePromise = (async () => {
+    try {
+      const [foods, recipes] = await Promise.all([
+        _ndbReadAllIDB(NUTRITION_DB_FOODS_STORE),
+        _ndbReadAllIDB(NUTRITION_DB_RECIPES_STORE),
+      ]);
+      for (const item of foods) {
+        if (!item || typeof item !== 'object' || !item.id || !item.name) continue;
+        const totals = sanitizeNutritionTotals(item);
+        _ndbUpsertCachedFood({
+          ...item,
+          kcal: totals.kcal,
+          protein: totals.protein,
+          carbs: totals.carbs,
+          fat: totals.fat,
+          micros: totals.micros,
+          thumb: _ndbSanitizeHttpsUrl(item.thumb || ''),
+          source: item.source || 'openfoodfacts',
+        });
+      }
+      for (const rec of recipes) {
+        if (!rec || typeof rec !== 'object' || !rec.id || !rec.name || rec.stub) continue;
+        _ndbUpsertCachedRecipe({
+          ...rec,
+          thumb: _ndbSanitizeHttpsUrl(rec.thumb || ''),
+          youtube: _ndbSanitizeHttpsUrl(rec.youtube || ''),
+        });
+      }
+      _ndbState.hydrated = true;
+    } catch (_) {
+      _ndbState.hydrated = true;
+    } finally {
+      _ndbHydratePromise = null;
     }
-    for (const rec of recipes) {
-      if (!rec || typeof rec !== 'object' || !rec.id || !rec.name || rec.stub) continue;
-      _ndbUpsertCachedRecipe({
-        ...rec,
-        thumb: _ndbSanitizeHttpsUrl(rec.thumb || ''),
-        youtube: _ndbSanitizeHttpsUrl(rec.youtube || ''),
-      });
-    }
-    _ndbState.hydrated = true;
-  } catch (_) {
-    _ndbState.hydrated = true;
-  }
-  return getNutritionDbStatus();
+    return getNutritionDbStatus();
+  })();
+  return _ndbHydratePromise;
 }
 
 // -- MEASURE-TO-GRAMS PARSER --------------------------------------------------
@@ -919,12 +927,14 @@ function parseIngredientMeasureToGrams(measureText, foodItem) {
   if (multMatch) {
     const count = Number(multMatch[1]);
     const each = Number(multMatch[2]);
-    const sub = parseIngredientMeasureToGrams(`${each} ${multMatch[3]}`, foodItem);
-    return {
-      grams: _ndbRound(count * sub.grams, 1),
-      estimated: sub.estimated,
-      unit: sub.unit,
-    };
+    if (Number.isFinite(count) && count >= 0 && Number.isFinite(each) && each >= 0) {
+      const sub = parseIngredientMeasureToGrams(`${each} ${multMatch[3]}`, foodItem);
+      return {
+        grams: _ndbRound(count * sub.grams, 1),
+        estimated: sub.estimated,
+        unit: sub.unit,
+      };
+    }
   }
 
   // Dual / parenthetical explicit metric weight: "1 can (400g)", "2 (400g) cans", "100g/3 1/2 oz"
@@ -1569,9 +1579,20 @@ async function lookupOpenFoodFactsBarcode(barcode, { fetchImpl } = {}) {
   // 2. Check IndexedDB cache
   const cacheKey = `off_${cleanBarcode}`;
   const idbHit = await _ndbReadOneIDB(NUTRITION_DB_FOODS_STORE, cacheKey);
-  if (idbHit && idbHit.id && idbHit.name) {
-    _ndbUpsertCachedFood(idbHit);
-    return { ok: true, item: idbHit, fromCache: true, error: null };
+  if (idbHit && typeof idbHit === 'object' && idbHit.id && idbHit.name) {
+    const totals = sanitizeNutritionTotals(idbHit);
+    const cleanItem = {
+      ...idbHit,
+      kcal: totals.kcal,
+      protein: totals.protein,
+      carbs: totals.carbs,
+      fat: totals.fat,
+      micros: totals.micros,
+      thumb: _ndbSanitizeHttpsUrl(idbHit.thumb || ''),
+      source: idbHit.source || 'openfoodfacts',
+    };
+    _ndbUpsertCachedFood(cleanItem);
+    return { ok: true, item: cleanItem, fromCache: true, error: null };
   }
 
   const fetcher = typeof fetchImpl === 'function'
@@ -1829,6 +1850,7 @@ async function searchMealDbRecipes({ query = '', ingredient = '', category = '',
     const data = await res.json();
     const meals = Array.isArray(data && data.meals) ? data.meals : [];
     const items = [];
+    const seenIds = new Set();
 
     for (const raw of meals) {
       if (!raw || typeof raw !== 'object') continue;
@@ -1836,7 +1858,8 @@ async function searchMealDbRecipes({ query = '', ingredient = '', category = '',
 
       if (hasFullDetails) {
         const recipe = normalizeMealDbRecipe(raw);
-        if (!recipe) continue;
+        if (!recipe || seenIds.has(recipe.id)) continue;
+        seenIds.add(recipe.id);
         _ndbUpsertCachedRecipe(recipe);
         await _ndbWriteIDB(NUTRITION_DB_RECIPES_STORE, recipe.id, recipe);
         if (halalOnly && !recipe.halal) continue;
@@ -1845,11 +1868,14 @@ async function searchMealDbRecipes({ query = '', ingredient = '', category = '',
         const idMeal = _ndbTrimStr(raw.idMeal, 40);
         const name = _ndbTrimStr(raw.strMeal, 160);
         if (!idMeal || !name) continue;
+        const stubId = `mealdb_${idMeal}`;
+        if (seenIds.has(stubId)) continue;
+        seenIds.add(stubId);
         const stubContains = _ndbDetectDietaryContains(name, cat, '', []);
         const stubHalal = !stubContains.includes('pork') && !stubContains.includes('alcohol');
         if (halalOnly && !stubHalal) continue;
         items.push({
-          id: `mealdb_${idMeal}`,
+          id: stubId,
           idMeal,
           name,
           thumb: _ndbSanitizeHttpsUrl(raw.strMealThumb || ''),
@@ -1887,9 +1913,14 @@ async function lookupMealDbRecipeById(idMeal, { fetchImpl } = {}) {
 
   // 2. Check IndexedDB cache
   const idbHit = await _ndbReadOneIDB(NUTRITION_DB_RECIPES_STORE, cacheKey);
-  if (idbHit && idbHit.id && idbHit.name && !idbHit.stub) {
-    _ndbUpsertCachedRecipe(idbHit);
-    return { ok: true, recipe: idbHit, fromCache: true, error: null };
+  if (idbHit && typeof idbHit === 'object' && idbHit.id && idbHit.name && !idbHit.stub) {
+    const cleanRecipe = {
+      ...idbHit,
+      thumb: _ndbSanitizeHttpsUrl(idbHit.thumb || ''),
+      youtube: _ndbSanitizeHttpsUrl(idbHit.youtube || ''),
+    };
+    _ndbUpsertCachedRecipe(cleanRecipe);
+    return { ok: true, recipe: cleanRecipe, fromCache: true, error: null };
   }
 
   const fetcher = typeof fetchImpl === 'function'

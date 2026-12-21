@@ -1898,10 +1898,12 @@ function _openExerciseDbIDB() {
     try {
       const req = indexedDB.open(EXERCISE_DB_IDB_NAME, EXERCISE_DB_IDB_VERSION);
       req.onupgradeneeded = event => {
-        const db = event.target.result;
-        if (!db.objectStoreNames.contains(EXERCISE_DB_IDB_STORE)) {
-          db.createObjectStore(EXERCISE_DB_IDB_STORE);
-        }
+        try {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains(EXERCISE_DB_IDB_STORE)) {
+            db.createObjectStore(EXERCISE_DB_IDB_STORE);
+          }
+        } catch (_) {}
       };
       req.onblocked = () => {
         _exerciseDbIdbPromise = null;
@@ -2061,43 +2063,51 @@ function searchExerciseLibrary({ query = '', muscle = '', equipment = '', limit 
   return scored.slice(0, maxResults).map(x => x.item);
 }
 
+let _exerciseDbHydratePromise = null;
+
 async function hydrateExerciseDbFromIDB() {
-  try {
-    const cached = await _readExerciseDbIDB();
-    _exerciseDbState.hydrated = true;
-    if (cached && Array.isArray(cached.items) && cached.items.length) {
-      const restored = [];
-      for (const raw of cached.items) {
-        if (!raw || typeof raw !== 'object' || !raw.name) continue;
-        const clean = sanitizeFormGuideData({ ...raw, source: 'online' }, raw.name, '');
-        if (!clean) continue;
-        restored.push({
-          id: _slugifyId(raw.id || raw.name) || _slugifyId(raw.name) || 'exercise',
-          name: _trimStr(raw.name, 120),
-          primary: clean.primary,
-          secondary: clean.secondary,
-          equipment: clean.equipment || 'bodyweight',
-          force: clean.force,
-          mechanic: clean.mechanic,
-          level: clean.level || 'intermediate',
-          pattern: clean.pattern,
-          motionKey: clean.motionKey,
-          setup: clean.setup,
-          eccentric: clean.eccentric,
-          concentric: clean.concentric,
-          mistakes: clean.mistakes,
-          tips: clean.tips,
-          instructions: clean.instructions,
-          source: 'online',
-        });
+  if (_exerciseDbHydratePromise) return _exerciseDbHydratePromise;
+  _exerciseDbHydratePromise = (async () => {
+    try {
+      const cached = await _readExerciseDbIDB();
+      _exerciseDbState.hydrated = true;
+      if (cached && Array.isArray(cached.items) && cached.items.length) {
+        const restored = [];
+        for (const raw of cached.items) {
+          if (!raw || typeof raw !== 'object' || !raw.name) continue;
+          const clean = sanitizeFormGuideData({ ...raw, source: 'online' }, raw.name, '');
+          if (!clean) continue;
+          restored.push({
+            id: _slugifyId(raw.id || raw.name) || _slugifyId(raw.name) || 'exercise',
+            name: _trimStr(raw.name, 120),
+            primary: clean.primary,
+            secondary: clean.secondary,
+            equipment: clean.equipment || 'bodyweight',
+            force: clean.force,
+            mechanic: clean.mechanic,
+            level: clean.level || 'intermediate',
+            pattern: clean.pattern,
+            motionKey: clean.motionKey,
+            setup: clean.setup,
+            eccentric: clean.eccentric,
+            concentric: clean.concentric,
+            mistakes: clean.mistakes,
+            tips: clean.tips,
+            instructions: clean.instructions,
+            source: 'online',
+          });
+        }
+        _exerciseDbState.syncedAt = typeof cached.syncedAt === 'string' ? cached.syncedAt : null;
+        _mergeCatalog(restored);
       }
-      _exerciseDbState.syncedAt = typeof cached.syncedAt === 'string' ? cached.syncedAt : null;
-      _mergeCatalog(restored);
+    } catch (_) {
+      _exerciseDbState.hydrated = true;
+    } finally {
+      _exerciseDbHydratePromise = null;
     }
-  } catch (_) {
-    _exerciseDbState.hydrated = true;
-  }
-  return getExerciseDbStatus();
+    return getExerciseDbStatus();
+  })();
+  return _exerciseDbHydratePromise;
 }
 
 async function syncOnlineExerciseDb({ force = false, fetchImpl } = {}) {

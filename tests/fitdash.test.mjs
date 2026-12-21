@@ -175,6 +175,47 @@ describe('Static & Syntax Guardrails', () => {
     assert.equal(/\bparseAIActions\b/.test(ai), false, 'parseAIActions should not exist');
     assert.equal(/\baddActionButtonLater\b/.test(ai), false, 'addActionButtonLater should not exist');
   });
+
+  it('enforces CSS theme tokens, z-index hierarchy, and zero backdrop-filter across CSS and all js/*.js', () => {
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\}/);
+    const lightBlock = css.match(/\[data-theme="light"\]\s*\{([\s\S]*?)\}/);
+    assert.ok(rootBlock, 'Expected :root token block in css/style.css');
+    assert.ok(lightBlock, 'Expected [data-theme="light"] token block in css/style.css');
+    const fgTokens = [
+      '--fg-limb-hi', '--fg-limb-mid', '--fg-limb-lo',
+      '--fg-limb-far-hi', '--fg-limb-far-lo', '--fg-head-hi', '--fg-load-stroke',
+    ];
+    for (const token of ['--wallpaper-vignette', '--card-hairline', ...fgTokens]) {
+      assert.ok(rootBlock[1].includes(token), `:root must define ${token}`);
+      assert.ok(lightBlock[1].includes(token), `[data-theme="light"] must define ${token}`);
+    }
+    const hexLum = (block, name) => {
+      const m = block.match(new RegExp(`${name}\\s*:\\s*#([0-9a-fA-F]{6})`));
+      assert.ok(m, `Expected hex value for ${name}`);
+      const n = parseInt(m[1], 16);
+      return 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
+    };
+    for (const [label, block] of [['Dark', rootBlock[1]], ['Light', lightBlock[1]]]) {
+      assert.ok(hexLum(block, '--fg-limb-hi') > hexLum(block, '--fg-limb-mid'), `${label}: --fg-limb-hi must be lighter than --fg-limb-mid`);
+      assert.ok(hexLum(block, '--fg-limb-mid') > hexLum(block, '--fg-limb-lo'), `${label}: --fg-limb-mid must be lighter than --fg-limb-lo`);
+      assert.ok(hexLum(block, '--fg-limb-far-hi') > hexLum(block, '--fg-limb-far-lo'), `${label}: --fg-limb-far-hi must be lighter than --fg-limb-far-lo`);
+      assert.ok(hexLum(block, '--fg-head-hi') > hexLum(block, '--fg-limb-mid'), `${label}: --fg-head-hi must be lighter than --fg-limb-mid`);
+    }
+    assert.match(css, /\.fg-load\s*\{[^}]*stroke\s*:\s*var\(--fg-load-stroke\)/);
+
+    assert.match(css, /#mobile-action-bar\s*\{[^}]*z-index\s*:\s*95\b/);
+    assert.match(css, /#ai-chat-bubble\s*\{[^}]*z-index\s*:\s*140\b/);
+    assert.match(css, /#workout-overlay\s*\{[^}]*z-index\s*:\s*160\b/);
+    assert.match(css, /\.modal-backdrop\s*\{[^}]*z-index\s*:\s*200\b/);
+
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must not use backdrop-filter');
+    const allJsFiles = readdirSync(join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+    for (const file of allJsFiles) {
+      const src = readFileSync(join(ROOT, 'js', file), 'utf8');
+      assert.equal(/backdrop-filter/i.test(src), false, `js/${file} must not use backdrop-filter`);
+    }
+  });
 });
 
 describe('js/state.js helpers & AudioContext lifecycle', () => {
@@ -708,6 +749,140 @@ describe('js/ai.js chat history & message sanitization helpers', () => {
     assert.equal(persistable.length, 2);
     assert.deepEqual(persistable.map(m => m.role), ['user', 'assistant']);
     assert.equal(persistable[1].ts, 12345);
+  });
+
+  it('attachAIActions validates FITDASH_CAL/GOALS/FOOD, allocates non-colliding FITDASH_EXERCISE codes, and renderAIPlan/streaming guards hold', async () => {
+    const loggedFoods = [];
+    const savedKeys = new Map();
+    const els = new Map();
+    const makeBtnHost = () => {
+      const children = [];
+      return {
+        children,
+        appendChild(el) { children.push(el); return el; },
+        querySelector(sel) {
+          const m = /^\[data-ai-action="([^"]+)"\]$/.exec(sel);
+          if (!m) return null;
+          return children.find(c => c.dataset && c.dataset.aiAction === m[1]) || null;
+        },
+      };
+    };
+
+    const ctx = createFitDashSandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} },
+      userGoals: { calTarget: 2000, proteinTarget: 120, carbTarget: 200, fatTarget: 60, waterTarget: 2500 },
+      customExercises: [{ id: 100, code: 'C7', name: 'Existing C7', muscle: 'Core', tips: 'T', block: 'C' }],
+      _cachedFullPlanDeps: 'stale-cache',
+      trainingLevel: 'amateur',
+      LEVEL_CONFIG: { amateur: { sets: 3 } },
+      addFoodEntry(...args) { loggedFoods.push(args); },
+      renderCalorieTracker() {},
+      renderCustomExercises() {},
+      renderTrainingBlocks() {},
+      renderChatMessages() {},
+      renderChatHistory: async () => {},
+    });
+    ctx.document.getElementById = (id) => {
+      if (!els.has(id)) els.set(id, makeElementStub(id));
+      return els.get(id);
+    };
+    ctx.document.createElement = (tag) => makeElementStub(tag);
+    loadScripts(ctx, ['js/state.js', 'js/ai.js']);
+
+    const origSave = ctx.save;
+    ctx.save = (k, v) => {
+      savedKeys.set(k, JSON.parse(JSON.stringify(v)));
+      return origSave(k, v);
+    };
+
+    // FITDASH_CAL rejects invalid values (negative, 0, null, "", boolean, >20000)
+    for (const badVal of [-500, 0, null, '', true, false, 25000]) {
+      const host = makeBtnHost();
+      ctx.attachAIActions(host, `|||FITDASH_CAL|||${JSON.stringify({ value: badVal })}|||END_CAL|||`);
+      assert.equal(host.children.length, 0, `FITDASH_CAL should reject ${JSON.stringify(badVal)}`);
+    }
+    {
+      const host = makeBtnHost();
+      ctx.attachAIActions(host, '|||FITDASH_CAL|||{"value":2150.4}|||END_CAL|||');
+      assert.equal(host.children.length, 1);
+      host.children[0].onclick();
+      assert.equal(vm.runInContext('userGoals.calTarget', ctx), 2150);
+    }
+
+    // FITDASH_GOALS ignores negative/null/empty/boolean/NaN values and applies valid positive goals
+    {
+      const host = makeBtnHost();
+      ctx.attachAIActions(host, '|||FITDASH_GOALS|||{"calTarget":-100,"proteinTarget":165,"carbTarget":null,"fatTarget":"","waterTarget":false,"goalType":"cut"}|||END_GOALS|||');
+      assert.equal(host.children.length, 1);
+      host.children[0].onclick();
+      const goals = JSON.parse(vm.runInContext('JSON.stringify(userGoals)', ctx));
+      assert.equal(goals.calTarget, 2150);
+      assert.equal(goals.proteinTarget, 165);
+      assert.equal(goals.carbTarget, 200);
+      assert.equal(goals.fatTarget, 60);
+      assert.equal(goals.waterTarget, 2500);
+      assert.equal(goals.goalType, 'cut');
+    }
+
+    // FITDASH_FOOD skips null, non-object, and empty-name entries
+    {
+      const host = makeBtnHost();
+      ctx.attachAIActions(host, '|||FITDASH_FOOD|||[null, "bad", {"name":"  "}, {"name":"Oats","grams":80,"calories":300,"protein":10,"carbs":54,"fat":5}]|||END_FOOD|||');
+      assert.equal(host.children.length, 1);
+      assert.ok(host.children[0].textContent.includes('1 item(s)'));
+      host.children[0].onclick();
+      assert.equal(loggedFoods.length, 1);
+      assert.equal(loggedFoods[0][0], 'Oats');
+    }
+
+    // FITDASH_EXERCISE allocates non-colliding code C8 (since C7 already exists) and invalidates plan cache
+    {
+      const host = makeBtnHost();
+      ctx.attachAIActions(host, '|||FITDASH_EXERCISE|||{"name":"Hollow Hold","muscle":"Abs","tips":"Press lower back down","block":"C"}|||END_EXERCISE|||');
+      assert.equal(host.children.length, 1);
+      host.children[0].onclick();
+      const customEx = JSON.parse(vm.runInContext('JSON.stringify(customExercises)', ctx));
+      assert.equal(customEx.length, 2);
+      assert.equal(customEx[1].code, 'C8');
+      assert.equal(customEx[1].block, 'C');
+      assert.equal(vm.runInContext('_cachedFullPlanDeps', ctx), '');
+    }
+
+    // renderAIPlan survives non-array meal slots and null recipe/snack entries
+    vm.runInContext(`
+      aiPlan = {
+        dailyCal: 1900,
+        createdAt: '2026-12-21',
+        meals: {
+          breakfast: 'not-an-array',
+          lunch: [null, { name: 'Masoor Dal', kcal: 280, recipe: [null, 'Red lentils', { qty: '100g' }] }],
+          dinner: null,
+          snacks: [null, { name: 'Boiled Egg', kcal: 78 }],
+        },
+      };
+    `, ctx);
+    assert.doesNotThrow(() => ctx.renderAIPlan());
+    const planHtml = els.get('plan-ai-content').innerHTML;
+    assert.ok(planHtml.includes('Masoor Dal'));
+    assert.ok(planHtml.includes('Boiled Egg'));
+    assert.equal(planHtml.includes('undefined'), false);
+
+    // deleteChatFromHistory and confirmClearAllChatHistory no-op while chatStreaming === true
+    let deleteCalls = 0;
+    let clearCalls = 0;
+    ctx.idbDelete = async () => { deleteCalls++; };
+    ctx.idbClear = async () => { clearCalls++; };
+    vm.runInContext(`
+      chatStreaming = true;
+      activeChatId = 'chat-active-1';
+      chatHistory = [{ role: 'user', content: 'Keep me' }];
+    `, ctx);
+    await ctx.deleteChatFromHistory('chat-active-1');
+    await ctx.confirmClearAllChatHistory(true);
+    assert.equal(deleteCalls, 0, 'deleteChatFromHistory must block while chatStreaming');
+    assert.equal(clearCalls, 0, 'confirmClearAllChatHistory must block while chatStreaming');
+    assert.equal(vm.runInContext('activeChatId', ctx), 'chat-active-1');
+    assert.equal(vm.runInContext('chatHistory.length', ctx), 1);
   });
 });
 
@@ -1375,6 +1550,114 @@ describe('Theme Engine (js/theme-engine.js)', () => {
         }
       }
     }
+  });
+
+  it('buildThemeTokens guarantees Dark+Wallpaper worst-case bright-photo contrast, muted WCAG AA parity, and vignette/hairline tokens', () => {
+    const ctx = setupThemeEngine();
+    const parseRgba = val => {
+      const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9.]+)\s*\)$/.exec(val);
+      assert.ok(m, `Expected rgba(...) token, got ${val}`);
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: Number(m[4]) };
+    };
+
+    // Dark + Wallpaper worst-case bright-photo contrast at min scrim (0.25) and default scrim (0.56)
+    const extremeAccents = ['#000000', '#ffffff', '#6366f1', '#06b6d4', '#f59e0b', '#e63946'];
+    for (const scrimOpacity of [0.25, 0.56]) {
+      for (let i = 0; i < extremeAccents.length; i++) {
+        const accent = extremeAccents[i];
+        const secondary = extremeAccents[(i + 1) % extremeAccents.length];
+        const built = ctx.buildThemeTokens(accent, 'dark', {
+          hasWallpaper: true,
+          scrimOpacity,
+          secondaryHex: secondary,
+          intensity: 'vivid',
+        });
+        const cardRgba = parseRgba(built.tokens['--card']);
+        const cardHex = ctx.rgbToHex(cardRgba.r, cardRgba.g, cardRgba.b);
+        const scrimmedWhite = ctx._blendHexOver(built.tokens['--bg'], '#ffffff', scrimOpacity);
+        const worstDarkCard = ctx._blendHexOver(cardHex, scrimmedWhite, cardRgba.a);
+
+        assert.ok(
+          ctx.contrastRatio(built.accent, worstDarkCard) >= 4.5,
+          `Dark+WP accent ${accent}->${built.accent} failed contrast at scrim ${scrimOpacity}`
+        );
+        assert.ok(
+          ctx.contrastRatio(built.accent2, worstDarkCard) >= 4.5,
+          `Dark+WP accent2 ${secondary}->${built.accent2} failed contrast at scrim ${scrimOpacity}`
+        );
+        assert.ok(
+          ctx.contrastRatio(built.tokens['--muted'], worstDarkCard) >= 4.5,
+          `Dark+WP --muted ${built.tokens['--muted']} failed contrast at scrim ${scrimOpacity}`
+        );
+      }
+    }
+
+    // Muted text WCAG AA parity across Dark & Light modes, all presets, and all 3 intensities
+    const presets = JSON.parse(JSON.stringify(vm.runInContext('THEME_PRESETS', ctx)));
+    for (const mode of ['dark', 'light']) {
+      for (const intensity of ['subtle', 'balanced', 'vivid']) {
+        for (const preset of Object.values(presets)) {
+          const built = ctx.buildThemeTokens(preset.accent, mode, {
+            hasWallpaper: false,
+            secondaryHex: preset.accent2,
+            intensity,
+          });
+          const mutedRatio = ctx.contrastRatio(built.tokens['--muted'], built.tokens['--card2']);
+          const muted2Ratio = ctx.contrastRatio(built.tokens['--muted2'], built.tokens['--card2']);
+          assert.ok(mutedRatio >= 4.5, `${preset.id} ${mode}/${intensity} --muted contrast ${mutedRatio} < 4.5`);
+          assert.ok(muted2Ratio >= 5.5, `${preset.id} ${mode}/${intensity} --muted2 contrast ${muted2Ratio} < 5.5`);
+        }
+      }
+
+      // --wallpaper-vignette & --card-hairline emission for hasWallpaper true vs false
+      const wpOn = ctx.buildThemeTokens('#6366f1', mode, { hasWallpaper: true, scrimOpacity: 0.6 });
+      assert.match(wpOn.tokens['--wallpaper-vignette'], /^rgba\(/);
+      assert.match(wpOn.tokens['--card-hairline'], /^rgba\(/);
+
+      const wpOff = ctx.buildThemeTokens('#6366f1', mode, { hasWallpaper: false, scrimOpacity: 0.6 });
+      assert.equal(wpOff.tokens['--wallpaper-vignette'], 'transparent');
+      assert.match(wpOff.tokens['--card-hairline'], /^rgba\(/);
+    }
+  });
+
+  it('handles bright-photo ambient surface fallback, achromatic hue guard, and neon-clash avoidance', () => {
+    const ctx = setupThemeEngine();
+
+    // Bright sky-blue (94%, L~0.85, h~203deg) + small coral (6%, L~0.69) -> sky-blue ambient surfaceHex
+    const rgba = new Uint8ClampedArray(100 * 4);
+    let idx = 0;
+    const push = (r, g, b, count) => {
+      for (let i = 0; i < count; i++) {
+        rgba[idx++] = r; rgba[idx++] = g; rgba[idx++] = b; rgba[idx++] = 255;
+      }
+    };
+    push(185, 224, 248, 94);
+    push(255, 111, 97, 6);
+
+    const analyzed = ctx.analyzePaletteFromPixels(rgba, 10, 10);
+    const surfRgb = ctx.hexToRgb(analyzed.surfaceHex);
+    const surfHsl = ctx.rgbToHsl(surfRgb.r, surfRgb.g, surfRgb.b);
+    assert.ok(surfHsl.h >= 190 && surfHsl.h <= 220, `Expected sky-blue surfaceHex hue in [190,220], got ${surfHsl.h}`);
+
+    // NaN dimensions guard falls back cleanly
+    assert.deepEqual(Array.from(ctx.extractPaletteFromPixels(rgba, NaN, 10)), ['#6366f1', '#64748b', '#06b6d4']);
+
+    // Achromatic hue guard: #000000 and #ffffff never drift to red (h < 30 or h > 330)
+    for (const achromatic of ['#000000', '#ffffff']) {
+      for (const mode of ['dark', 'light']) {
+        const built = ctx.buildThemeTokens(achromatic, mode, { hasWallpaper: false, intensity: 'vivid' });
+        const cardRgb = ctx.hexToRgb(built.tokens['--card']);
+        const cardHsl = ctx.rgbToHsl(cardRgb.r, cardRgb.g, cardRgb.b);
+        assert.ok(cardHsl.h >= 200 && cardHsl.h <= 245, `${achromatic} in ${mode} mode drifted to hue ${cardHsl.h}`);
+      }
+    }
+
+    // Neon-clash avoidance in pickSecondarySwatch & cool slate fallback in deriveAnalogousAccent2
+    assert.equal(ctx.pickSecondarySwatch('#00ff44', ['#00ff44', '#ff00bb', '#00ccff']), '#00ccff');
+    const grayA2 = ctx.deriveAnalogousAccent2('#808080');
+    const grayRgb = ctx.hexToRgb(grayA2);
+    const grayHsl = ctx.rgbToHsl(grayRgb.r, grayRgb.g, grayRgb.b);
+    assert.ok(grayHsl.h >= 190 && grayHsl.h <= 230, `Expected cool slate hue for #808080 accent2, got ${grayHsl.h}`);
   });
 });
 
@@ -2587,7 +2870,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v24'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v25'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -2603,6 +2886,498 @@ describe('Exercise DB & Form Guide Pipeline', () => {
     assert.ok(modal.innerHTML.includes('<span class="fg-badge">'), 'Expected .fg-badge without inline style');
     assert.ok(modal.innerHTML.includes('<ol class="fg-steps">'), 'Expected <ol class="fg-steps"> without inline style');
     assert.equal(/class="fg-(?:meta|badge|steps)"[^>]*\bstyle=/i.test(modal.innerHTML), false, 'fg-meta, fg-badge, and fg-steps must not have inline style attributes');
+  });
+
+  it('anatomyMapSvg renders all 22 MUSCLE_NAMES with titles, highlight classes, anterior+posterior neck, theme tokens, and unique defs IDs', () => {
+    const { ctx } = setupExercisePipeline();
+    const muscleNames = JSON.parse(JSON.stringify(vm.runInContext('MUSCLE_NAMES', ctx)));
+    const allIds = Object.keys(muscleNames);
+    assert.equal(allIds.length, 22);
+
+    const svg1 = ctx.anatomyMapSvg(['chest', 'lats', 'neck'], ['triceps', 'glutes']);
+    const svg2 = ctx.anatomyMapSvg(['quads'], ['calves']);
+
+    assert.ok(svg1.includes('ANTERIOR'), 'Expected ANTERIOR view label');
+    assert.ok(svg1.includes('POSTERIOR'), 'Expected POSTERIOR view label');
+    for (const bad of ['NaN', 'undefined', 'Infinity', 'backdrop-filter']) {
+      assert.equal(svg1.includes(bad), false, `anatomyMapSvg must not contain ${bad}`);
+    }
+
+    // All 22 MUSCLE_NAMES IDs present with data-muscle and escaped <title>
+    for (const id of allIds) {
+      const escapedLabel = ctx.escapeHtml(muscleNames[id]);
+      assert.ok(svg1.includes(`data-muscle="${id}"`), `Missing data-muscle="${id}" in anatomyMapSvg`);
+      assert.ok(svg1.includes(`<title>${escapedLabel}</title>`), `Missing <title> for ${id}`);
+    }
+
+    // neck appears in BOTH anterior (translate(0,0)) and posterior (translate(220,0)) views
+    const splitIdx = svg1.indexOf('transform="translate(220,0)"');
+    assert.ok(splitIdx > 0, 'Expected anterior and posterior translated groups');
+    assert.ok(svg1.slice(0, splitIdx).includes('data-muscle="neck"'), 'Expected anterior neck');
+    assert.ok(svg1.slice(splitIdx).includes('data-muscle="neck"'), 'Expected posterior neck');
+
+    // Primary and secondary highlight classes
+    for (const cls of ['fg-primary', 'fg-muscle-halo', 'fg-muscle-spec', 'fg-fiber-on', 'fg-secondary', 'fg-fiber-secondary']) {
+      assert.ok(svg1.includes(cls), `Expected highlight class ${cls}`);
+    }
+
+    // Unique <defs> IDs across consecutive calls (including -clip and -clip-back) + CSS var(--...) tokens
+    const extractIds = s => [...s.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    const ids1 = extractIds(svg1);
+    const ids2 = extractIds(svg2);
+    assert.ok(ids1.length > 0 && ids2.length > 0);
+    assert.ok(ids1.some(id => id.endsWith('-clip')), 'Expected anterior -clip ID');
+    assert.ok(ids1.some(id => id.endsWith('-clip-back')), 'Expected posterior -clip-back ID');
+    const idSet1 = new Set(ids1);
+    for (const id of ids2) {
+      assert.equal(idSet1.has(id), false, `Duplicate anatomy <defs> ID across consecutive renders: ${id}`);
+    }
+    const defsMatch = svg1.match(/<defs>([\s\S]*?)<\/defs>/);
+    assert.ok(defsMatch, 'Expected <defs> block in anatomyMapSvg');
+    for (const token of ['var(--accent)', 'var(--accent2)', 'var(--card2)', 'var(--border)']) {
+      assert.ok(defsMatch[1].includes(token), `anatomyMapSvg <defs> must reference ${token}`);
+    }
+  });
+
+  it('motionSvg and drawMotionPose sculpt all 22 MOTION_SPECS rigs cleanly across poses and lerpPose frames, and closeFormGuide survives without cancelAnimationFrame', () => {
+    const { ctx, elements } = setupExercisePipeline({
+      getComputedStyle: () => ({ width: '50%' }),
+    });
+    delete ctx.cancelAnimationFrame;
+
+    const motionSpecs = JSON.parse(JSON.stringify(vm.runInContext('MOTION_SPECS', ctx)));
+    const allKeys = Object.keys(motionSpecs);
+    assert.equal(allKeys.length, 22);
+    assert.equal(motionSpecs.bench.poses[0].foot, -90, 'Supine bench foot must align at -90');
+
+    // Consecutive motionSvg calls emit collision-free <defs> IDs, matching marker-end, and theme CSS var(--...) tokens
+    const mSvg1 = ctx.motionSvg('squat', ['quads'], ['glutes'], 'Squat');
+    const mSvg2 = ctx.motionSvg('bench', ['chest'], ['triceps'], 'Bench Press');
+    const mIds1 = [...mSvg1.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    const mIds2 = [...mSvg2.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    assert.ok(mIds1.length > 0 && mIds2.length > 0);
+    const mSet1 = new Set(mIds1);
+    for (const id of mIds2) {
+      assert.equal(mSet1.has(id), false, `Duplicate motionSvg <defs> ID: ${id}`);
+    }
+    const arrowId1 = mIds1.find(id => id.endsWith('-arrow'));
+    assert.ok(arrowId1 && mSvg1.includes(`marker-end="url(#${arrowId1})"`), 'marker-end must match unique arrow ID');
+    const mDefs = mSvg1.match(/<defs>([\s\S]*?)<\/defs>/);
+    assert.ok(mDefs);
+    for (const token of [
+      'var(--accent)', 'var(--accent2)', 'var(--yellow)', 'var(--orange)', 'var(--border)', 'var(--card2)',
+      'var(--fg-limb-hi)', 'var(--fg-limb-mid)', 'var(--fg-limb-lo)',
+      'var(--fg-limb-far-hi)', 'var(--fg-limb-far-lo)', 'var(--fg-head-hi)',
+    ]) {
+      assert.ok(mDefs[1].includes(token), `motionSvg <defs> must reference ${token}`);
+    }
+
+    const sculptedPathParts = [
+      'torsoL', 'torsoU', 'neck', 'head', 'thigh', 'shin', 'foot', 'arm', 'fore', 'hand',
+      'arm2', 'fore2', 'hand2', 'thigh2', 'shin2', 'foot2', 'hi-torso', 'hi-thigh', 'hi-arm',
+    ];
+    const farParts = ['arm2', 'fore2', 'hand2', 'thigh2', 'shin2', 'foot2'];
+    const jointParts = ['joint-P', 'joint-K', 'joint-A', 'joint-S', 'joint-E', 'joint-W'];
+
+    // Validate every rig across poses[0..2] + mid-interpolated lerpPose frames
+    for (const key of allKeys) {
+      const spec = vm.runInContext(`MOTION_SPECS[${JSON.stringify(key)}]`, ctx);
+      const html = ctx.motionSvg(key, ['quads'], ['glutes'], key === 'pushup' ? 'Weighted Backpack Push-Up' : key);
+      for (const bad of ['NaN', 'Infinity', 'undefined', 'backdrop-filter']) {
+        assert.equal(html.includes(bad), false, `motionSvg(${key}) must not contain ${bad}`);
+      }
+      for (const part of [...sculptedPathParts, ...jointParts, 'shadow']) {
+        assert.ok(html.includes(`data-part="${part}"`), `motionSvg(${key}) missing data-part="${part}"`);
+      }
+      for (const fp of farParts) {
+        assert.match(html, new RegExp(`data-part="${fp}"[^>]*class="[^"]*\\bfg-far\\b`), `motionSvg(${key}) ${fp} must have .fg-far`);
+      }
+
+      const nodes = new Map();
+      const getNode = (sel) => {
+        if (!nodes.has(sel)) {
+          const attrs = new Map();
+          nodes.set(sel, {
+            attrs,
+            style: {},
+            textContent: '',
+            setAttribute(k, v) { attrs.set(k, String(v)); },
+            getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+          });
+        }
+        return nodes.get(sel);
+      };
+      const mockSvg = { querySelector: getNode };
+
+      const frames = [
+        spec.poses[0],
+        ctx.lerpPose(spec.poses[0], spec.poses[1], 0.5),
+        spec.poses[1],
+        ctx.lerpPose(spec.poses[1], spec.poses[2], 0.5),
+        spec.poses[2],
+      ];
+      for (let fIdx = 0; fIdx < frames.length; fIdx++) {
+        ctx.drawMotionPose(mockSvg, frames[fIdx], spec, [80, 100, 120, 60]);
+        for (const part of sculptedPathParts) {
+          const d = getNode(`[data-part="${part}"]`).getAttribute('d');
+          assert.ok(typeof d === 'string' && d.startsWith('M'), `${key}[${fIdx}] ${part} missing valid SVG path d`);
+          assert.equal(/NaN|Infinity|undefined/.test(d), false, `${key}[${fIdx}] ${part} invalid path: ${d}`);
+        }
+        for (const jp of jointParts) {
+          const jNode = getNode(`[data-part="${jp}"]`);
+          assert.ok(Number.isFinite(Number(jNode.getAttribute('cx'))), `${key}[${fIdx}] ${jp} non-finite cx`);
+          assert.ok(Number.isFinite(Number(jNode.getAttribute('cy'))), `${key}[${fIdx}] ${jp} non-finite cy`);
+        }
+        const shadowNode = getNode('[data-part="shadow"]');
+        assert.ok(Number.isFinite(Number(shadowNode.getAttribute('cx'))), `${key}[${fIdx}] shadow cx`);
+        assert.ok(Number.isFinite(Number(shadowNode.getAttribute('rx'))), `${key}[${fIdx}] shadow rx`);
+        for (let ai = 0; ai < spec.arcs.length; ai++) {
+          const arcD = getNode(`[data-arc="${ai}"]`).getAttribute('d');
+          const lbl = getNode(`[data-arc-label="${ai}"]`);
+          assert.ok(arcD && !/NaN|Infinity|undefined/.test(arcD), `${key}[${fIdx}] arc ${ai} invalid: ${arcD}`);
+          assert.ok(Number.isFinite(Number(lbl.getAttribute('x'))) && Number.isFinite(Number(lbl.getAttribute('y'))));
+          assert.match(lbl.textContent, /\d+°$/, `${key}[${fIdx}] arc label ${ai}: ${lbl.textContent}`);
+        }
+      }
+    }
+
+    // Class-driven markup + safe stopFormGuidePlay()/closeFormGuide() without cancelAnimationFrame
+    ctx.openFormGuide({ name: 'Barbell Bench Press' });
+    const modal = elements.get('form-guide-modal');
+    assert.equal(/class="fg-(?:meta|badge|steps)"[^>]*\bstyle=/i.test(modal.innerHTML), false);
+    assert.doesNotThrow(() => ctx.stopFormGuidePlay());
+    assert.doesNotThrow(() => ctx.closeFormGuide());
+    assert.equal(vm.runInContext('formGuideCtx', ctx), null);
+    assert.equal(modal.style.display, 'none');
+  });
+
+  it('custom exercise form clears manual rig on Auto-detect reset and invalidates stale AI drafts on #cx-name edits', async () => {
+    const { ctx, elements } = setupCustomFormAISandbox();
+    const nameEl = elements.get('cx-name');
+    const nameListeners = [];
+    nameEl.addEventListener = (type, fn) => {
+      if (type === 'input') nameListeners.push(fn);
+    };
+    const fireNameInput = () => { nameListeners.forEach(fn => fn({ target: nameEl })); };
+
+    ctx.callAI = async () => JSON.stringify({
+      primary: ['front_delts'],
+      secondary: ['triceps'],
+      pattern: 'vpush',
+      motionKey: 'incline',
+      equipment: 'barbell',
+      force: 'push',
+      mechanic: 'compound',
+      level: 'intermediate',
+      setup: 'Set stance.',
+      eccentric: 'Lower slowly.',
+      concentric: 'Press smoothly.',
+      mistakes: [['Arching', 'Brace core']],
+      instructions: ['Grab bar.', 'Press overhead.', 'Lower with control.'],
+      tips: 'Keep ribs down.',
+    });
+
+    ctx.openCustomExerciseForm();
+    assert.equal(nameListeners.length, 1, 'Expected input listener bound on #cx-name');
+
+    // Generate AI draft, override to 'ohp', then switch back to "" (Auto-detect)
+    nameEl.value = 'Landmine Press';
+    await ctx.handleGenerateCustomExerciseForm();
+    assert.equal(elements.get('cx-motion-key').value, 'incline');
+
+    elements.get('cx-motion-key').value = 'ohp';
+    ctx.onCustomMotionRigChange();
+    assert.equal(vm.runInContext('_pendingCustomFormGuide.motionKey', ctx), 'ohp');
+
+    elements.get('cx-motion-key').value = '';
+    ctx.onCustomMotionRigChange();
+    assert.equal(vm.runInContext("'motionKey' in _pendingCustomFormGuide", ctx), false);
+    assert.match(elements.get('cx-ai-status').textContent, /Auto-detect/i);
+
+    // Editing #cx-name via input event clears stale AI draft and AI-filled motion rig, muscle, and tips
+    nameEl.value = 'Exercise A';
+    await ctx.handleGenerateCustomExerciseForm();
+    assert.ok(vm.runInContext('_pendingCustomFormGuide', ctx));
+    assert.equal(elements.get('cx-motion-key').value, 'incline');
+    assert.equal(elements.get('cx-muscle').value, 'Front Delts');
+    assert.equal(elements.get('cx-muscle').dataset.aiFilled, '1');
+    assert.equal(elements.get('cx-tips').value, 'Keep ribs down.');
+    assert.equal(elements.get('cx-tips').dataset.aiFilled, '1');
+
+    nameEl.value = 'Exercise B';
+    fireNameInput();
+    assert.equal(vm.runInContext('_pendingCustomFormGuide', ctx), null);
+    assert.equal(elements.get('cx-motion-key').value, '');
+    assert.equal(elements.get('cx-muscle').value, '');
+    assert.equal(elements.get('cx-muscle').dataset.aiFilled, '');
+    assert.equal(elements.get('cx-tips').value, '');
+    assert.equal(elements.get('cx-tips').dataset.aiFilled, '');
+    assert.match(elements.get('cx-ai-status').textContent, /cleared/i);
+
+    // Manually typed #cx-muscle and #cx-tips are preserved when #cx-name changes
+    const muscleEl = elements.get('cx-muscle');
+    const tipsEl = elements.get('cx-tips');
+    muscleEl.value = 'User Quads';
+    tipsEl.value = 'User cue';
+    nameEl.value = 'Exercise Manual';
+    await ctx.handleGenerateCustomExerciseForm();
+    assert.equal(muscleEl.value, 'User Quads');
+    assert.notEqual(muscleEl.dataset.aiFilled, '1');
+    assert.equal(tipsEl.value, 'User cue');
+    assert.notEqual(tipsEl.dataset.aiFilled, '1');
+    assert.equal(elements.get('cx-motion-key').value, 'incline');
+
+    nameEl.value = 'Exercise Renamed';
+    fireNameInput();
+    assert.equal(vm.runInContext('_pendingCustomFormGuide', ctx), null);
+    assert.equal(elements.get('cx-motion-key').value, '');
+    assert.equal(muscleEl.value, 'User Quads', 'Manually typed #cx-muscle must not be cleared on rename');
+    assert.equal(tipsEl.value, 'User cue', 'Manually typed #cx-tips must not be cleared on rename');
+    muscleEl.value = '';
+    tipsEl.value = '';
+
+    // Direct .value mutation without firing input event is still caught at saveCustomExercise()
+    nameEl.value = 'Exercise A';
+    await ctx.handleGenerateCustomExerciseForm();
+    assert.ok(vm.runInContext('_pendingCustomFormGuide', ctx));
+    nameEl.value = 'Exercise C';
+    elements.get('cx-muscle').value = 'Quads';
+    elements.get('cx-tips').value = 'Stay tall';
+    const saved = ctx.saveCustomExercise();
+    assert.ok(saved);
+    assert.equal(saved.name, 'Exercise C');
+    assert.equal(saved.formGuide, undefined, 'Stale AI formGuide & AI-filled rig must not carry over to renamed exercise');
+  });
+
+  it('openExerciseLibraryModal triggers IDB hydration when unhydrated and hydrateExerciseDbFromIDB deduplicates concurrent calls', async () => {
+    let readCount = 0;
+    let resolveOpen;
+    const mockIdb = {
+      open() {
+        readCount++;
+        const req = {};
+        const p = new Promise(res => { resolveOpen = res; });
+        p.then(() => {
+          const db = {
+            objectStoreNames: { contains: () => true },
+            createObjectStore() { return {}; },
+            transaction() {
+              const tx = {
+                objectStore() {
+                  return {
+                    get() {
+                      const getReq = {
+                        result: {
+                          syncedAt: '2026-12-21T00:00:00Z',
+                          items: [{
+                            id: 'idb-cable-pullover',
+                            name: 'IDB Cable Pullover',
+                            primary: ['lats'],
+                            secondary: ['triceps'],
+                            equipment: 'cable',
+                            pattern: 'vpull',
+                            motionKey: 'latpull',
+                            setup: 'Stand tall.',
+                            eccentric: 'Stretch overhead.',
+                            concentric: 'Pull to hips.',
+                            mistakes: [['Bending elbows', 'Keep arms soft']],
+                            instructions: ['Grab bar.', 'Pull down.', 'Control return.'],
+                            tips: 'Keep lats engaged.',
+                            source: 'online',
+                          }],
+                        },
+                      };
+                      setTimeout(() => {
+                        if (getReq.onsuccess) getReq.onsuccess({ target: getReq });
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return getReq;
+                    },
+                  };
+                },
+              };
+              return tx;
+            },
+            close() {},
+          };
+          if (req.onsuccess) req.onsuccess({ target: { result: db } });
+        });
+        return req;
+      },
+    };
+
+    const { ctx, elements } = setupExerciseLibraryModalSandbox({ indexedDB: mockIdb });
+    assert.equal(ctx.getExerciseDbStatus().hydrated, false);
+
+    // Concurrent hydrateExerciseDbFromIDB calls share a single in-flight promise & single IDB read
+    const p1 = ctx.hydrateExerciseDbFromIDB();
+    const inFlight1 = vm.runInContext('_exerciseDbHydratePromise', ctx);
+    const p2 = ctx.hydrateExerciseDbFromIDB();
+    const inFlight2 = vm.runInContext('_exerciseDbHydratePromise', ctx);
+    assert.ok(inFlight1, 'Expected active _exerciseDbHydratePromise');
+    assert.equal(inFlight1, inFlight2, 'Concurrent hydrateExerciseDbFromIDB() calls must share the same in-flight promise');
+    assert.equal(readCount, 1);
+    resolveOpen();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.onlineCount, 1);
+    assert.equal(r2.onlineCount, 1);
+    assert.equal(readCount, 1);
+    assert.equal(vm.runInContext('_exerciseDbHydratePromise', ctx), null);
+
+    // Fresh modal sandbox verifies openExerciseLibraryModal auto-hydrates and refreshes counts & results
+    const { ctx: modalCtx, elements: modalEls } = setupExerciseLibraryModalSandbox();
+    let hydrateCalls = 0;
+    let resolveHydrate;
+    modalCtx.hydrateExerciseDbFromIDB = () => {
+      hydrateCalls++;
+      return new Promise(res => { resolveHydrate = res; });
+    };
+
+    modalCtx.openExerciseLibraryModal();
+    assert.equal(hydrateCalls, 1);
+    assert.ok(modalEls.get('exlib-count-meta').textContent.includes('0 online'));
+
+    vm.runInContext(`
+      _exerciseDbState.hydrated = true;
+      _mergeCatalog([{
+        id: 'idb-nordic-curl',
+        name: 'IDB Nordic Hamstring Curl',
+        primary: ['hamstrings'],
+        secondary: ['glutes'],
+        equipment: 'bodyweight',
+        pattern: 'hinge',
+        motionKey: 'legcurl',
+        setup: 'Kneel.',
+        eccentric: 'Lower slowly.',
+        concentric: 'Pull up.',
+        mistakes: [['Hips piking', 'Stay straight']],
+        instructions: ['Anchor ankles.', 'Lower forward.', 'Rise up.'],
+        tips: 'Squeeze glutes.',
+        source: 'online',
+      }]);
+    `, modalCtx);
+    resolveHydrate(modalCtx.getExerciseDbStatus());
+    await new Promise(res => setTimeout(res, 10));
+
+    assert.ok(modalEls.get('exlib-count-meta').textContent.includes('1 online'));
+    modalEls.get('exlib-search').value = 'IDB Nordic Hamstring Curl';
+    modalCtx.renderExerciseLibraryList();
+    assert.ok(modalEls.get('exlib-results').innerHTML.includes('IDB Nordic Hamstring Curl'));
+  });
+
+  it('rest ring snaps cleanly on beginRest, eases dot wrap in sync on tick, and honors prefers-reduced-motion; workout audit guards hold', () => {
+    const attrsByEl = new WeakMap();
+    const makeAttrEl = (id = '') => {
+      const el = makeElementStub(id);
+      const attrs = new Map();
+      attrsByEl.set(el, attrs);
+      el.setAttribute = (k, v) => { attrs.set(k, String(v)); };
+      el.getAttribute = (k) => (attrs.has(k) ? attrs.get(k) : null);
+      el.removeAttribute = (k) => { attrs.delete(k); };
+      el.getBoundingClientRect = () => ({ width: 220, height: 220 });
+      return el;
+    };
+
+    const { ctx, getEl } = setupAppSandbox([
+      'js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js', 'js/ui.js',
+    ]);
+
+    const restEls = new Map();
+    const origGetEl = ctx.document.getElementById;
+    ctx.document.getElementById = (id) => {
+      if (id === 'wo-rest-ring-wrap') return restEls.get(id) || null;
+      if (restEls.has(id)) return restEls.get(id);
+      return origGetEl(id);
+    };
+    ctx.document.createElement = (tag) => {
+      const el = makeAttrEl(tag);
+      let html = '';
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return html; },
+        set(val) {
+          html = String(val || '');
+          for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+            if (!restEls.has(m[1])) restEls.set(m[1], makeAttrEl(m[1]));
+          }
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      el.querySelector = (sel) => {
+        if (sel.startsWith('#')) return restEls.get(sel.slice(1)) || null;
+        return null;
+      };
+      return el;
+    };
+
+    const timeEl = makeAttrEl('wo-rest-time');
+    timeEl.parentNode = {
+      insertBefore(node) {
+        if (node && node.id) restEls.set(node.id, node);
+        return node;
+      },
+    };
+    restEls.set('wo-rest-time', timeEl);
+
+    // 1d: beginRest(60) snaps arc & dot wrap without animation and without SVG transform attribute
+    ctx.beginRest(60);
+    const arc = restEls.get('wo-rest-ring-arc');
+    const glow = restEls.get('wo-rest-ring-glow');
+    const dotWrap = restEls.get('wo-rest-ring-dot-wrap');
+    assert.ok(arc && glow && dotWrap, 'Expected rest ring SVG elements');
+    assert.equal(arc.style.transition, 'none');
+    assert.equal(glow.style.transition, 'none');
+    assert.equal(dotWrap.style.transition, 'none');
+    assert.equal(dotWrap.style.transform, 'rotate(360.00deg)');
+    assert.equal(dotWrap.getAttribute('transform'), null);
+
+    // Mid-rest tick eases arc & dot wrap in sync to 180deg
+    ctx.renderWorkoutRestRing(30);
+    assert.equal(arc.style.transition, '');
+    assert.equal(glow.style.transition, '');
+    assert.equal(dotWrap.style.transition, 'transform .8s cubic-bezier(.22, 1, .36, 1)');
+    assert.equal(dotWrap.style.transform, 'rotate(180.00deg)');
+    const expectedHalfOffset = (vm.runInContext('WO_REST_RING_CIRC', ctx) * 0.5).toFixed(2);
+    assert.equal(arc.getAttribute('stroke-dashoffset'), expectedHalfOffset);
+
+    // prefers-reduced-motion: reduce keeps transitions disabled
+    ctx.window.matchMedia = (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' });
+    ctx.renderWorkoutRestRing(15);
+    assert.equal(arc.style.transition, 'none');
+    assert.equal(glow.style.transition, 'none');
+    assert.equal(dotWrap.style.transition, 'none');
+    assert.equal(dotWrap.style.transform, 'rotate(90.00deg)');
+
+    // Workout audit: saveWorkoutSummary double-click guard persists only 1 session
+    vm.runInContext(`
+      sessions = [];
+      wo.log = { 'A-A1-0': { exName: 'Squat', weight: 60, reps: 10 } };
+      wo.finishedData = { durationSecs: 1800, calData: { total: 220 }, setsCount: 1, totalVolume: 600 };
+    `, ctx);
+    getEl('pw-notes').value = 'Solid session';
+    ctx.saveWorkoutSummary();
+    ctx.saveWorkoutSummary();
+    assert.equal(vm.runInContext('sessions.length', ctx), 1);
+    assert.equal(vm.runInContext('wo.finishedData', ctx), null);
+
+    // switchLevel('invalid') falls back to 'amateur'
+    ctx.switchLevel('invalid-tier');
+    assert.equal(vm.runInContext('trainingLevel', ctx), 'amateur');
+
+    // calcWorkoutCalories escapes HTML in userProfile/setup fields
+    vm.runInContext(`
+      userProfile = { height: 175, age: 25, gender: '<img src=x onerror=1>', activity: '<script>xss</script>' };
+      wo.setup = {};
+      weights = [];
+    `, ctx);
+    const cal0 = ctx.calcWorkoutCalories(30, 0);
+    const cal2 = ctx.calcWorkoutCalories(30, 2);
+    for (const res of [cal0, cal2]) {
+      assert.equal(res.breakdown.includes('<script>'), false, 'calcWorkoutCalories must escape activity');
+      assert.equal(res.breakdown.includes('<img src=x'), false, 'calcWorkoutCalories must escape gender');
+      assert.ok(res.breakdown.includes('&lt;img src=x onerror=1&gt;'));
+      assert.ok(res.breakdown.includes('&lt;script&gt;xss&lt;/script&gt;'));
+    }
   });
 });
 
@@ -3831,12 +4606,343 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v24 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v25 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v24'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v25'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
     );
+  });
+
+  it('loadSavedRecipe and scaleSavedRecipe clear stale aiMicros/status, scale per-item micros without mutating savedRecipes, and ignore superseded AI calls', async () => {
+    const { ctx, elements } = setupNutritionUISandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key-ai' } },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+      prompt: () => '2',
+    }, { withAI: true });
+
+    vm.runInContext(`
+      savedRecipes = [{
+        name: 'Spinach Egg Bowl',
+        items: [{
+          name: 'Spinach',
+          grams: 100,
+          calories: 23,
+          protein: 2.9,
+          carbs: 3.6,
+          fat: 0.4,
+          micros: {
+            fiber_g: 2.2, sodium_mg: 79, potassium_mg: 558, calcium_mg: 99, iron_mg: 2.7,
+            magnesium_mg: 79, zinc_mg: 0.5, phosphorus_mg: 49, folate_mcg: 194, vitamin_a_mcg: 469,
+            vitamin_c_mg: 28.1, vitamin_d_mcg: 0, vitamin_e_mg: 2.0, vitamin_k_mcg: 482.9, vitamin_b12_mcg: 0,
+          },
+        }],
+      }];
+      ingredientBuilder = {
+        name: 'Old Draft',
+        items: [{ name: 'Oats', grams: 50, calories: 190, protein: 6, carbs: 34, fat: 3 }],
+        aiMicros: { fiber_g: 99 },
+      };
+    `, ctx);
+    ctx.renderIngredientBuilder();
+    elements.get('ib-ai-status').textContent = 'Stale AI status text';
+
+    // loadSavedRecipe clears aiMicros & status and clones micros deeply
+    ctx.loadSavedRecipe(0);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
+    assert.equal(elements.get('ib-ai-status').textContent, '');
+    vm.runInContext('ingredientBuilder.items[0].micros.fiber_g = 999;', ctx);
+    assert.equal(vm.runInContext('savedRecipes[0].items[0].micros.fiber_g', ctx), 2.2);
+
+    // scaleSavedRecipe(0) with factor 2 clears aiMicros & status and doubles item micros without mutating savedRecipes
+    vm.runInContext('ingredientBuilder.aiMicros = { fiber_g: 88 };', ctx);
+    elements.get('ib-ai-status').textContent = 'Another stale status';
+    ctx.scaleSavedRecipe(0);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
+    assert.equal(elements.get('ib-ai-status').textContent, '');
+    assert.equal(vm.runInContext('ingredientBuilder.items[0].grams', ctx), 200);
+    assert.equal(vm.runInContext('ingredientBuilder.items[0].micros.fiber_g', ctx), 4.4);
+    assert.equal(vm.runInContext('ingredientBuilder.items[0].micros.iron_mg', ctx), 5.4);
+    assert.equal(vm.runInContext('savedRecipes[0].items[0].grams', ctx), 100);
+    assert.equal(vm.runInContext('savedRecipes[0].items[0].micros.fiber_g', ctx), 2.2);
+
+    // In-flight evaluateBuilderDishWithAI superseded by loadSavedRecipe is ignored and must not re-enable a newer in-flight call's button
+    const aiResolvers = [];
+    ctx.callAI = () => new Promise(res => { aiResolvers.push(res); });
+    const pendingEval1 = ctx.evaluateBuilderDishWithAI();
+    ctx.loadSavedRecipe(0);
+    const pendingEval2 = ctx.evaluateBuilderDishWithAI();
+    assert.equal(elements.get('ib-ai-eval-btn').disabled, true, 'Second in-flight call must disable #ib-ai-eval-btn');
+
+    aiResolvers[0](JSON.stringify({
+      grams: 200, kcal: 46, protein: 5.8, carbs: 7.2, fat: 0.8,
+      micros: { fiber_g: 12, iron_mg: 9 },
+    }));
+    const evalResult1 = await pendingEval1;
+    assert.equal(evalResult1, null, 'Superseded evaluateBuilderDishWithAI must resolve to null');
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
+    assert.equal(elements.get('ib-ai-eval-btn').disabled, true, 'Superseded finally must not re-enable #ib-ai-eval-btn while a newer call is in flight');
+
+    aiResolvers[1](JSON.stringify({
+      grams: 100, kcal: 23, protein: 2.9, carbs: 3.6, fat: 0.4,
+      micros: { fiber_g: 4.5, iron_mg: 3.1 },
+    }));
+    const evalResult2 = await pendingEval2;
+    assert.ok(evalResult2);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros.fiber_g', ctx), 4.5);
+    assert.equal(elements.get('ib-ai-eval-btn').disabled, false, 'Active evaluateBuilderDishWithAI must re-enable #ib-ai-eval-btn on completion');
+  });
+
+  it('nutrition audit guards: hvCostLabel, renderMicronutrientValues, Food Search hydration, and MealDB detail/AI race guards', async () => {
+    const { ctx, elements } = setupNutritionUISandbox({
+      aiConfig: { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key-ai' } },
+      getProviderApiKey(p) { return (ctx.aiConfig.apiKeys && ctx.aiConfig.apiKeys[p]) || ''; },
+    }, { withAI: true });
+
+    // hvCostLabel does not treat null/empty/boolean as 0 BDT
+    assert.equal(ctx.hvCostLabel(null, 4.5, 'bd'), '≈ $4.5');
+    assert.equal(ctx.hvCostLabel('', 4.5, 'bd'), '≈ $4.5');
+    assert.equal(ctx.hvCostLabel(false, 4.5, 'bd'), '≈ $4.5');
+    assert.equal(ctx.hvCostLabel(null, null, 'bd'), '');
+
+    // renderMicronutrientValues guards NaN, Infinity, negative, and null
+    const badMicroHtml = ctx.renderMicronutrientValues({ fiber_g: NaN, iron_mg: Infinity, zinc_mg: -5 });
+    assert.equal(/NaN|Infinity|-5/.test(badMicroHtml), false);
+    const nullMicroHtml = ctx.renderMicronutrientValues(null);
+    assert.equal(/NaN|Infinity|undefined/.test(nullMicroHtml), false);
+
+    // openFoodSearchModal triggers hydration when !hydrated and refreshes counts/results
+    let foodHydrateCalls = 0;
+    let resolveFoodHydrate;
+    ctx.hydrateNutritionDbFromIDB = () => {
+      foodHydrateCalls++;
+      return new Promise(res => { resolveFoodHydrate = res; });
+    };
+    ctx.openFoodSearchModal('log');
+    assert.equal(foodHydrateCalls, 1);
+
+    vm.runInContext(`
+      _ndbState.hydrated = true;
+      _ndbUpsertCachedFood({
+        id: 'off_888000111',
+        name: 'IDB Hydrated Kefir',
+        country: 'INT',
+        category: 'dairy',
+        kcal: 60, protein: 4, carbs: 5, fat: 2, unitGrams: 100,
+        micros: createEmptyMicros(),
+        source: 'openfoodfacts',
+      });
+    `, ctx);
+    resolveFoodHydrate(ctx.getNutritionDbStatus());
+    await new Promise(res => setTimeout(res, 10));
+    assert.ok(elements.get('ndb-food-db-meta').textContent.includes('1 cached'));
+    elements.get('ndb-food-query').value = 'IDB Hydrated Kefir';
+    ctx.renderFoodSearchResults();
+    assert.ok(elements.get('ndb-food-results').innerHTML.includes('IDB Hydrated Kefir'));
+
+    // openMealDbRecipeDetail ignores superseded async lookup
+    const resolvers = new Map();
+    ctx.lookupMealDbRecipeById = (id) => new Promise(res => { resolvers.set(String(id), res); });
+    const makeRecipe = (id, name) => ({
+      id: `mealdb_${id}`, idMeal: id, name, category: 'Chicken', area: 'INT',
+      servings: 1, halal: true, contains: ['meat'], thumb: '', youtube: '',
+      ingredients: [{ name: 'Chicken Breast', measure: '200g', grams: 200 }],
+      steps: ['Cook.'],
+      evaluation: ctx.evaluateIngredientsOffline([{ name: 'Chicken Breast', grams: 200 }], { servings: 1 }),
+    });
+
+    const pSlow = ctx.openMealDbRecipeDetail('111');
+    const pFast = ctx.openMealDbRecipeDetail('222');
+    resolvers.get('222')({ ok: true, recipe: makeRecipe('222', 'Fast Recipe B'), fromCache: false, error: null });
+    const fastRec = await pFast;
+    assert.equal(fastRec.idMeal, '222');
+
+    resolvers.get('111')({ ok: true, recipe: makeRecipe('111', 'Slow Recipe A'), fromCache: false, error: null });
+    const slowRec = await pSlow;
+    assert.equal(slowRec, null, 'Superseded openMealDbRecipeDetail must return null');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.idMeal', ctx), '222');
+
+    // evaluateMealDbRecipeWithAI does not clobber a newly opened recipe's modal DOM
+    let resolveRecipeAI;
+    ctx.callAI = () => new Promise(res => { resolveRecipeAI = res; });
+    const pAiForB = ctx.evaluateMealDbRecipeWithAI();
+
+    // Switch to Recipe C while Recipe B's AI request is still in flight
+    const recC = makeRecipe('333', 'Fresh Recipe C');
+    vm.runInContext('_mealDbItems.set("333", globalThis._testRecC);', Object.assign(ctx, { _testRecC: recC }));
+    await ctx.openMealDbRecipeDetail('333');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.idMeal', ctx), '333');
+    assert.ok(elements.get('ndb-detail-coverage').innerHTML.includes('Offline Evaluation'));
+
+    resolveRecipeAI(JSON.stringify({
+      grams: 200, kcal: 999, protein: 99, carbs: 10, fat: 5,
+      micros: { fiber_g: 5, vitamin_d_mcg: 10 },
+      note: 'Stale AI note for B',
+    }));
+    await pAiForB;
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.idMeal', ctx), '333');
+    assert.ok(elements.get('ndb-detail-coverage').innerHTML.includes('Offline Evaluation'), 'New recipe coverage must not be clobbered');
+    assert.equal(elements.get('ndb-detail-coverage').innerHTML.includes('Stale AI note for B'), false);
+    assert.equal(elements.get('ndb-detail-status').textContent.includes('AI live evaluation applied'), false);
+
+    // Concurrent evaluateMealDbRecipeWithAI on the same recipe: older call cannot overwrite state or prematurely re-enable #ndb-detail-ai-btn
+    const sameRecipeResolvers = [];
+    ctx.callAI = () => new Promise(res => { sameRecipeResolvers.push(res); });
+    const pSame1 = ctx.evaluateMealDbRecipeWithAI();
+    const pSame2 = ctx.evaluateMealDbRecipeWithAI();
+    assert.equal(elements.get('ndb-detail-ai-btn').disabled, true);
+
+    sameRecipeResolvers[0](JSON.stringify({
+      grams: 200, kcal: 777, protein: 77, carbs: 7, fat: 7,
+      micros: { fiber_g: 1, vitamin_d_mcg: 1 },
+      note: 'Stale same-recipe call 1',
+    }));
+    assert.equal(await pSame1, null, 'Superseded same-recipe evaluateMealDbRecipeWithAI must resolve to null');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.source', ctx), 'offline', 'Older call must not overwrite recipe evaluation');
+    assert.equal(elements.get('ndb-detail-coverage').innerHTML.includes('Stale same-recipe call 1'), false);
+    assert.equal(elements.get('ndb-detail-ai-btn').disabled, true, 'Older call finally must not re-enable #ndb-detail-ai-btn while newer call is in flight');
+
+    sameRecipeResolvers[1](JSON.stringify({
+      grams: 200, kcal: 410, protein: 42, carbs: 12, fat: 14,
+      micros: { fiber_g: 6, vitamin_d_mcg: 8 },
+      note: 'Fresh same-recipe call 2',
+    }));
+    const freshSameRes = await pSame2;
+    assert.ok(freshSameRes && freshSameRes.source === 'ai');
+    assert.equal(vm.runInContext('_mealDbActiveRecipe.evaluation.perServing.kcal', ctx), 410);
+    assert.ok(elements.get('ndb-detail-coverage').innerHTML.includes('Fresh same-recipe call 2'));
+    assert.equal(elements.get('ndb-detail-ai-btn').disabled, false, 'Latest same-recipe call must re-enable #ndb-detail-ai-btn on completion');
+  });
+
+  it('hydrateNutritionDbFromIDB deduplicates concurrent calls and IDB barcode/recipe cache hits sanitize URLs and clamp invalid macros', async () => {
+    const stores = new Map([
+      ['foods', new Map([
+        ['off_999988887777', {
+          id: 'off_999988887777',
+          barcode: '999988887777',
+          name: 'Corrupt Cached Bar',
+          kcal: -120,
+          protein: NaN,
+          carbs: Infinity,
+          fat: -4,
+          micros: { fiber_g: -3, iron_mg: NaN, vitamin_c_mg: Infinity, calcium_mg: 40 },
+          thumb: 'javascript:alert(1)',
+        }],
+      ])],
+      ['recipes', new Map([
+        ['mealdb_77777', {
+          id: 'mealdb_77777',
+          idMeal: '77777',
+          name: 'Corrupt Cached Recipe',
+          thumb: 'http://insecure.example/photo.jpg',
+          youtube: 'javascript:alert(1)',
+          servings: 2,
+          halal: true,
+          contains: [],
+          ingredients: [],
+          steps: [],
+        }],
+      ])],
+    ]);
+
+    let openCount = 0;
+    let getAllCount = 0;
+    let resolveGate;
+    let gate = new Promise(res => { resolveGate = res; });
+    const structuredIdb = {
+      open() {
+        openCount++;
+        const req = {};
+        const curGate = gate;
+        curGate.then(() => {
+          const db = {
+            objectStoreNames: { contains: (s) => stores.has(s) },
+            createObjectStore(s) { if (!stores.has(s)) stores.set(s, new Map()); return {}; },
+            transaction(storeName) {
+              const map = stores.get(storeName) || new Map();
+              const tx = {
+                objectStore() {
+                  return {
+                    get(key) {
+                      const getReq = { result: map.has(key) ? structuredClone(map.get(key)) : undefined };
+                      setTimeout(() => {
+                        if (getReq.onsuccess) getReq.onsuccess({ target: getReq });
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return getReq;
+                    },
+                    getAll() {
+                      getAllCount++;
+                      const allReq = { result: [...map.values()].map(v => structuredClone(v)) };
+                      setTimeout(() => {
+                        if (allReq.onsuccess) allReq.onsuccess({ target: allReq });
+                        if (tx.oncomplete) tx.oncomplete();
+                      }, 0);
+                      return allReq;
+                    },
+                    put(val, key) {
+                      map.set(key, structuredClone(val));
+                      setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 0);
+                      return {};
+                    },
+                  };
+                },
+              };
+              return tx;
+            },
+            close() {},
+          };
+          if (req.onsuccess) req.onsuccess({ target: { result: db } });
+        });
+        return req;
+      },
+    };
+
+    // Sub-case A: IDB cache hit sanitization in lookupOpenFoodFactsBarcode & lookupMealDbRecipeById (before memory hydration)
+    const { ctx: hitCtx } = setupNutritionPipeline({ indexedDB: structuredIdb });
+    resolveGate();
+
+    const barcodeHit = JSON.parse(JSON.stringify(await hitCtx.lookupOpenFoodFactsBarcode('999988887777', {
+      fetchImpl: async () => { throw new Error('Should hit IDB cache'); },
+    })));
+    assert.equal(barcodeHit.ok, true);
+    assert.equal(barcodeHit.fromCache, true);
+    assert.equal(barcodeHit.item.kcal, 0);
+    assert.equal(barcodeHit.item.protein, 0);
+    assert.equal(barcodeHit.item.carbs, 0);
+    assert.equal(barcodeHit.item.fat, 0);
+    assert.equal(barcodeHit.item.micros.fiber_g, 0);
+    assert.equal(barcodeHit.item.micros.iron_mg, 0);
+    assert.equal(barcodeHit.item.micros.vitamin_c_mg, 0);
+    assert.equal(barcodeHit.item.micros.calcium_mg, 40);
+    assert.equal(barcodeHit.item.thumb, '');
+
+    const recipeHit = JSON.parse(JSON.stringify(await hitCtx.lookupMealDbRecipeById('77777', {
+      fetchImpl: async () => { throw new Error('Should hit IDB cache'); },
+    })));
+    assert.equal(recipeHit.ok, true);
+    assert.equal(recipeHit.fromCache, true);
+    assert.equal(recipeHit.recipe.thumb, '');
+    assert.equal(recipeHit.recipe.youtube, '');
+
+    // Sub-case B: Concurrent hydrateNutritionDbFromIDB shares a single in-flight promise & reads each store once
+    openCount = 0;
+    getAllCount = 0;
+    gate = new Promise(res => { resolveGate = res; });
+    const { ctx: concCtx } = setupNutritionPipeline({ indexedDB: structuredIdb });
+    const h1 = concCtx.hydrateNutritionDbFromIDB();
+    const inFlight1 = vm.runInContext('_ndbHydratePromise', concCtx);
+    const h2 = concCtx.hydrateNutritionDbFromIDB();
+    const inFlight2 = vm.runInContext('_ndbHydratePromise', concCtx);
+    assert.ok(inFlight1, 'Expected active _ndbHydratePromise');
+    assert.equal(inFlight1, inFlight2, 'Concurrent hydrateNutritionDbFromIDB() calls must share the same in-flight promise');
+    resolveGate();
+    const [s1, s2] = await Promise.all([h1, h2]);
+    assert.equal(s1.hydrated, true);
+    assert.equal(s2.hydrated, true);
+    assert.equal(openCount, 1, 'Expected single IDB open across concurrent hydration');
+    assert.equal(getAllCount, 2, 'Expected exactly one getAll per store across concurrent hydration');
+    assert.equal(vm.runInContext('_ndbHydratePromise', concCtx), null);
   });
 });

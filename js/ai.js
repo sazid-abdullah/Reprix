@@ -25,9 +25,11 @@ function openAIChatDb() {
     try {
       const req = indexedDB.open(FITDASH_AI_CHAT_DB, FITDASH_AI_CHAT_DB_VERSION);
       req.onupgradeneeded = event => {
-        const db = event.target.result;
-        if(!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: 'id' });
-        if(!db.objectStoreNames.contains('chat_meta')) db.createObjectStore('chat_meta', { keyPath: 'id' });
+        try {
+          const db = event.target.result;
+          if(!db.objectStoreNames.contains('chats')) db.createObjectStore('chats', { keyPath: 'id' });
+          if(!db.objectStoreNames.contains('chat_meta')) db.createObjectStore('chat_meta', { keyPath: 'id' });
+        } catch(_) {}
       };
       req.onblocked = () => {
         _aiChatDbPromise = null;
@@ -291,7 +293,7 @@ async function openChatFromHistory(id) {
 }
 
 async function deleteChatFromHistory(id) {
-  if(!id) return;
+  if(chatStreaming || !id) return;
   await idbDelete('chats', id);
   if(activeChatId === id) {
     activeChatId = null;
@@ -306,6 +308,7 @@ async function deleteChatFromHistory(id) {
 }
 
 async function confirmClearAllChatHistory(confirmed) {
+  if(chatStreaming) return;
   if(confirmed === undefined) {
     _chatHistoryConfirmClear = true;
     await renderChatHistory();
@@ -1040,14 +1043,19 @@ function attachAIActions(msgEl, content) {
   if(calMatch) {
     try {
       const calData = JSON.parse(calMatch[1]);
-      attachAIActionButton(msgEl, `✅ Set target to ${calData.value} cal`, btn => {
-        userGoals.calTarget = calData.value;
-        save('fitdash_goals', userGoals);
-        if(document.getElementById('s-cal-target')) document.getElementById('s-cal-target').value = calData.value;
-        btn.textContent = '✓ Applied!';
-        btn.disabled = true;
-        renderCalorieTracker();
-      }, 'cal-target');
+      const rawCal = calData && calData.value;
+      const calVal = (rawCal !== null && rawCal !== undefined && rawCal !== '' && typeof rawCal !== 'boolean') ? Number(rawCal) : NaN;
+      if(Number.isFinite(calVal) && calVal > 0 && calVal <= 20000) {
+        const cleanCal = Math.round(calVal);
+        attachAIActionButton(msgEl, `✅ Set target to ${cleanCal} cal`, btn => {
+          userGoals.calTarget = cleanCal;
+          save('fitdash_goals', userGoals);
+          if(document.getElementById('s-cal-target')) document.getElementById('s-cal-target').value = cleanCal;
+          btn.textContent = '✓ Applied!';
+          btn.disabled = true;
+          renderCalorieTracker();
+        }, 'cal-target');
+      }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse calorie data:', e); }
   }
 
@@ -1057,23 +1065,17 @@ function attachAIActions(msgEl, content) {
     try {
       const foods = JSON.parse(foodMatch[1]);
       if(Array.isArray(foods)) {
-        attachAIActionButton(msgEl, `✅ Log ${foods.length} item(s) to today`, btn => {
-          foods.forEach(f => {
-            addFoodEntry(f.name, f.grams, f.calories, f.protein||0, f.carbs||0, f.fat||0, 'ai', f.country || 'INT');
-            saveRecentFood({
-              name: f.name,
-              kcal: Math.round(f.calories || 0),
-              protein: Math.round(f.protein || 0),
-              carbs: Math.round(f.carbs || 0),
-              fat: Math.round(f.fat || 0),
-              grams: Math.round(f.grams || 0),
-              country: f.country || 'INT'
+        const validFoods = foods.filter(f => f && typeof f === 'object' && typeof f.name === 'string' && f.name.trim());
+        if(validFoods.length) {
+          attachAIActionButton(msgEl, `✅ Log ${validFoods.length} item(s) to today`, btn => {
+            validFoods.forEach(f => {
+              addFoodEntry(f.name.trim(), f.grams, f.calories, f.protein || 0, f.carbs || 0, f.fat || 0, 'ai', f.country || 'INT');
             });
-          });
-          btn.textContent = '✓ Logged!';
-          btn.disabled = true;
-          renderCalorieTracker();
-        }, 'food-log');
+            btn.textContent = '✓ Logged!';
+            btn.disabled = true;
+            renderCalorieTracker();
+          }, 'food-log');
+        }
       }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse food data:', e); }
   }
@@ -1082,11 +1084,18 @@ function attachAIActions(msgEl, content) {
   if(goalsMatch) {
     try {
       const requested = JSON.parse(goalsMatch[1]);
-      attachAIActionButton(msgEl, '✅ Apply goal changes', btn => {
-        ['calTarget','proteinTarget','carbTarget','fatTarget','waterTarget'].forEach(key => { if(Number.isFinite(Number(requested[key]))) userGoals[key] = Number(requested[key]); });
-        if(['cut','recomp','bulk'].includes(requested.goalType)) userGoals.goalType = requested.goalType;
-        save('fitdash_goals', userGoals); btn.textContent = '✓ Goals applied'; btn.disabled = true; renderCalorieTracker();
-      }, 'goals');
+      if(requested && typeof requested === 'object' && !Array.isArray(requested)) {
+        attachAIActionButton(msgEl, '✅ Apply goal changes', btn => {
+          ['calTarget','proteinTarget','carbTarget','fatTarget','waterTarget'].forEach(key => {
+            const raw = requested[key];
+            if(raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return;
+            const n = Number(raw);
+            if(Number.isFinite(n) && n > 0) userGoals[key] = n;
+          });
+          if(['cut','recomp','bulk'].includes(requested.goalType)) userGoals.goalType = requested.goalType;
+          save('fitdash_goals', userGoals); btn.textContent = '✓ Goals applied'; btn.disabled = true; renderCalorieTracker();
+        }, 'goals');
+      }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse goal data:', e); }
   }
 
@@ -1094,12 +1103,32 @@ function attachAIActions(msgEl, content) {
   if(exerciseMatch) {
     try {
       const exercise = JSON.parse(exerciseMatch[1]);
-      if(exercise.name && exercise.muscle && exercise.tips) attachAIActionButton(msgEl, `✅ Add ${exercise.name}`, btn => {
+      if(exercise && typeof exercise === 'object' && exercise.name && exercise.muscle && exercise.tips) attachAIActionButton(msgEl, `✅ Add ${exercise.name}`, btn => {
         const block = ['A','B','C'].includes(exercise.block) ? exercise.block : 'C';
-        const existing = customExercises.filter(cx => cx.block === block);
-        const baseCount = block === 'A' ? 2 : block === 'B' ? 3 : 6;
-        const item = { id:Date.now(), code:`${block}${baseCount + existing.length + 1}`, name:String(exercise.name).slice(0,80), muscle:String(exercise.muscle).slice(0,100), tips:String(exercise.tips).slice(0,240), block };
-        customExercises.push(item); save('fitdash_custom_ex', customExercises); renderCustomExercises(); btn.textContent = '✓ Exercise added'; btn.disabled = true;
+        let targetBlock = block;
+        let exCode = '';
+        if(typeof _allocateCustomExerciseCode === 'function') {
+          const allocated = _allocateCustomExerciseCode(block);
+          targetBlock = allocated.targetBlock;
+          exCode = allocated.exCode;
+        } else {
+          const existing = customExercises.filter(cx => cx.block === block);
+          const baseCount = block === 'A' ? 2 : block === 'B' ? 3 : 6;
+          const suffixes = existing.map(cx => { const m = String(cx.code || '').match(/(\d+)$/); return m ? parseInt(m[1], 10) : 0; }).filter(Number.isFinite);
+          exCode = `${block}${Math.max(baseCount, ...suffixes) + 1}`;
+        }
+        let newId = Date.now();
+        if(customExercises.some(cx => cx.id === newId)) {
+          newId = Math.max(...customExercises.map(cx => Number(cx.id) || 0), newId) + 1;
+        }
+        const item = { id: newId, code: exCode, name: String(exercise.name).slice(0,80), muscle: String(exercise.muscle).slice(0,100), tips: String(exercise.tips).slice(0,240), block: targetBlock };
+        customExercises.push(item); save('fitdash_custom_ex', customExercises);
+        if(typeof _cachedFullPlanDeps !== 'undefined') _cachedFullPlanDeps = '';
+        renderCustomExercises();
+        if(typeof renderTrainingBlocks === 'function' && typeof LEVEL_CONFIG !== 'undefined' && typeof trainingLevel !== 'undefined' && document.getElementById('training-blocks-container')) {
+          renderTrainingBlocks(LEVEL_CONFIG[trainingLevel]);
+        }
+        btn.textContent = '✓ Exercise added'; btn.disabled = true;
       }, 'exercise');
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse exercise data:', e); }
   }
@@ -1154,6 +1183,7 @@ function suggestFoodSubstitution() {
 // ══ AI PLAN MANAGEMENT ═══════════════════════════════════
 let aiPlan = safeLoad('fitdash_ai_plan', null);
 let customDishes = safeLoad('fitdash_custom_dishes', []);
+if(!Array.isArray(customDishes)) customDishes = [];
 if (activePlan === 'ai' && !aiPlan) activePlan = 'hv';
 
 function renderSavedCustomDishes() {
@@ -1179,15 +1209,20 @@ function toggleDishExample() {
   button.setAttribute('aria-expanded', String(!example.hidden));
 }
 
+let _customDishBusy = false;
+
 async function generateCustomDish() {
+  if(_customDishBusy) return;
   const name = document.getElementById('custom-dish-name').value.trim() || 'Custom dish';
   const info = document.getElementById('custom-dish-info').value.trim();
-  const servings = Number(document.getElementById('custom-dish-servings').value) || 1;
+  const rawServings = Number(document.getElementById('custom-dish-servings').value);
+  const servings = (Number.isFinite(rawServings) && rawServings > 0) ? Math.min(20, rawServings) : 1;
   const status = document.getElementById('custom-dish-status');
   const result = document.getElementById('custom-dish-result');
   if(!info) { status.textContent = 'Describe the ingredients or dish first.'; status.style.color = 'var(--orange)'; return; }
   if(providerRequiresApiKey(aiConfig.provider) && !getProviderApiKey(aiConfig.provider)) { status.textContent = 'Set up an AI provider in Settings first.'; status.style.color = 'var(--orange)'; return; }
   if(aiConfig.shareHealthData === false) { status.textContent = 'Enable health-data sharing for personalized nutrition generation.'; status.style.color = 'var(--orange)'; return; }
+  _customDishBusy = true;
   status.textContent = 'Creating recipe...'; status.style.color = 'var(--muted)';
   try {
     const response = await callAI([
@@ -1202,6 +1237,7 @@ async function generateCustomDish() {
     document.getElementById('apply-custom-dish').onclick = event => { customDishes.unshift({...dish, servings}); customDishes=customDishes.slice(0,20); save('fitdash_custom_dishes',customDishes); renderSavedCustomDishes(); event.target.textContent='✓ Dish saved'; event.target.disabled=true; };
     status.textContent = 'Recipe ready. Review it before saving.'; status.style.color = 'var(--green)';
   } catch(err) { status.textContent = `Recipe failed: ${err.message.slice(0,120)}`; status.style.color = 'var(--red)'; }
+  finally { _customDishBusy = false; }
 }
 
 const _AI_FG_FALLBACK_MUSCLES = [
@@ -1544,9 +1580,11 @@ function renderAIPlan() {
   </div>`;
 
   const renderSlot = (title, icon, meals) => {
-    if(!meals || !meals.length) return '';
+    if(!Array.isArray(meals) || !meals.length) return '';
+    const validMeals = meals.filter(item => item && typeof item === 'object');
+    if(!validMeals.length) return '';
     let out = `<div class="meal-section"><div class="meal-header"><div class="meal-title">${icon} ${title}</div></div>`;
-    out += meals.map((m, i) => `
+    out += validMeals.map((m, i) => `
       <div class="meal-card" id="mc-ai-${title.toLowerCase()}-${i}">
         <div class="meal-card-header" onclick="toggleMeal('mc-ai-${title.toLowerCase()}-${i}')">
           <div class="meal-icon">${escapeHtml(m.emoji || '🍽️')}</div>
@@ -1556,7 +1594,7 @@ function renderAIPlan() {
         </div>
         <div class="meal-card-body">
           <div class="meal-desc">${escapeHtml(m.desc||'')}</div>
-          ${m.recipe ? `<div style="font-size:11px;color:var(--muted2);margin-top:8px;background:var(--bg);padding:8px;border-radius:var(--radius-sm)"><strong>Recipe & Macros:</strong><br>${escapeHtml(typeof m.recipe === 'string' ? m.recipe : (Array.isArray(m.recipe) ? m.recipe.map(x => Object.values(x).join(' ')).join(', ') : JSON.stringify(m.recipe)))}</div>` : ''}
+          ${m.recipe ? `<div style="font-size:11px;color:var(--muted2);margin-top:8px;background:var(--bg);padding:8px;border-radius:var(--radius-sm)"><strong>Recipe & Macros:</strong><br>${escapeHtml(typeof m.recipe === 'string' ? m.recipe : (Array.isArray(m.recipe) ? m.recipe.map(x => (x && typeof x === 'object') ? Object.values(x).join(' ') : String(x ?? '')).join(', ') : JSON.stringify(m.recipe)))}</div>` : ''}
           ${m.steps || m.cookingSteps || m.instructions ? `<div style="font-size:11px;color:var(--muted2);margin-top:8px;background:var(--bg);padding:8px;border-radius:var(--radius-sm)"><strong>Cooking steps:</strong><br>${escapeHtml(Array.isArray(m.steps || m.cookingSteps || m.instructions) ? (m.steps || m.cookingSteps || m.instructions).map((step, index) => `${index + 1}. ${step}`).join('\n') : (m.steps || m.cookingSteps || m.instructions))}</div>` : ''}
         </div>
       </div>`).join('');
@@ -1568,9 +1606,10 @@ function renderAIPlan() {
   html += renderSlot('Lunch', '☀️', m.lunch);
   html += renderSlot('Dinner', '🌙', m.dinner);
 
-  if(m.snacks && m.snacks.length) {
+  const validSnacks = Array.isArray(m.snacks) ? m.snacks.filter(s => s && typeof s === 'object') : [];
+  if(validSnacks.length) {
     html += '<div class="meal-section"><div class="meal-header"><div class="meal-title">🍬 Snacks</div></div>';
-    html += '<div class="snack-grid">' + m.snacks.map(s => `
+    html += '<div class="snack-grid">' + validSnacks.map(s => `
       <div class="snack-item">
         <div class="snack-emoji">${escapeHtml(s.emoji || '🍎')}</div>
         <div><div class="snack-name">${escapeHtml(s.name)}</div><div class="snack-cal">${escapeHtml(s.kcal != null && s.kcal !== '' ? String(s.kcal) : '?')} cal</div></div>
@@ -1619,7 +1658,11 @@ function saveAIPlanToLibrary(type, data, btn) {
     if(btn) { btn.textContent = '✓ Already in your library'; btn.disabled = true; }
     return null;
   }
-  const entry = { id: Date.now(), type, name: aiPlanDefaultName(type, data), data, favorite: false, savedAt: getLocalDateStr() };
+  let newId = Date.now();
+  if(savedAIPlans.some(p => p.id === newId)) {
+    newId = Math.max(...savedAIPlans.map(p => Number(p.id) || 0), newId) + 1;
+  }
+  const entry = { id: newId, type, name: aiPlanDefaultName(type, data), data, favorite: false, savedAt: getLocalDateStr() };
   // Favorites are never evicted by the size cap.
   const favs = savedAIPlans.filter(p => p.favorite);
   const rest = [entry, ...savedAIPlans.filter(p => !p.favorite)].slice(0, Math.max(0, SAVED_AI_PLANS_LIMIT - favs.length));
@@ -1694,16 +1737,17 @@ function renderSavedAIPlans() {
     }
     el.innerHTML = list.map(p => {
       const detail = savedAIPlanDetail(p);
+      const safeId = Number(p.id);
       return `<div class="saved-plan-row${p.favorite ? ' is-fav' : ''}">
-        <button class="saved-plan-fav" onclick="toggleFavoriteAIPlan(${p.id})" title="${p.favorite ? 'Unfavorite' : 'Favorite'}" aria-label="${p.favorite ? 'Unfavorite' : 'Favorite'} plan" aria-pressed="${p.favorite}">${p.favorite ? '★' : '☆'}</button>
+        <button class="saved-plan-fav" onclick="toggleFavoriteAIPlan(${safeId})" title="${p.favorite ? 'Unfavorite' : 'Favorite'}" aria-label="${p.favorite ? 'Unfavorite' : 'Favorite'} plan" aria-pressed="${p.favorite}">${p.favorite ? '★' : '☆'}</button>
         <div class="saved-plan-main">
-          <div class="saved-plan-name" ondblclick="renameSavedAIPlan(${p.id})">${escapeHtml(p.name)}</div>
+          <div class="saved-plan-name" ondblclick="renameSavedAIPlan(${safeId})">${escapeHtml(p.name)}</div>
           <div class="saved-plan-meta">${escapeHtml([detail, 'saved ' + (p.savedAt || '')].filter(Boolean).join(' · '))}</div>
         </div>
         <div class="saved-plan-actions">
-          <button class="btn-ghost" onclick="loadSavedAIPlan(${p.id})">${p.type === 'meal' ? 'Apply' : 'Load'}</button>
-          <button class="btn-ghost" onclick="renameSavedAIPlan(${p.id})" title="Rename" aria-label="Rename plan">✎</button>
-          <button class="del-btn del-btn-md" onclick="deleteSavedAIPlan(${p.id})" title="Delete" aria-label="Delete plan">×</button>
+          <button class="btn-ghost" onclick="loadSavedAIPlan(${safeId})">${p.type === 'meal' ? 'Apply' : 'Load'}</button>
+          <button class="btn-ghost" onclick="renameSavedAIPlan(${safeId})" title="Rename" aria-label="Rename plan">✎</button>
+          <button class="del-btn del-btn-md" onclick="deleteSavedAIPlan(${safeId})" title="Delete" aria-label="Delete plan">×</button>
         </div>
       </div>`;
     }).join('');

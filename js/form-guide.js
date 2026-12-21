@@ -264,7 +264,8 @@ const madd = (p, v) => [p[0] + v[0], p[1] + v[1]];
 const msub = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const munit = v => { const l = Math.hypot(v[0], v[1]) || 1; return [v[0] / l, v[1] / l]; };
 const mmul = (v, k) => [v[0] * k, v[1] * k];
-const r1 = n => Math.round(n * 10) / 10;
+const r1 = n => Number.isFinite(n) ? Math.round(n * 10) / 10 : 0;
+let _motionSvgUid = 0;
 
 function solveIK(root, target, l1, l2, bend) {
   const d = msub(target, root), dist = Math.hypot(d[0], d[1]) || 1e-6, u = [d[0] / dist, d[1] / dist];
@@ -332,8 +333,8 @@ const MOTION_SPECS = {
       mpose({ A:[48,172], foot:-30, P:[125.6,142], tr:68.9, W:[168,180] }) ],
     arcs:[['S','E','W','elbow'], ['P','S','E','shoulder']], track:'S', fo:[0,-26] },
   bench: { label:'Horizontal press · bench', note:'Elbows 45–60°, bar over mid-chest', load:'db', eb:-1, kb:1, prop:'bench',
-    poses:[ mpose({ P:[96,141], tr:90, A:[66,180], W:[144,86] }), mpose({ P:[96,141], tr:90, A:[66,180], W:[140,124] }),
-      mpose({ P:[96,141], tr:90, A:[66,180], W:[144,86] }) ],
+    poses:[ mpose({ P:[96,141], tr:90, A:[66,180], foot:-90, W:[144,86] }), mpose({ P:[96,141], tr:90, A:[66,180], foot:-90, W:[140,124] }),
+      mpose({ P:[96,141], tr:90, A:[66,180], foot:-90, W:[144,86] }) ],
     arcs:[['S','E','W','elbow'], ['P','S','E','shoulder']], track:'W', fo:[18,0] },
   incline: { label:'Incline / vertical press', note:'Press over the upper chest, elbows ~45°', load:'db', eb:1, prop:'incline',
     poses:[ mpose({ P:[118,146], tr:-42, A:[160,180], W:[92,57] }), mpose({ P:[118,146], tr:-42, A:[160,180], W:[96,101] }),
@@ -450,25 +451,106 @@ function jointAngle(a, b, c) {
 
 // Tapered limb with gently bulging (muscle-belly) sides and rounded ends.
 function limbPath(A, B, wa, wb, bulge = 1) {
-  const u = munit(msub(B, A)), n = [-u[1], u[0]], L = Math.hypot(B[0] - A[0], B[1] - A[1]);
-  const ra = wa / 2, rb = wb / 2, mid = madd(A, mmul(u, L * 0.42)), rm = (ra + rb) / 2 + bulge;
-  const p = (pt, s, r) => `${r1(pt[0] + n[0] * r * s)},${r1(pt[1] + n[1] * r * s)}`;
-  return `M${p(A, 1, ra)} Q${p(mid, 1, rm)} ${p(B, 1, rb)} A${r1(rb)},${r1(rb)} 0 0 0 ${p(B, -1, rb)} Q${p(mid, -1, rm)} ${p(A, -1, ra)} A${r1(ra)},${r1(ra)} 0 0 0 ${p(A, 1, ra)} Z`;
+  return sculptLimbPath(A, B, wa, wb, bulge, bulge, 0.42, 0.42, 1);
 }
 
-function headPath(H, S) {
-  const u = munit(msub(H, S)), f = [-u[1], u[0]], k = 0.5523;
+// Anatomically sculpted limb/torso segment with asymmetric anterior/posterior muscle-belly curves.
+// frontSign = +1 puts +n on the clockwise side of A->B (anterior for upward segments like torso);
+// frontSign = -1 puts +n on the counter-clockwise side of A->B (anterior for downward limbs).
+function sculptLimbPath(A, B, wa, wb, fBulge = 1, bBulge = 1, fPeak = 0.4, bPeak = 0.4, frontSign = 1) {
+  const dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy);
+  const ra = wa / 2, rb = wb / 2;
+  if(L < 0.05) {
+    const r = Math.max(ra, rb, 0.5);
+    return `M${r1(A[0] + r)},${r1(A[1])} A${r1(r)},${r1(r)} 0 1 0 ${r1(A[0] - r)},${r1(A[1])} A${r1(r)},${r1(r)} 0 1 0 ${r1(A[0] + r)},${r1(A[1])} Z`;
+  }
+  const u = [dx / L, dy / L], s = frontSign >= 0 ? 1 : -1;
+  const n = [-u[1] * s, u[0] * s];
+  const sweep = s > 0 ? 0 : 1;
+  const pt = (t, side, r) => `${r1(A[0] + u[0] * L * t + n[0] * r * side)},${r1(A[1] + u[1] * L * t + n[1] * r * side)}`;
+  const lerpR = t => ra + (rb - ra) * t;
+  const ft1 = Math.max(0.12, fPeak * 0.65), ft2 = Math.min(0.88, fPeak + (1 - fPeak) * 0.42);
+  const bt1 = Math.max(0.12, bPeak * 0.65), bt2 = Math.min(0.88, bPeak + (1 - bPeak) * 0.42);
+  const fr1 = Math.max(0.5, lerpR(ft1) + fBulge), fr2 = Math.max(0.5, lerpR(ft2) + fBulge * 0.72);
+  const br1 = Math.max(0.5, lerpR(bt1) + bBulge), br2 = Math.max(0.5, lerpR(bt2) + bBulge * 0.72);
+  return `M${pt(0, 1, ra)} C${pt(ft1, 1, fr1)} ${pt(ft2, 1, fr2)} ${pt(1, 1, rb)} ` +
+    `A${r1(rb)},${r1(rb)} 0 0 ${sweep} ${pt(1, -1, rb)} ` +
+    `C${pt(bt2, -1, br2)} ${pt(bt1, -1, br1)} ${pt(0, -1, ra)} ` +
+    `A${r1(ra)},${r1(ra)} 0 0 ${sweep} ${pt(0, 1, ra)} Z`;
+}
+
+// Subtle anterior specular contour highlight along a sculpted segment.
+function limbHighlightPath(A, B, wa, wb, fBulge = 1, fPeak = 0.4, frontSign = 1) {
+  const dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy);
+  if(L < 2) return '';
+  const u = [dx / L, dy / L], s = frontSign >= 0 ? 1 : -1;
+  const n = [-u[1] * s, u[0] * s];
+  const ra = wa / 2, rb = wb / 2;
+  const inset = 1.6;
+  const pt = (t, r) => `${r1(A[0] + u[0] * L * t + n[0] * Math.max(0.2, r))},${r1(A[1] + u[1] * L * t + n[1] * Math.max(0.2, r))}`;
+  const rStart = ra + (rb - ra) * 0.16 + fBulge * 0.45 - inset;
+  const rMid = ra + (rb - ra) * fPeak + fBulge * 0.9 - inset;
+  const rEnd = ra + (rb - ra) * 0.84 + fBulge * 0.35 - inset;
+  return `M${pt(0.16, rStart)} Q${pt(fPeak, rMid)} ${pt(0.84, rEnd)}`;
+}
+
+// Sculpted athletic side-profile head (cranium dome, brow, subtle facial plane, chin, occiput).
+function headPath(H, S, facing = 1) {
+  const u = munit(msub(H, S)), f = [-u[1] * facing, u[0] * facing];
   const at = (a, b) => madd(madd(H, mmul(u, a)), mmul(f, b));
-  const T = at(9.5, 0), F = at(0, 8), B = at(-8.5, 1.5), K = at(0, -7.5);
-  const c = (pt, du, df) => { const q = madd(madd(pt, mmul(u, du)), mmul(f, df)); return `${r1(q[0])},${r1(q[1])}`; };
   const P = pt => `${r1(pt[0])},${r1(pt[1])}`;
-  return `M${P(T)} C${c(T, 0, 8 * k)} ${c(F, 9.5 * k, 0)} ${P(F)} C${c(F, -8.5 * k, 0)} ${c(B, 0, 6.5 * k)} ${P(B)} C${c(B, 0, -8 * k)} ${c(K, -8.5 * k, 0)} ${P(K)} C${c(K, 9.5 * k, 0)} ${c(T, 0, -7.5 * k)} ${P(T)} Z`;
+  const c = (a, b) => P(at(a, b));
+  const CR = at(9.8, -0.8), BR = at(4.2, 7.2), NS = at(-0.4, 8.3), CH = at(-6.8, 6.2);
+  const JW = at(-8.4, 0.8), OC = at(-6.2, -5.8), BK = at(2.4, -7.8);
+  return `M${P(CR)} C${c(9.6, 4.4)} ${c(7.4, 7.2)} ${P(BR)} ` +
+    `C${c(2.4, 7.6)} ${c(1.4, 8.6)} ${P(NS)} ` +
+    `C${c(-2.6, 8.0)} ${c(-4.8, 7.4)} ${P(CH)} ` +
+    `C${c(-8.2, 5.0)} ${c(-8.6, 2.8)} ${P(JW)} ` +
+    `C${c(-8.2, -2.4)} ${c(-7.6, -4.6)} ${P(OC)} ` +
+    `C${c(-4.2, -7.8)} ${c(-0.8, -8.4)} ${P(BK)} ` +
+    `C${c(6.6, -7.2)} ${c(9.8, -4.8)} ${P(CR)} Z`;
+}
+
+// Sculpted athletic foot profile: rounded heel, flat sole, subtle plantar arch, dorsal instep, toe-box.
+function footPath(A, heel, toe, K) {
+  const dx = toe[0] - heel[0], dy = toe[1] - heel[1], L = Math.hypot(dx, dy);
+  if(L < 1) return limbPath(heel, toe, 6, 4, 0);
+  const u = [dx / L, dy / L];
+  let d = [-u[1], u[0]];
+  const shinUp = msub(K, A);
+  if(shinUp[0] * d[0] + shinUp[1] * d[1] < 0) d = [u[1], -u[0]];
+  const pt = (t, off) => `${r1(heel[0] + u[0] * L * t + d[0] * off)},${r1(heel[1] + u[1] * L * t + d[1] * off)}`;
+  return `M${pt(-0.06, 1.4)} C${pt(-0.12, -1.0)} ${pt(-0.04, -3.2)} ${pt(0.14, -3.2)} ` +
+    `C${pt(0.36, -3.1)} ${pt(0.52, -2.5)} ${pt(0.72, -3.1)} ` +
+    `C${pt(0.92, -3.2)} ${pt(1.10, -2.2)} ${pt(1.08, -0.4)} ` +
+    `C${pt(1.04, 1.4)} ${pt(0.82, 2.0)} ${pt(0.56, 2.3)} ` +
+    `C${pt(0.38, 2.7)} ${pt(0.26, 3.6)} ${pt(0.14, 3.2)} ` +
+    `C${pt(0.02, 2.8)} ${pt(-0.02, 2.2)} ${pt(-0.06, 1.4)} Z`;
+}
+
+// Sculpted clenched athletic hand / grip profile at the wrist.
+function handPath(W, hand, E, facing = 1) {
+  const u = munit(msub(hand, W));
+  const n = [u[1] * facing, -u[0] * facing];
+  const pt = (a, b) => `${r1(W[0] + u[0] * a + n[0] * b)},${r1(W[1] + u[1] * a + n[1] * b)}`;
+  return `M${pt(0, 2.3)} C${pt(2.6, 3.4)} ${pt(5.6, 3.2)} ${pt(6.8, 1.4)} ` +
+    `C${pt(7.6, -0.4)} ${pt(6.6, -2.8)} ${pt(4.6, -3.1)} ` +
+    `C${pt(2.6, -3.3)} ${pt(0.8, -2.8)} ${pt(0, -2.3)} ` +
+    `C${pt(-1.0, -1.2)} ${pt(-1.0, 1.2)} ${pt(0, 2.3)} Z`;
 }
 
 function loadPath(J, type) {
   if(type === 'db' || type === 'bar') {
-    const r = type === 'bar' ? 9 : 6.5, c = J.hand;
-    return Array.from({ length: 8 }, (_, i) => { const a = Math.PI / 8 + i * Math.PI / 4; return `${i ? 'L' : 'M'}${r1(c[0] + Math.cos(a) * r)},${r1(c[1] + Math.sin(a) * r)}`; }).join(' ') + ' Z';
+    const r = type === 'bar' ? 9.5 : 6.8, c = J.hand;
+    const outer = Array.from({ length: 8 }, (_, i) => {
+      const a = Math.PI / 8 + i * Math.PI / 4;
+      return `${i ? 'L' : 'M'}${r1(c[0] + Math.cos(a) * r)},${r1(c[1] + Math.sin(a) * r)}`;
+    }).join(' ') + ' Z';
+    if(type === 'bar') {
+      const ir = 2.6;
+      return outer + ` M${r1(c[0] + ir)},${r1(c[1])} A${ir},${ir} 0 1 0 ${r1(c[0] - ir)},${r1(c[1])} A${ir},${ir} 0 1 0 ${r1(c[0] + ir)},${r1(c[1])} Z`;
+    }
+    return outer;
   }
   return '';
 }
@@ -487,26 +569,95 @@ function arcPath(A, B, C, r = 10) {
 
 function motionSvg(mkey, primary, secondary, exName) {
   const spec = motionSpec(mkey);
-  const segCls = part => {
+  const pri = Array.isArray(primary) ? primary : [];
+  const sec = Array.isArray(secondary) ? secondary : [];
+  const uid = ++_motionSvgUid;
+  const p = `fgm-${uid}`;
+  const segState = part => {
     const m = MOTION_SEG_MUSCLES[part] || [];
-    return m.some(x => primary.includes(x)) ? ' fg-on-primary' : m.some(x => secondary.includes(x)) ? ' fg-on-secondary' : '';
+    return m.some(x => pri.includes(x)) ? 'primary' : m.some(x => sec.includes(x)) ? 'secondary' : '';
   };
-  const seg = (part, extra = '') => `<path data-part="${part}" class="fg-seg${segCls(part.replace(/2$/, ''))}${extra}"/>`;
+  const segFill = (st, isFar) => {
+    if(st === 'primary') return `url(#${p}-primary)`;
+    if(st === 'secondary') return `url(#${p}-secondary)`;
+    return isFar ? `url(#${p}-limb-far)` : `url(#${p}-limb)`;
+  };
+  const seg = (part, extra = '') => {
+    const base = part.replace(/2$/, '');
+    const st = segState(base);
+    const isFar = extra.includes('fg-far');
+    const stCls = st ? ` fg-on-${st}` : '';
+    return `<path data-part="${part}" class="fg-seg${stCls}${extra}" style="fill:${segFill(st, isFar)}"/>`;
+  };
   const pack = mkey === 'pushup' && /backpack|weighted/i.test(exName || '');
+  const jointCap = (part, r) => `<circle data-part="${part}" cx="0" cy="0" r="${r}" fill="var(--card2)" stroke="var(--text)" stroke-opacity="0.26" stroke-width="0.7" pointer-events="none"/>`;
   return `<svg class="fg-motion" viewBox="0 -14 240 214" role="img" aria-label="${escapeHtml(spec.label)} animation">
-    <defs><marker id="fg-arrowhead" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 Z" fill="#fbbf24"/></marker></defs>
-    ${spec.prop ? `<path class="fg-prop" d="${MPROPS[spec.prop]}"/>` : ''}
+    <defs>
+      <marker id="${p}-arrow" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 Z" fill="var(--yellow)"/></marker>
+      <radialGradient id="${p}-stage" cx="50%" cy="48%" r="54%">
+        <stop offset="0%" style="stop-color:var(--accent-dim)" stop-opacity="0.34"/>
+        <stop offset="65%" style="stop-color:var(--accent-dim)" stop-opacity="0.08"/>
+        <stop offset="100%" style="stop-color:var(--accent-dim)" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="${p}-shadow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" style="stop-color:var(--border2)" stop-opacity="0.34"/>
+        <stop offset="62%" style="stop-color:var(--border)" stop-opacity="0.14"/>
+        <stop offset="100%" style="stop-color:var(--border)" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="${p}-limb" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" style="stop-color:var(--fg-limb-hi)" stop-opacity="1"/>
+        <stop offset="48%" style="stop-color:var(--fg-limb-mid)" stop-opacity="1"/>
+        <stop offset="100%" style="stop-color:var(--fg-limb-lo)" stop-opacity="1"/>
+      </linearGradient>
+      <linearGradient id="${p}-limb-far" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" style="stop-color:var(--fg-limb-far-hi)" stop-opacity="0.94"/>
+        <stop offset="100%" style="stop-color:var(--fg-limb-far-lo)" stop-opacity="0.98"/>
+      </linearGradient>
+      <radialGradient id="${p}-head" cx="38%" cy="32%" r="68%">
+        <stop offset="0%" style="stop-color:var(--fg-head-hi)" stop-opacity="1"/>
+        <stop offset="56%" style="stop-color:var(--fg-limb-mid)" stop-opacity="1"/>
+        <stop offset="100%" style="stop-color:var(--fg-limb-lo)" stop-opacity="1"/>
+      </radialGradient>
+      <linearGradient id="${p}-primary" x1="0.1" y1="0" x2="0.9" y2="1">
+        <stop offset="0%" style="stop-color:var(--accent)" stop-opacity="1"/>
+        <stop offset="62%" style="stop-color:var(--accent)" stop-opacity="0.94"/>
+        <stop offset="100%" style="stop-color:var(--accent2)" stop-opacity="0.88"/>
+      </linearGradient>
+      <linearGradient id="${p}-secondary" x1="0.1" y1="0" x2="0.9" y2="1">
+        <stop offset="0%" style="stop-color:var(--accent2)" stop-opacity="0.92"/>
+        <stop offset="60%" style="stop-color:var(--accent2)" stop-opacity="0.76"/>
+        <stop offset="100%" style="stop-color:var(--accent2)" stop-opacity="0.54"/>
+      </linearGradient>
+      <linearGradient id="${p}-prop" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" style="stop-color:var(--border2)" stop-opacity="0.92"/>
+        <stop offset="100%" style="stop-color:var(--card2)" stop-opacity="0.96"/>
+      </linearGradient>
+      <radialGradient id="${p}-load" cx="35%" cy="35%" r="65%">
+        <stop offset="0%" style="stop-color:var(--yellow)" stop-opacity="1"/>
+        <stop offset="100%" style="stop-color:var(--orange)" stop-opacity="0.95"/>
+      </radialGradient>
+    </defs>
+    <ellipse cx="120" cy="108" rx="86" ry="74" fill="url(#${p}-stage)" pointer-events="none"/>
+    ${spec.prop ? `<path class="fg-prop" style="fill:url(#${p}-prop)" d="${MPROPS[spec.prop]}"/>` : ''}
+    <ellipse data-part="shadow" cx="112" cy="${FLOOR_Y + 0.5}" rx="34" ry="4.2" fill="url(#${p}-shadow)" pointer-events="none"/>
     <path class="fg-ground" d="M8,${FLOOR_Y} L232,${FLOOR_Y}"/>
     <path class="fg-guide" data-guide d=""/><text class="fg-guide-label" data-guide-label></text>
     <g class="fg-fig">
+      ${seg('arm2', ' fg-far')}${seg('fore2', ' fg-far')}${seg('hand2', ' fg-far')}
       ${seg('thigh2', ' fg-far')}${seg('shin2', ' fg-far')}${seg('foot2', ' fg-far')}
-      ${seg('torsoL')}${seg('torsoU')}${seg('neck')}<path data-part="head" class="fg-head"/>
-      ${pack ? '<path data-part="pack" class="fg-load"/>' : ''}
-      ${seg('thigh')}${seg('shin')}${seg('foot')}${seg('arm')}${seg('fore')}${seg('hand')}
-      ${spec.load === 'db' || spec.load === 'bar' ? '<path data-part="load" class="fg-load"/>' : ''}
+      ${seg('torsoL')}${seg('torsoU')}${seg('neck')}<path data-part="head" class="fg-head" style="fill:url(#${p}-head)"/>
+      <path data-part="hi-torso" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.1" stroke-linecap="round" pointer-events="none"/>
+      ${pack ? `<path data-part="pack" class="fg-load" style="fill:url(#${p}-load)"/>` : ''}
+      ${seg('thigh')}${seg('shin')}${seg('foot')}
+      <path data-part="hi-thigh" fill="none" stroke="#ffffff" stroke-opacity="0.15" stroke-width="1.0" stroke-linecap="round" pointer-events="none"/>
+      ${seg('arm')}${seg('fore')}${seg('hand')}
+      <path data-part="hi-arm" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="0.9" stroke-linecap="round" pointer-events="none"/>
+      ${jointCap('joint-P', 2.4)}${jointCap('joint-K', 2.0)}${jointCap('joint-A', 1.5)}
+      ${jointCap('joint-S', 2.4)}${jointCap('joint-E', 1.8)}${jointCap('joint-W', 1.3)}
+      ${spec.load === 'db' || spec.load === 'bar' ? `<path data-part="load" class="fg-load" fill-rule="evenodd" style="fill:url(#${p}-load)"/>` : ''}
     </g>
     ${spec.arcs.map((_, i) => `<path class="fg-arc" data-arc="${i}"/><text class="fg-angle" data-arc-label="${i}"></text>`).join('')}
-    <path class="fg-force" marker-end="url(#fg-arrowhead)" d="" style="opacity:0"/>
+    <path class="fg-force" marker-end="url(#${p}-arrow)" d="" style="opacity:0"/>
     <text class="fg-motion-note" x="8" y="-3">${escapeHtml(spec.note)}</text>
     <text class="fg-motion-label" x="120" y="197" text-anchor="middle">${escapeHtml(spec.label.toUpperCase())}</text></svg>`;
 }
@@ -514,12 +665,67 @@ function motionSvg(mkey, primary, secondary, exName) {
 function drawMotionPose(svg, q, spec, force) {
   if(!svg) return;
   const J = solvePose(q, spec);
+  const facing = spec.kb === 1 ? -1 : 1;
   const set = (part, d) => { const el = svg.querySelector(`[data-part="${part}"]`); if(el) el.setAttribute('d', d); };
-  set('torsoL', limbPath(J.P, J.T, 15, 14, 1)); set('torsoU', limbPath(J.T, J.S, 14, 17, 1.5));
-  set('neck', limbPath(J.S, madd(J.S, mmul(msub(J.H, J.S), 0.6)), 7, 6, 0)); set('head', headPath(J.H, J.S));
-  set('thigh', limbPath(J.P, J.K, 13, 9, 2)); set('shin', limbPath(J.K, J.A, 9, 6, 1.5)); set('foot', limbPath(J.heel, J.toe, 6, 4, 0));
-  set('thigh2', limbPath(J.P, J.K2, 13, 9, 2)); set('shin2', limbPath(J.K2, J.A2, 9, 6, 1.5)); set('foot2', limbPath(J.heel2, J.toe2, 6, 4, 0));
-  set('arm', limbPath(J.S, J.E, 9, 7, 1.5)); set('fore', limbPath(J.E, J.W, 7, 5, 1)); set('hand', limbPath(J.W, J.hand, 5.5, 4.5, 0));
+  const setJoint = (part, pt) => {
+    const el = svg.querySelector(`[data-part="${part}"]`);
+    if(!el) return;
+    el.setAttribute('cx', r1(pt[0]));
+    el.setAttribute('cy', r1(pt[1]));
+  };
+
+  // Sculpted torso, pelvis, neck, and side-profile head
+  const neckTop = madd(J.S, mmul(msub(J.H, J.S), 0.62));
+  set('torsoL', sculptLimbPath(J.P, J.T, 15.2, 13.4, 0.5, 2.6, 0.52, 0.22, facing));
+  set('torsoU', sculptLimbPath(J.T, J.S, 13.4, 17.6, 2.7, 1.8, 0.68, 0.54, facing));
+  set('neck', sculptLimbPath(J.S, neckTop, 7.2, 5.6, 0.3, 0.4, 0.45, 0.45, facing));
+  set('head', headPath(J.H, J.S, facing));
+  set('hi-torso', limbHighlightPath(J.T, J.S, 13.4, 17.6, 2.7, 0.68, facing));
+
+  // Sculpted near leg: quad/hamstring thigh, straight tibial crest + high calf belly shin, anatomical foot
+  set('thigh', sculptLimbPath(J.P, J.K, 14.8, 9.2, 2.6, 1.4, 0.42, 0.38, -facing));
+  set('shin', sculptLimbPath(J.K, J.A, 9.4, 5.4, 0.3, 3.2, 0.36, 0.28, -facing));
+  set('foot', footPath(J.A, J.heel, J.toe, J.K));
+  set('hi-thigh', limbHighlightPath(J.P, J.K, 14.8, 9.2, 2.6, 0.42, -facing));
+
+  // Sculpted far leg (distinct back leg in split stances, subtle horizontal depth parallax in bilateral poses)
+  const splitLeg = Math.hypot(J.K2[0] - J.K[0], J.K2[1] - J.K[1]) > 0.5 || Math.hypot(J.A2[0] - J.A[0], J.A2[1] - J.A[1]) > 0.5;
+  const legOff = splitLeg ? [0, 0] : [-3.0 * facing, 0];
+  const P2 = madd(J.P, legOff), K2 = madd(J.K2, legOff), A2 = madd(J.A2, legOff);
+  const heel2 = madd(J.heel2, legOff), toe2 = madd(J.toe2, legOff);
+  set('thigh2', sculptLimbPath(P2, K2, 14.2, 8.8, 2.4, 1.3, 0.42, 0.38, -facing));
+  set('shin2', sculptLimbPath(K2, A2, 9.0, 5.2, 0.3, 3.0, 0.36, 0.28, -facing));
+  set('foot2', footPath(A2, heel2, toe2, K2));
+
+  // Sculpted near arm: deltoid cap + biceps/triceps, brachioradialis taper forearm, anatomical hand
+  set('arm', sculptLimbPath(J.S, J.E, 10.2, 7.0, 1.8, 1.5, 0.46, 0.34, -facing));
+  set('fore', sculptLimbPath(J.E, J.W, 7.6, 4.6, 1.5, 1.0, 0.28, 0.32, -facing));
+  set('hand', handPath(J.W, J.hand, J.E, facing));
+  set('hi-arm', limbHighlightPath(J.S, J.E, 10.2, 7.0, 1.8, 0.46, -facing));
+
+  // Subtle depth-recessed far arm (keeps hands level on floor poses)
+  const armOffY = J.W[1] >= FLOOR_Y - 10 ? 0 : -1.2;
+  const armOff = [-2.8 * facing, armOffY];
+  const S2 = madd(J.S, armOff), E2 = madd(J.E, armOff), W2 = madd(J.W, armOff), hand2 = madd(J.hand, armOff);
+  set('arm2', sculptLimbPath(S2, E2, 9.8, 6.8, 1.6, 1.4, 0.46, 0.34, -facing));
+  set('fore2', sculptLimbPath(E2, W2, 7.2, 4.4, 1.4, 0.9, 0.28, 0.32, -facing));
+  set('hand2', handPath(W2, hand2, E2, facing));
+
+  // Subtle joint articulation caps
+  setJoint('joint-P', J.P); setJoint('joint-K', J.K); setJoint('joint-A', J.A);
+  setJoint('joint-S', J.S); setJoint('joint-E', J.E); setJoint('joint-W', J.W);
+
+  // Ground contact shadow positioned beneath the figure's base of support
+  const shadow = svg.querySelector('[data-part="shadow"]');
+  if(shadow) {
+    const minX = Math.min(J.P[0], J.A[0], J.A2[0], J.S[0]);
+    const maxX = Math.max(J.P[0], J.A[0], J.A2[0], J.S[0]);
+    const cx = Math.max(30, Math.min(210, (minX + maxX) / 2));
+    const rx = Math.max(24, Math.min(68, (maxX - minX) * 0.56 + 18));
+    shadow.setAttribute('cx', r1(cx));
+    shadow.setAttribute('rx', r1(rx));
+  }
+
   set('load', loadPath(J, spec.load)); set('pack', packPath(J));
   spec.arcs.forEach(([a, b, c, name], i) => {
     const arc = svg.querySelector(`[data-arc="${i}"]`), label = svg.querySelector(`[data-arc-label="${i}"]`);
@@ -556,7 +762,7 @@ function playMotionPhase(phase, secs) {
   const ctx = formGuideCtx, svg = document.querySelector('#form-guide-modal .fg-motion');
   if(!ctx || !svg) return;
   const spec = motionSpec(ctx.motionKey), cur = ctx.q || spec.poses[0];
-  cancelAnimationFrame(ctx.raf);
+  if(typeof cancelAnimationFrame === 'function') cancelAnimationFrame(ctx.raf);
   const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const legs = [];
   let force = null;
@@ -716,7 +922,7 @@ function toggleFormGuidePlay() {
 function stopFormGuidePlay() {
   if(!formGuideCtx) return;
   clearTimeout(formGuideCtx.timer);
-  cancelAnimationFrame(formGuideCtx.raf);
+  if(typeof cancelAnimationFrame === 'function') cancelAnimationFrame(formGuideCtx.raf);
   formGuideCtx.playing = false;
   document.querySelectorAll('#form-guide-modal .fg-tempo-fill').forEach(f => { const w = getComputedStyle(f).width; f.style.transition = 'none'; f.style.width = w; });
   const btn = document.getElementById('fg-play');
@@ -725,7 +931,7 @@ function stopFormGuidePlay() {
 
 function closeFormGuide() {
   stopFormGuidePlay();
-  if(formGuideCtx) cancelAnimationFrame(formGuideCtx.raf);
+  if(formGuideCtx && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(formGuideCtx.raf);
   formGuideCtx = null;
   const modal = document.getElementById('form-guide-modal');
   if(modal) modal.style.display = 'none';

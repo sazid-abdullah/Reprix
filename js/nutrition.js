@@ -1,9 +1,14 @@
 ﻿// ══ CALORIE TRACKER ═════════════════════════════════════
 let calorieLog = safeLoad('fitdash_calorie_log', {});
+if(!calorieLog || typeof calorieLog !== 'object' || Array.isArray(calorieLog)) calorieLog = {};
 let micronutrientLog = safeLoad('fitdash_micronutrient_log', {});
+if(!micronutrientLog || typeof micronutrientLog !== 'object' || Array.isArray(micronutrientLog)) micronutrientLog = {};
 let recentFoods = safeLoad('fitdash_recent_foods', []);
-let ingredientBuilder = { name: '', items: [] };
+if(!Array.isArray(recentFoods)) recentFoods = [];
+let ingredientBuilder = { name: '', items: [], aiMicros: null };
+let _ibDraftVersion = 0;
 let savedRecipes = safeLoad('fitdash_saved_recipes', []);
+if(!Array.isArray(savedRecipes)) savedRecipes = [];
 const COMMON_INGREDIENTS = [
   { name: 'Basmati rice', kcal: 130, protein: 2.4, carbs: 28, fat: 0.3, per: 100, country: 'BD' },
   { name: 'Moong dal', kcal: 105, protein: 7, carbs: 18, fat: 0.4, per: 100, country: 'BD' },
@@ -108,14 +113,20 @@ function renderIngredientBuilder() {
       </div>` : ''}
     </div>
   `;
+  const aiStatusEl = document.getElementById('ib-ai-status');
+  if(aiStatusEl) {
+    aiStatusEl.textContent = ingredientBuilder.aiMicros ? '✓ AI micronutrients ready for this dish.' : '';
+    if(aiStatusEl.style) aiStatusEl.style.color = ingredientBuilder.aiMicros ? 'var(--green)' : 'var(--muted)';
+  }
 }
 
 function addIngredientToDish(mode) {
+  const nonNegFinite = v => (Number.isFinite(v) && v >= 0) ? v : 0;
   const customName = document.getElementById('custom-ingredient-name')?.value.trim();
   const customKcal = parseFloat(document.getElementById('custom-ingredient-kcal')?.value);
-  const customProtein = Math.max(0, parseFloat(document.getElementById('custom-ingredient-protein')?.value) || 0);
-  const customCarbs = Math.max(0, parseFloat(document.getElementById('custom-ingredient-carbs')?.value) || 0);
-  const customFat = Math.max(0, parseFloat(document.getElementById('custom-ingredient-fat')?.value) || 0);
+  const customProtein = nonNegFinite(parseFloat(document.getElementById('custom-ingredient-protein')?.value));
+  const customCarbs = nonNegFinite(parseFloat(document.getElementById('custom-ingredient-carbs')?.value));
+  const customFat = nonNegFinite(parseFloat(document.getElementById('custom-ingredient-fat')?.value));
   const gramsInput = document.getElementById('ingredient-grams');
   const grams = parseFloat(gramsInput?.value);
 
@@ -159,6 +170,7 @@ function addIngredientToDish(mode) {
     country: ingredient.country || 'INT'
   });
   ingredientBuilder.aiMicros = null;
+  _ibDraftVersion++;
   ingredientBuilder.name = document.getElementById('dish-name')?.value.trim() || ingredientBuilder.name || `${ingredient.name} dish`;
   if(gramsInput) gramsInput.value = '100';
   ['custom-ingredient-name', 'custom-ingredient-kcal', 'custom-ingredient-protein', 'custom-ingredient-carbs', 'custom-ingredient-fat'].forEach(id => {
@@ -171,11 +183,13 @@ function addIngredientToDish(mode) {
 function removeIngredientFromDish(index) {
   ingredientBuilder.items.splice(index, 1);
   ingredientBuilder.aiMicros = null;
+  _ibDraftVersion++;
   renderIngredientBuilder();
 }
 
 function clearIngredientBuilder() {
   ingredientBuilder = { name: '', items: [], aiMicros: null };
+  _ibDraftVersion++;
   renderIngredientBuilder();
 }
 
@@ -267,6 +281,8 @@ async function evaluateBuilderDishWithAI() {
   }
 
   const dishName = document.getElementById('dish-name')?.value.trim() || ingredientBuilder.name || 'Custom dish';
+  const reqVersion = _ibDraftVersion;
+  const reqItemsRef = ingredientBuilder.items;
   if(btn) btn.disabled = true;
   if(statusEl) {
     statusEl.textContent = '✨ Evaluating all 15 micronutrients with AI...';
@@ -274,31 +290,58 @@ async function evaluateBuilderDishWithAI() {
   }
   try {
     const aiEval = await evaluateNutritionWithAI(dishName, ingredientBuilder.items, { servings: 1 });
+    if(_ibDraftVersion !== reqVersion || ingredientBuilder.items !== reqItemsRef) return null;
     ingredientBuilder.aiMicros = _scaleMicros(aiEval.total && aiEval.total.micros, 1);
-    if(statusEl) {
-      statusEl.textContent = `✓ AI evaluated all 15 micronutrients${aiEval.note ? ' — ' + aiEval.note : ''}. Tap Log dish to save.`;
-      statusEl.style.color = 'var(--green)';
+    const liveStatusEl = document.getElementById('ib-ai-status') || statusEl;
+    if(liveStatusEl) {
+      liveStatusEl.textContent = `✓ AI evaluated all 15 micronutrients${aiEval.note ? ' — ' + aiEval.note : ''}. Tap Log dish to save.`;
+      liveStatusEl.style.color = 'var(--green)';
     }
     return aiEval;
   } catch(err) {
+    if(_ibDraftVersion !== reqVersion || ingredientBuilder.items !== reqItemsRef) return null;
     const msg = typeof friendlyAIError === 'function'
       ? friendlyAIError(err)
       : (err && err.message ? String(err.message) : 'AI evaluation failed');
-    if(statusEl) {
-      statusEl.textContent = `AI evaluation unavailable (${msg}). Offline per-item micros remain active.`;
-      statusEl.style.color = 'var(--orange)';
+    const liveStatusEl = document.getElementById('ib-ai-status') || statusEl;
+    if(liveStatusEl) {
+      liveStatusEl.textContent = `AI evaluation unavailable (${msg}). Offline per-item micros remain active.`;
+      liveStatusEl.style.color = 'var(--orange)';
     }
     return null;
   } finally {
-    if(btn) btn.disabled = false;
+    if(_ibDraftVersion === reqVersion && ingredientBuilder.items === reqItemsRef) {
+      if(btn) btn.disabled = false;
+      const liveBtn = document.getElementById('ib-ai-eval-btn');
+      if(liveBtn) liveBtn.disabled = false;
+    }
   }
+}
+
+function _cloneBuilderItem(item, factor = 1) {
+  if(!item || typeof item !== 'object') return null;
+  const mult = (Number.isFinite(Number(factor)) && Number(factor) > 0) ? Number(factor) : 1;
+  const round1 = n => Math.round(n * 10) / 10;
+  const nonNeg = v => (Number.isFinite(Number(v)) && Number(v) >= 0) ? Number(v) : 0;
+  const copy = {
+    ...item,
+    grams: mult === 1 ? nonNeg(item.grams) : round1(nonNeg(item.grams) * mult),
+    calories: mult === 1 ? nonNeg(item.calories) : round1(nonNeg(item.calories) * mult),
+    protein: mult === 1 ? nonNeg(item.protein) : round1(nonNeg(item.protein) * mult),
+    carbs: mult === 1 ? nonNeg(item.carbs) : round1(nonNeg(item.carbs) * mult),
+    fat: mult === 1 ? nonNeg(item.fat) : round1(nonNeg(item.fat) * mult),
+  };
+  if(item.micros && typeof item.micros === 'object' && !Array.isArray(item.micros)) {
+    copy.micros = _scaleMicros(item.micros, mult);
+  }
+  return copy;
 }
 
 function saveCurrentRecipe() {
   const recipeName = document.getElementById('dish-name')?.value.trim();
   if(!recipeName) { alert('Enter a recipe name before saving.'); return; }
   if(!ingredientBuilder.items.length) { alert('Add ingredients to save a recipe.'); return; }
-  const recipe = { name: recipeName, items: ingredientBuilder.items.map(item => ({ ...item })) };
+  const recipe = { name: recipeName, items: ingredientBuilder.items.map(item => _cloneBuilderItem(item, 1)).filter(Boolean) };
   const existing = savedRecipes.find(r => r.name.toLowerCase() === recipeName.toLowerCase());
   if(existing) {
     if(!confirm(`Replace saved recipe "${recipeName}"?`)) return;
@@ -312,18 +355,27 @@ function saveCurrentRecipe() {
 
 function loadSavedRecipe(index) {
   const recipe = savedRecipes[index];
-  if(!recipe) return;
-  ingredientBuilder = { name: recipe.name, items: recipe.items.map(item => ({ ...item })) };
+  if(!recipe || !Array.isArray(recipe.items)) return;
+  _ibDraftVersion++;
+  ingredientBuilder = {
+    name: recipe.name || '',
+    items: recipe.items.map(item => _cloneBuilderItem(item, 1)).filter(Boolean),
+    aiMicros: null,
+  };
   renderIngredientBuilder();
 }
 
 function scaleSavedRecipe(index) {
   const recipe = savedRecipes[index];
-  if(!recipe) return;
+  if(!recipe || !Array.isArray(recipe.items)) return;
   const factor = Number(prompt('How many times this recipe?', '1'));
   if(!Number.isFinite(factor) || factor <= 0 || factor > 20) return;
-  const round1 = n => Math.round(n * 10) / 10;
-  ingredientBuilder = { name:`${recipe.name} ×${factor}`, items:recipe.items.map(item => ({ ...item, grams:round1(item.grams * factor), calories:round1(item.calories * factor), protein:round1(item.protein * factor), carbs:round1(item.carbs * factor), fat:round1(item.fat * factor) })) };
+  _ibDraftVersion++;
+  ingredientBuilder = {
+    name: `${recipe.name || 'Recipe'} ×${factor}`,
+    items: recipe.items.map(item => _cloneBuilderItem(item, factor)).filter(Boolean),
+    aiMicros: null,
+  };
   renderIngredientBuilder();
 }
 
@@ -618,9 +670,10 @@ function logBrandedProduct() {
   const servingStr = document.getElementById('label-serving').value.trim();
   const serving    = servingStr !== '' ? parseFloat(servingStr) : NaN;
   const servings   = parseFloat(document.getElementById('label-servings-used').value);
-  const protPer    = Math.max(0, parseFloat(document.getElementById('label-protein').value) || 0);
-  const carbPer    = Math.max(0, parseFloat(document.getElementById('label-carbs').value) || 0);
-  const fatPer     = Math.max(0, parseFloat(document.getElementById('label-fat').value) || 0);
+  const nonNegFinite = v => (Number.isFinite(v) && v >= 0) ? v : 0;
+  const protPer    = nonNegFinite(parseFloat(document.getElementById('label-protein').value));
+  const carbPer    = nonNegFinite(parseFloat(document.getElementById('label-carbs').value));
+  const fatPer     = nonNegFinite(parseFloat(document.getElementById('label-fat').value));
 
   if(!name) { alert('Enter product name.'); return; }
   if(!Number.isFinite(calsPer) || calsPer < 0) { alert('Enter calories per serving from label.'); return; }
@@ -783,31 +836,34 @@ function renderMacroTargetBar(label, total, target, color) {
 }
 
 function renderMicronutrientValues(values) {
+  const safeValues = (values && typeof values === 'object') ? values : {};
   const targets = {
     fiber_g:25, sodium_mg:2300, potassium_mg:3400, calcium_mg:1000, iron_mg:8,
     magnesium_mg:400, zinc_mg:11, phosphorus_mg:700, folate_mcg:400, vitamin_a_mcg:900,
     vitamin_c_mg:90, vitamin_d_mcg:15, vitamin_e_mg:15, vitamin_k_mcg:120, vitamin_b12_mcg:2.4
   };
   const items = [
-    ['Fiber', values.fiber_g, 'g', 'fiber_g'], ['Sodium', values.sodium_mg, 'mg', 'sodium_mg'],
-    ['Potassium', values.potassium_mg, 'mg', 'potassium_mg'], ['Calcium', values.calcium_mg, 'mg', 'calcium_mg'],
-    ['Iron', values.iron_mg, 'mg', 'iron_mg'], ['Magnesium', values.magnesium_mg, 'mg', 'magnesium_mg'],
-    ['Zinc', values.zinc_mg, 'mg', 'zinc_mg'], ['Phosphorus', values.phosphorus_mg, 'mg', 'phosphorus_mg'],
-    ['Folate', values.folate_mcg, 'mcg', 'folate_mcg'], ['Vitamin A', values.vitamin_a_mcg, 'mcg', 'vitamin_a_mcg'],
-    ['Vitamin C', values.vitamin_c_mg, 'mg', 'vitamin_c_mg'], ['Vitamin D', values.vitamin_d_mcg, 'mcg', 'vitamin_d_mcg'],
-    ['Vitamin E', values.vitamin_e_mg, 'mg', 'vitamin_e_mg'], ['Vitamin K', values.vitamin_k_mcg, 'mcg', 'vitamin_k_mcg'],
-    ['Vitamin B12', values.vitamin_b12_mcg, 'mcg', 'vitamin_b12_mcg']
+    ['Fiber', safeValues.fiber_g, 'g', 'fiber_g'], ['Sodium', safeValues.sodium_mg, 'mg', 'sodium_mg'],
+    ['Potassium', safeValues.potassium_mg, 'mg', 'potassium_mg'], ['Calcium', safeValues.calcium_mg, 'mg', 'calcium_mg'],
+    ['Iron', safeValues.iron_mg, 'mg', 'iron_mg'], ['Magnesium', safeValues.magnesium_mg, 'mg', 'magnesium_mg'],
+    ['Zinc', safeValues.zinc_mg, 'mg', 'zinc_mg'], ['Phosphorus', safeValues.phosphorus_mg, 'mg', 'phosphorus_mg'],
+    ['Folate', safeValues.folate_mcg, 'mcg', 'folate_mcg'], ['Vitamin A', safeValues.vitamin_a_mcg, 'mcg', 'vitamin_a_mcg'],
+    ['Vitamin C', safeValues.vitamin_c_mg, 'mg', 'vitamin_c_mg'], ['Vitamin D', safeValues.vitamin_d_mcg, 'mcg', 'vitamin_d_mcg'],
+    ['Vitamin E', safeValues.vitamin_e_mg, 'mg', 'vitamin_e_mg'], ['Vitamin K', safeValues.vitamin_k_mcg, 'mcg', 'vitamin_k_mcg'],
+    ['Vitamin B12', safeValues.vitamin_b12_mcg, 'mcg', 'vitamin_b12_mcg']
   ];
   return items.map(([label, value, unit, key]) => {
+    const rawNum = Number(value);
+    const num = (Number.isFinite(rawNum) && rawNum >= 0) ? rawNum : 0;
     const target = targets[key];
-    const pct = target ? Math.round(Number(value || 0) / target * 100) : 0;
+    const pct = target ? Math.round(num / target * 100) : 0;
     const color = key === 'sodium_mg'
       ? (pct > 100 ? 'var(--red)' : pct > 80 ? 'var(--yellow)' : 'var(--green)')
       : (pct >= 80 ? 'var(--green)' : 'var(--orange)');
     return `
     <div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;text-align:center">
       <div style="font-size:11px;color:var(--muted)">${label}</div>
-      <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:3px">${Number(value || 0).toFixed(1)}${unit}</div>
+      <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:3px">${num.toFixed(1)}${unit}</div>
       <div style="font-size:10px;color:${color};margin-top:3px">${pct}% of daily reference</div>
     </div>`;
   }).join('');
@@ -1022,8 +1078,13 @@ function filterHVRecipes(prefs) {
 
 function hvCostLabel(costBdt, costUsd, region) {
   const useBdt = region === 'bd' || region === 'sa' || region === 'all';
-  if(useBdt && Number.isFinite(Number(costBdt))) return `≈ ৳${Math.round(costBdt)}`;
-  if(Number.isFinite(Number(costUsd))) return `≈ $${Number(costUsd).toFixed(costUsd < 10 ? 1 : 0)}`;
+  const hasBdt = costBdt !== null && costBdt !== undefined && costBdt !== '' && typeof costBdt !== 'boolean' && Number.isFinite(Number(costBdt));
+  const hasUsd = costUsd !== null && costUsd !== undefined && costUsd !== '' && typeof costUsd !== 'boolean' && Number.isFinite(Number(costUsd));
+  if(useBdt && hasBdt) return `≈ ৳${Math.round(Number(costBdt))}`;
+  if(hasUsd) {
+    const usd = Number(costUsd);
+    return `≈ $${usd.toFixed(usd < 10 ? 1 : 0)}`;
+  }
   return '';
 }
 
@@ -1360,6 +1421,16 @@ function openFoodSearchModal(mode = 'log') {
   }
   renderFoodSearchResults();
 
+  if (typeof hydrateNutritionDbFromIDB === 'function' && typeof getNutritionDbStatus === 'function' && !getNutritionDbStatus().hydrated) {
+    hydrateNutritionDbFromIDB().then(() => {
+      const curModal = document.getElementById('food-search-modal');
+      if (curModal && curModal.style.display === 'flex') {
+        _refreshFoodSearchMeta();
+        renderFoodSearchResults();
+      }
+    }).catch(() => {});
+  }
+
   const queryEl = document.getElementById('ndb-food-query');
   if (queryEl && typeof queryEl.focus === 'function') {
     try { queryEl.focus({ preventScroll: true }); } catch (_) {}
@@ -1632,6 +1703,7 @@ function addFoodFromSearchToBuilder(foodId) {
 
   ingredientBuilder.items.push(builderItem);
   ingredientBuilder.aiMicros = null;
+  _ibDraftVersion++;
   renderIngredientBuilder();
 
   const statusEl = document.getElementById('ndb-food-status');
@@ -1646,6 +1718,8 @@ function addFoodFromSearchToBuilder(foodId) {
 
 let _mealDbItems = new Map();
 let _mealDbActiveRecipe = null;
+let _mealDbDetailSeq = 0;
+let _mealDbAiEvalSeq = 0;
 let _ndbEscBound = false;
 
 function _bindMealDbEscapeOnce() {
@@ -1764,6 +1838,7 @@ function closeMealDbExplorerModal() {
 }
 
 function closeMealDbRecipeDetail() {
+  _mealDbDetailSeq++;
   const modal = document.getElementById('ndb-recipe-detail-modal');
   if (modal) modal.style.display = 'none';
 }
@@ -1899,6 +1974,7 @@ async function openMealDbRecipeDetail(idMeal) {
   const cleanId = String(idMeal || '').replace(/^mealdb_/i, '').trim();
   if (!cleanId) return null;
 
+  const reqSeq = ++_mealDbDetailSeq;
   const statusEl = document.getElementById('ndb-recipe-status');
   let recipe = _mealDbItems.get(cleanId) || null;
 
@@ -1916,6 +1992,10 @@ async function openMealDbRecipeDetail(idMeal) {
     }
     const res = await lookupMealDbRecipeById(cleanId);
     _refreshMealDbMeta();
+    if (res && res.ok && res.recipe) {
+      _mealDbItems.set(cleanId, res.recipe);
+    }
+    if (reqSeq !== _mealDbDetailSeq) return null;
     if (!res || !res.ok || !res.recipe) {
       if (statusEl) {
         statusEl.textContent = `Could not load recipe: ${(res && res.error) || 'unavailable'}.`;
@@ -1924,7 +2004,6 @@ async function openMealDbRecipeDetail(idMeal) {
       return null;
     }
     recipe = res.recipe;
-    _mealDbItems.set(cleanId, recipe);
     if (statusEl) statusEl.textContent = '';
   }
 
@@ -2196,6 +2275,7 @@ async function evaluateMealDbRecipeWithAI() {
     return null;
   }
 
+  const reqSeq = ++_mealDbAiEvalSeq;
   if (btn) btn.disabled = true;
   if (statusEl) {
     statusEl.textContent = '✨ Running AI live macro & 15-micronutrient evaluation...';
@@ -2205,6 +2285,7 @@ async function evaluateMealDbRecipeWithAI() {
   const prevEval = recipe.evaluation || null;
   try {
     const aiEval = await evaluateNutritionWithAI(recipe.name, recipe.ingredients || [], { servings: recipe.servings || 1 });
+    if (reqSeq !== _mealDbAiEvalSeq) return null;
     const mergedEval = {
       ...aiEval,
       matchedItems: (prevEval && Array.isArray(prevEval.matchedItems)) ? prevEval.matchedItems : [],
@@ -2213,26 +2294,36 @@ async function evaluateMealDbRecipeWithAI() {
     recipe.evaluation = mergedEval;
     if (recipe.idMeal) _mealDbItems.set(String(recipe.idMeal), recipe);
 
+    if (_mealDbActiveRecipe !== recipe) return mergedEval;
+
     const covEl = document.getElementById('ndb-detail-coverage');
     if (covEl) covEl.innerHTML = _renderMealDbCoverageInner(mergedEval);
     updateMealDbDetailTotals();
 
-    if (statusEl) {
-      statusEl.textContent = '✓ AI live evaluation applied — macros and all 15 micronutrients updated.';
-      statusEl.style.color = 'var(--green)';
+    const liveStatusEl = document.getElementById('ndb-detail-status') || statusEl;
+    if (liveStatusEl) {
+      liveStatusEl.textContent = '✓ AI live evaluation applied — macros and all 15 micronutrients updated.';
+      liveStatusEl.style.color = 'var(--green)';
     }
-    if (btn) btn.textContent = '✨ AI Live Evaluate';
+    const liveBtn = document.getElementById('ndb-detail-ai-btn') || btn;
+    if (liveBtn) liveBtn.textContent = '✨ AI Live Evaluate';
     return mergedEval;
   } catch (err) {
+    if (_mealDbActiveRecipe !== recipe || reqSeq !== _mealDbAiEvalSeq) return null;
     const msg = typeof friendlyAIError === 'function'
       ? friendlyAIError(err)
       : (err && err.message ? String(err.message) : 'AI evaluation failed');
-    if (statusEl) {
-      statusEl.textContent = `AI evaluation unavailable (${msg}). Offline evaluation remains active.`;
-      statusEl.style.color = 'var(--orange)';
+    const liveStatusEl = document.getElementById('ndb-detail-status') || statusEl;
+    if (liveStatusEl) {
+      liveStatusEl.textContent = `AI evaluation unavailable (${msg}). Offline evaluation remains active.`;
+      liveStatusEl.style.color = 'var(--orange)';
     }
     return null;
   } finally {
-    if (btn) btn.disabled = false;
+    if (_mealDbActiveRecipe === recipe && reqSeq === _mealDbAiEvalSeq) {
+      if (btn) btn.disabled = false;
+      const liveBtn = document.getElementById('ndb-detail-ai-btn');
+      if (liveBtn) liveBtn.disabled = false;
+    }
   }
 }
