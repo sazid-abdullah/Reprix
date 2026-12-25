@@ -7339,3 +7339,398 @@ describe('AI Meal Plan Generation, Resilient Parsing, Applying & Saving', () => 
     assert.equal(/backdrop-filter/i.test(css), false);
   });
 });
+
+describe('Settings 4-Tab Layout, Deep-Link Routing & App Personalization', () => {
+  function setupSettingsSandbox(preSeedStorage = {}) {
+    const els = new Map();
+    const focusedIds = [];
+    const scrolledIds = [];
+    const makeRichEl = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      const attrs = new Map();
+      el.checked = false;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.setAttribute = (k, v) => { attrs.set(String(k), String(v)); };
+      el.getAttribute = (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null);
+      el.focus = () => { focusedIds.push(id); };
+      el.scrollIntoView = () => { scrolledIds.push(id); };
+      el.closest = () => null;
+      el.querySelector = () => null;
+      el.querySelectorAll = () => [];
+      return el;
+    };
+
+    const getEl = (id) => {
+      if (!els.has(id)) {
+        const el = makeRichEl(id);
+        if (id === 's-api-key-ollama') el.disabled = true;
+        els.set(id, el);
+      }
+      return els.get(id);
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+    });
+    for (const [k, v] of Object.entries(preSeedStorage)) {
+      ctx.localStorage.setItem(k, v);
+    }
+    ctx.document.getElementById = getEl;
+    ctx.document.createElement = (tag) => makeRichEl(tag);
+    ctx.document.querySelector = () => makeRichEl();
+    ctx.document.querySelectorAll = () => [];
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/reminders.js',
+    ]);
+    return { ctx, getEl, focusedIds, scrolledIds };
+  }
+
+  it('organizes #page-settings into 4 clean sub-tabs preserving all existing IDs, #s-personalize controls, #auth-modal jump, and zero backdrop-filter CSS', () => {
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+
+    // All DOM IDs in index.html remain strictly unique
+    const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    const idCounts = new Map();
+    for (const id of allIds) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+    const duplicates = [...idCounts.entries()].filter(([, count]) => count > 1).map(([id]) => id);
+    assert.deepEqual(duplicates, [], `Duplicate DOM IDs found in index.html: ${duplicates.join(', ')}`);
+
+    const settingsStart = html.indexOf('<div id="page-settings"');
+    const chatStart = html.indexOf('<button id="ai-chat-bubble"');
+    assert.ok(settingsStart > 0 && chatStart > settingsStart, 'Expected #page-settings before #ai-chat-bubble');
+    const settingsSlice = html.slice(settingsStart, chatStart);
+
+    // Tab bar & 4 tab buttons
+    assert.ok(settingsSlice.includes('id="settings-subtabs"'), 'Missing #settings-subtabs');
+    assert.match(settingsSlice, /id="settings-subtabs"[^>]*role="tablist"/);
+    for (const key of ['profile', 'personalize', 'integrations', 'data']) {
+      assert.ok(settingsSlice.includes(`id="settings-tab-btn-${key}"`), `Missing #settings-tab-btn-${key}`);
+      assert.ok(settingsSlice.includes(`aria-controls="settings-tab-${key}"`), `Missing aria-controls for ${key}`);
+      assert.ok(settingsSlice.includes(`onclick="switchSettingsTab('${key}')"`), `Missing onclick handler for ${key}`);
+      assert.ok(settingsSlice.includes(`id="settings-tab-${key}"`), `Missing #settings-tab-${key} panel`);
+    }
+
+    // Panel visibility defaults: only profile is visible initially; other 3 have hidden
+    assert.match(settingsSlice, /<div id="settings-tab-profile" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-btn-profile">/);
+    for (const hiddenKey of ['personalize', 'integrations', 'data']) {
+      assert.match(
+        settingsSlice,
+        new RegExp(`<div id="settings-tab-${hiddenKey}" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-btn-${hiddenKey}" hidden>`)
+      );
+    }
+
+    // Verify section containment in each of the 4 panels
+    const pProfile = settingsSlice.indexOf('id="settings-tab-profile"');
+    const pPersonalize = settingsSlice.indexOf('id="settings-tab-personalize"');
+    const pIntegrations = settingsSlice.indexOf('id="settings-tab-integrations"');
+    const pData = settingsSlice.indexOf('id="settings-tab-data"');
+    assert.ok(pProfile < pPersonalize && pPersonalize < pIntegrations && pIntegrations < pData);
+
+    const profilePanel = settingsSlice.slice(pProfile, pPersonalize);
+    const personalizePanel = settingsSlice.slice(pPersonalize, pIntegrations);
+    const integrationsPanel = settingsSlice.slice(pIntegrations, pData);
+    const dataPanel = settingsSlice.slice(pData);
+
+    for (const id of [
+      's-height', 's-weight', 's-age', 's-gender', 's-activity',
+      'goal-type-group', 's-target-weight', 's-target-bf', 's-cuisine',
+      's-cal-target', 's-protein-target', 's-carb-target', 's-fat-target', 's-water-target',
+      's-schedule', 's-week-plan', 'schedule-settings-status',
+      'equipment-options', 's-limitations', 's-weight-increment', 'progression-settings-status',
+      's-cardio-focus', 'cardio-plan-preview',
+    ]) {
+      assert.ok(profilePanel.includes(`id="${id}"`), `Expected #${id} in settings-tab-profile`);
+    }
+
+    for (const id of [
+      's-personalize', 'pref-cal-display', 'pref-default-nut-tab', 'pref-density',
+      'pref-show-quick-picker', 'pref-show-more-tools', 'pref-show-satiety-tips',
+      'pref-pinned-micros', 'pref-pinned-count', 'pref-reset-btn', 'personalize-status',
+      'theme-toggle-btn', 'theme-preset-grid', 'theme-intensity-group', 'theme-photo-input',
+      'theme-scrim-slider', 'theme-studio-status',
+      'sound-toggle-btn', 'haptic-toggle-btn',
+      's-reminders', 's-rem-enabled', 's-rem-workout-on', 's-rem-water-on',
+      's-rem-meals-on', 's-rem-weighin-on', 's-rem-sleep-on', 'reminder-settings-status',
+    ]) {
+      assert.ok(personalizePanel.includes(`id="${id}"`), `Expected #${id} in settings-tab-personalize`);
+    }
+    assert.ok(
+      personalizePanel.indexOf('id="s-personalize"') < personalizePanel.indexOf('id="theme-toggle-btn"') &&
+      personalizePanel.indexOf('id="theme-toggle-btn"') < personalizePanel.indexOf('id="sound-toggle-btn"') &&
+      personalizePanel.indexOf('id="sound-toggle-btn"') < personalizePanel.indexOf('id="s-reminders"'),
+      'settings-tab-personalize must order #s-personalize -> Appearance -> Sound & Vibration -> #s-reminders'
+    );
+
+    for (const id of [
+      's-ai', 's-ai-provider', 's-ai-model', 's-ai-model-custom',
+      's-api-key-groq', 's-api-key-gemini', 's-api-key-openrouter', 's-api-key-ollama',
+      's-api-store', 's-ai-share-health', 's-ai-web-search', 'test-ai-btn',
+      's-account', 'cloud-account-status', 'cloud-signin-btn', 's-firebase-config', 'cloud-danger-zone',
+      's-health', 'health-connect-status', 'health-connect-btn',
+    ]) {
+      assert.ok(integrationsPanel.includes(`id="${id}"`), `Expected #${id} in settings-tab-integrations`);
+    }
+
+    for (const id of ['import-file', 'planning-tools-status', 'saved-grocery-list']) {
+      assert.ok(dataPanel.includes(`id="${id}"`), `Expected #${id} in settings-tab-data`);
+    }
+
+    // Auth modal account settings deep-link uses openSettingsTab
+    assert.ok(
+      html.includes(`onclick="closeAuthModal();openSettingsTab('integrations',{anchor:'s-account'})"`),
+      'Auth modal Account settings button must call openSettingsTab("integrations", { anchor: "s-account" })'
+    );
+
+    // CSS rules, theme/wallpaper parity, mobile 2x2 grid, and zero backdrop-filter
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must contain zero backdrop-filter');
+    for (const sel of [
+      '.settings-subtabs', '.settings-panel[hidden]', '.pref-group', '.pref-row',
+      '.pref-switch', '.pref-segmented', '.pref-seg-btn', '.pref-micro-chips',
+      '.pref-chip', '[data-density="compact"]',
+    ]) {
+      assert.ok(css.includes(sel), `css/style.css must define ${sel}`);
+    }
+    assert.match(css, /\[data-theme="light"\]\s*\.settings-subtabs/);
+    assert.match(css, /\[data-wallpaper="on"\]\s*\.settings-subtabs/);
+    assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.settings-subtabs\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  });
+
+  it('routes switchSettingsTab, openSettingsTab, openSettingsSection, openAISettings, and openReminderSettings across all 4 tabs and anchors', () => {
+    const { ctx, getEl, focusedIds, scrolledIds } = setupSettingsSandbox();
+
+    // Verify all 4 tabs toggle active/ARIA/hidden state cleanly
+    for (const tab of ['personalize', 'integrations', 'data', 'profile']) {
+      const active = ctx.switchSettingsTab(tab);
+      assert.equal(active, tab);
+      assert.equal(vm.runInContext('activeSettingsTab', ctx), tab);
+      for (const key of ['profile', 'personalize', 'integrations', 'data']) {
+        const isActive = (key === tab);
+        const btn = getEl('settings-tab-btn-' + key);
+        const panel = getEl('settings-tab-' + key);
+        assert.equal(panel.hidden, !isActive, `#settings-tab-${key}.hidden mismatch for tab=${tab}`);
+        assert.equal(btn.classList.contains('active'), isActive);
+        assert.equal(btn.getAttribute('aria-selected'), isActive ? 'true' : 'false');
+        assert.equal(btn.getAttribute('tabindex'), isActive ? '0' : '-1');
+      }
+    }
+
+    // Invalid tab falls back to 'profile'
+    ctx.switchSettingsTab('data');
+    assert.equal(ctx.switchSettingsTab('bogus-tab'), 'profile');
+    assert.equal(getEl('settings-tab-profile').hidden, false);
+    assert.equal(getEl('settings-tab-data').hidden, true);
+
+    // openSettingsSection routes known anchors to their owning tab and scrolls smoothly
+    const anchorRoutes = [
+      ['s-ai', 'integrations'],
+      ['s-account', 'integrations'],
+      ['s-health', 'integrations'],
+      ['s-reminders', 'personalize'],
+      ['s-personalize', 'personalize'],
+      ['s-schedule', 'profile'],
+      ['s-week-plan', 'profile'],
+    ];
+    for (const [anchor, expectedTab] of anchorRoutes) {
+      ctx.showPage('dashboard');
+      scrolledIds.length = 0;
+      const resultTab = ctx.openSettingsSection(anchor);
+      assert.equal(resultTab, expectedTab, `openSettingsSection('${anchor}') must activate ${expectedTab}`);
+      assert.equal(vm.runInContext('activePageId', ctx), 'settings');
+      assert.equal(getEl('settings-tab-' + expectedTab).hidden, false);
+      for (const key of ['profile', 'personalize', 'integrations', 'data']) {
+        assert.equal(getEl('settings-tab-' + key).hidden, key !== expectedTab);
+      }
+      assert.ok(scrolledIds.includes(anchor), `openSettingsSection('${anchor}') must scroll #${anchor} into view`);
+    }
+
+    // Fallback via el.closest('.settings-panel') for unmapped anchors inside any panel
+    const customAnchor = getEl('s-custom-data-anchor');
+    customAnchor.closest = (sel) => (sel === '.settings-panel' ? { id: 'settings-tab-data' } : null);
+    scrolledIds.length = 0;
+    ctx.showPage('dashboard');
+    assert.equal(ctx.openSettingsSection('s-custom-data-anchor'), 'data');
+    assert.equal(getEl('settings-tab-data').hidden, false);
+    assert.ok(scrolledIds.includes('s-custom-data-anchor'));
+
+    // openSettingsTab directly opens owning tab and scrolls anchor
+    scrolledIds.length = 0;
+    ctx.showPage('dashboard');
+    assert.equal(ctx.openSettingsTab('integrations', { anchor: 's-account' }), 'integrations');
+    assert.equal(vm.runInContext('activePageId', ctx), 'settings');
+    assert.equal(getEl('settings-tab-integrations').hidden, false);
+    assert.ok(scrolledIds.includes('s-account'));
+
+    // openAISettings switches to integrations tab, scrolls #s-ai, and focuses API key (or provider for ollama)
+    ctx.showPage('dashboard');
+    ctx.switchSettingsTab('profile');
+    scrolledIds.length = 0;
+    focusedIds.length = 0;
+    vm.runInContext("aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {} };", ctx);
+    ctx.openAISettings();
+    assert.equal(vm.runInContext('activePageId', ctx), 'settings');
+    assert.equal(vm.runInContext('activeSettingsTab', ctx), 'integrations');
+    assert.equal(getEl('settings-tab-integrations').hidden, false);
+    assert.equal(getEl('settings-tab-profile').hidden, true);
+    assert.ok(scrolledIds.includes('s-ai'));
+    assert.ok(focusedIds.includes('s-api-key-groq'));
+
+    focusedIds.length = 0;
+    vm.runInContext("aiConfig = { provider: 'ollama', model: 'llama3.2', apiKeys: {} };", ctx);
+    ctx.openAISettings();
+    assert.ok(focusedIds.includes('s-ai-provider'));
+
+    // openReminderSettings delegates to openSettingsSection for both reminders and schedule anchors
+    ctx.showPage('dashboard');
+    scrolledIds.length = 0;
+    ctx.openReminderSettings();
+    assert.equal(vm.runInContext('activePageId', ctx), 'settings');
+    assert.equal(vm.runInContext('activeSettingsTab', ctx), 'personalize');
+    assert.equal(getEl('settings-tab-personalize').hidden, false);
+    assert.ok(scrolledIds.includes('s-reminders'));
+
+    ctx.showPage('dashboard');
+    scrolledIds.length = 0;
+    ctx.openReminderSettings('s-week-plan');
+    assert.equal(vm.runInContext('activeSettingsTab', ctx), 'profile');
+    assert.equal(getEl('settings-tab-profile').hidden, false);
+    assert.ok(scrolledIds.includes('s-week-plan'));
+  });
+
+  it('sanitizes, persists, toggles, resets, and applies fitdash_ui_prefs including density, 15 micro chips, and boot defaultNutritionTab', () => {
+    const { ctx, getEl } = setupSettingsSandbox();
+
+    // 1. Default prefs & boot dataset
+    const defaults = JSON.parse(JSON.stringify(ctx.getUIPrefs()));
+    assert.deepEqual(defaults, {
+      calorieDisplay: 'remaining',
+      defaultNutritionTab: 'log',
+      density: 'comfortable',
+      showQuickPicker: true,
+      showMoreTools: true,
+      showSatietyTips: true,
+      pinnedMicros: ['fiber_g', 'sodium_mg', 'potassium_mg', 'iron_mg', 'vitamin_d_mcg'],
+    });
+    assert.equal(ctx.document.documentElement.dataset.density, 'comfortable');
+    assert.equal(vm.runInContext('UI_PREF_MICRO_OPTIONS.length', ctx), 15);
+
+    // 2. Corrupt storage sanitization (malformed JSON, invalid enums, wrong types, bogus micro keys)
+    ctx.localStorage.setItem('fitdash_ui_prefs', '{corrupt json');
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.getUIPrefs())), defaults);
+
+    ctx.localStorage.setItem('fitdash_ui_prefs', JSON.stringify({
+      calorieDisplay: 'hacked',
+      defaultNutritionTab: 'unknown',
+      density: 'ultra',
+      showQuickPicker: 'yes',
+      showMoreTools: 0,
+      showSatietyTips: null,
+      pinnedMicros: ['bogus_micro', 42],
+    }));
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.getUIPrefs())), defaults);
+
+    ctx.localStorage.setItem('fitdash_ui_prefs', JSON.stringify({
+      calorieDisplay: 'consumed',
+      pinnedMicros: ['zinc_mg', 'bogus_key', 'zinc_mg', 'iron_mg'],
+    }));
+    const partial = JSON.parse(JSON.stringify(ctx.getUIPrefs()));
+    assert.equal(partial.calorieDisplay, 'consumed');
+    assert.deepEqual(partial.pinnedMicros, ['zinc_mg', 'iron_mg']);
+
+    // 3. saveUIPrefs persists fitdash_ui_prefs, toggles dataset.density, and renders controls
+    const saved = JSON.parse(JSON.stringify(ctx.saveUIPrefs({
+      calorieDisplay: 'percent',
+      defaultNutritionTab: 'recipes',
+      density: 'compact',
+      showQuickPicker: false,
+      showMoreTools: false,
+      showSatietyTips: false,
+    })));
+    assert.equal(saved.calorieDisplay, 'percent');
+    assert.equal(saved.defaultNutritionTab, 'recipes');
+    assert.equal(saved.density, 'compact');
+    assert.equal(saved.showQuickPicker, false);
+    assert.equal(saved.showMoreTools, false);
+    assert.equal(saved.showSatietyTips, false);
+    assert.equal(ctx.document.documentElement.dataset.density, 'compact');
+    assert.equal(ctx.document.documentElement.dataset.prefQuickPicker, 'off');
+    assert.equal(ctx.document.documentElement.dataset.prefMoreTools, 'off');
+    assert.equal(ctx.document.documentElement.dataset.prefSatietyTips, 'off');
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_ui_prefs')).density, 'compact');
+    assert.equal(getEl('pref-default-nut-tab').value, 'recipes');
+    assert.equal(getEl('pref-show-quick-picker').checked, false);
+    assert.equal(getEl('pref-show-more-tools').checked, false);
+    assert.equal(getEl('pref-show-satiety-tips').checked, false);
+    assert.ok(getEl('personalize-status').textContent.includes('saved'));
+
+    // 4. togglePinnedMicro adds/removes valid keys, ignores invalid keys, and renders all 15 chips safely
+    ctx.resetUIPrefs();
+    const afterRemove = JSON.parse(JSON.stringify(ctx.togglePinnedMicro('iron_mg')));
+    assert.equal(afterRemove.pinnedMicros.includes('iron_mg'), false);
+    assert.equal(afterRemove.pinnedMicros.length, 4);
+    assert.equal(getEl('pref-pinned-count').textContent, '4 / 15 pinned');
+
+    const afterAdd = JSON.parse(JSON.stringify(ctx.togglePinnedMicro('calcium_mg')));
+    assert.equal(afterAdd.pinnedMicros.includes('calcium_mg'), true);
+    assert.equal(afterAdd.pinnedMicros.length, 5);
+    assert.equal(getEl('pref-pinned-count').textContent, '5 / 15 pinned');
+
+    const afterBogus = JSON.parse(JSON.stringify(ctx.togglePinnedMicro('not_real_micro')));
+    assert.deepEqual(afterBogus.pinnedMicros, afterAdd.pinnedMicros);
+
+    const chipsHtml = getEl('pref-pinned-micros').innerHTML;
+    assert.equal((chipsHtml.match(/data-micro-key="/g) || []).length, 15, 'Must render all 15 micronutrient chips');
+    assert.ok(chipsHtml.includes('onclick="togglePinnedMicro(this.dataset.microKey)"'));
+    assert.ok(chipsHtml.includes('Vitamin B12'));
+
+    // Explicitly unpinning every micro persists [] cleanly
+    for (const k of [...afterAdd.pinnedMicros]) ctx.togglePinnedMicro(k);
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.getUIPrefs().pinnedMicros)), []);
+    assert.equal(getEl('pref-pinned-count').textContent, '0 / 15 pinned');
+
+    // 5. resetUIPrefs restores defaults & density
+    ctx.saveUIPrefs({ density: 'compact', calorieDisplay: 'consumed', defaultNutritionTab: 'builder' });
+    assert.equal(ctx.document.documentElement.dataset.density, 'compact');
+    const reset = JSON.parse(JSON.stringify(ctx.resetUIPrefs()));
+    assert.deepEqual(reset, defaults);
+    assert.equal(ctx.document.documentElement.dataset.density, 'comfortable');
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_ui_prefs')).density, 'comfortable');
+    assert.equal(getEl('pref-pinned-count').textContent, '5 / 15 pinned');
+    assert.ok(getEl('personalize-status').textContent.includes('Reset'));
+
+    // 6. Boot initializes dataset.density and activeNutritionTab from persisted fitdash_ui_prefs
+    const boot = setupSettingsSandbox({
+      fitdash_ui_prefs: JSON.stringify({ defaultNutritionTab: 'builder', density: 'compact' }),
+    });
+    assert.equal(boot.ctx.document.documentElement.dataset.density, 'compact');
+    assert.equal(vm.runInContext('activeNutritionTab', boot.ctx), 'builder');
+  });
+});

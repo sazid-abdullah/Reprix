@@ -172,9 +172,211 @@ const _tabMap = { dashboard:0, training:1, nutrition:2, progress:3, settings:4 }
 const _titleMap = { dashboard:'Dashboard', training:'Training', nutrition:'Nutrition', progress:'Progress', settings:'Settings' };
 let activePageId = 'dashboard'; // tracks current page without DOM queries
 const NUTRITION_TABS = ['log', 'recipes', 'builder'];
+const SETTINGS_TABS = ['profile', 'personalize', 'integrations', 'data'];
+let activeSettingsTab = 'profile';
+const _SETTINGS_ANCHOR_TABS = {
+  's-ai': 'integrations',
+  's-account': 'integrations',
+  's-health': 'integrations',
+  's-personalize': 'personalize',
+  's-reminders': 'personalize',
+  's-schedule': 'profile',
+  's-week-plan': 'profile',
+};
+
+const UI_PREFS_STORAGE_KEY = 'fitdash_ui_prefs';
+const UI_PREF_CALORIE_MODES = ['remaining', 'consumed', 'percent'];
+const UI_PREF_DENSITIES = ['comfortable', 'compact'];
+const UI_PREF_MICRO_OPTIONS = [
+  { key: 'fiber_g', label: 'Fiber' },
+  { key: 'sodium_mg', label: 'Sodium' },
+  { key: 'potassium_mg', label: 'Potassium' },
+  { key: 'calcium_mg', label: 'Calcium' },
+  { key: 'iron_mg', label: 'Iron' },
+  { key: 'magnesium_mg', label: 'Magnesium' },
+  { key: 'zinc_mg', label: 'Zinc' },
+  { key: 'phosphorus_mg', label: 'Phosphorus' },
+  { key: 'folate_mcg', label: 'Folate' },
+  { key: 'vitamin_a_mcg', label: 'Vitamin A' },
+  { key: 'vitamin_c_mg', label: 'Vitamin C' },
+  { key: 'vitamin_d_mcg', label: 'Vitamin D' },
+  { key: 'vitamin_e_mg', label: 'Vitamin E' },
+  { key: 'vitamin_k_mcg', label: 'Vitamin K' },
+  { key: 'vitamin_b12_mcg', label: 'Vitamin B12' },
+];
+const _UI_PREF_MICRO_KEYS = new Set(UI_PREF_MICRO_OPTIONS.map(o => o.key));
+const DEFAULT_UI_PREFS = Object.freeze({
+  calorieDisplay: 'remaining',
+  defaultNutritionTab: 'log',
+  density: 'comfortable',
+  showQuickPicker: true,
+  showMoreTools: true,
+  showSatietyTips: true,
+  pinnedMicros: Object.freeze(['fiber_g', 'sodium_mg', 'potassium_mg', 'iron_mg', 'vitamin_d_mcg']),
+});
+
+function _sanitizeUIPrefs(raw) {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const calorieDisplay = UI_PREF_CALORIE_MODES.includes(src.calorieDisplay)
+    ? src.calorieDisplay
+    : DEFAULT_UI_PREFS.calorieDisplay;
+  const defaultNutritionTab = NUTRITION_TABS.includes(src.defaultNutritionTab)
+    ? src.defaultNutritionTab
+    : DEFAULT_UI_PREFS.defaultNutritionTab;
+  const density = UI_PREF_DENSITIES.includes(src.density)
+    ? src.density
+    : DEFAULT_UI_PREFS.density;
+  const showQuickPicker = typeof src.showQuickPicker === 'boolean'
+    ? src.showQuickPicker
+    : DEFAULT_UI_PREFS.showQuickPicker;
+  const showMoreTools = typeof src.showMoreTools === 'boolean'
+    ? src.showMoreTools
+    : DEFAULT_UI_PREFS.showMoreTools;
+  const showSatietyTips = typeof src.showSatietyTips === 'boolean'
+    ? src.showSatietyTips
+    : DEFAULT_UI_PREFS.showSatietyTips;
+
+  let pinnedMicros;
+  if (Array.isArray(src.pinnedMicros)) {
+    const seen = new Set();
+    const cleaned = [];
+    for (const k of src.pinnedMicros) {
+      if (typeof k === 'string' && _UI_PREF_MICRO_KEYS.has(k) && !seen.has(k)) {
+        seen.add(k);
+        cleaned.push(k);
+      }
+    }
+    pinnedMicros = (src.pinnedMicros.length > 0 && cleaned.length === 0)
+      ? [...DEFAULT_UI_PREFS.pinnedMicros]
+      : cleaned;
+  } else {
+    pinnedMicros = [...DEFAULT_UI_PREFS.pinnedMicros];
+  }
+
+  return {
+    calorieDisplay,
+    defaultNutritionTab,
+    density,
+    showQuickPicker,
+    showMoreTools,
+    showSatietyTips,
+    pinnedMicros,
+  };
+}
+
+function getUIPrefs() {
+  const stored = typeof safeLoad === 'function' ? safeLoad(UI_PREFS_STORAGE_KEY, null) : null;
+  return _sanitizeUIPrefs(stored);
+}
+
+function applyUIPrefs(prefsArg) {
+  const prefs = prefsArg ? _sanitizeUIPrefs(prefsArg) : getUIPrefs();
+  if (typeof document !== 'undefined' && document.documentElement && document.documentElement.dataset) {
+    document.documentElement.dataset.density = prefs.density;
+    document.documentElement.dataset.prefQuickPicker = prefs.showQuickPicker ? 'on' : 'off';
+    document.documentElement.dataset.prefMoreTools = prefs.showMoreTools ? 'on' : 'off';
+    document.documentElement.dataset.prefSatietyTips = prefs.showSatietyTips ? 'on' : 'off';
+  }
+  return prefs;
+}
+
+function _setPersonalizeStatus(message, color) {
+  const statusEl = document.getElementById('personalize-status');
+  if (!statusEl) return;
+  statusEl.textContent = message || '';
+  if (statusEl.style) statusEl.style.color = color || 'var(--muted)';
+}
+
+function renderPersonalizeSettings(prefsArg) {
+  const prefs = prefsArg ? _sanitizeUIPrefs(prefsArg) : getUIPrefs();
+
+  const calGroup = document.getElementById('pref-cal-display');
+  if (calGroup && typeof calGroup.querySelectorAll === 'function') {
+    calGroup.querySelectorAll('[data-pref-cal]').forEach(btn => {
+      const isActive = Boolean(btn.dataset && btn.dataset.prefCal === prefs.calorieDisplay);
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('active', isActive);
+      if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+  }
+
+  const nutTabEl = document.getElementById('pref-default-nut-tab');
+  if (nutTabEl) nutTabEl.value = prefs.defaultNutritionTab;
+
+  const densityGroup = document.getElementById('pref-density');
+  if (densityGroup && typeof densityGroup.querySelectorAll === 'function') {
+    densityGroup.querySelectorAll('[data-pref-density]').forEach(btn => {
+      const isActive = Boolean(btn.dataset && btn.dataset.prefDensity === prefs.density);
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('active', isActive);
+      if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+  }
+
+  const quickEl = document.getElementById('pref-show-quick-picker');
+  if (quickEl) quickEl.checked = !!prefs.showQuickPicker;
+  const toolsEl = document.getElementById('pref-show-more-tools');
+  if (toolsEl) toolsEl.checked = !!prefs.showMoreTools;
+  const tipsEl = document.getElementById('pref-show-satiety-tips');
+  if (tipsEl) tipsEl.checked = !!prefs.showSatietyTips;
+
+  const pinnedSet = new Set(prefs.pinnedMicros);
+  const countEl = document.getElementById('pref-pinned-count');
+  if (countEl) countEl.textContent = `${pinnedSet.size} / ${UI_PREF_MICRO_OPTIONS.length} pinned`;
+
+  const chipsEl = document.getElementById('pref-pinned-micros');
+  if (chipsEl) {
+    chipsEl.innerHTML = UI_PREF_MICRO_OPTIONS.map(opt => {
+      const isPinned = pinnedSet.has(opt.key);
+      const safeKey = typeof escapeHtml === 'function' ? escapeHtml(opt.key) : opt.key;
+      const safeLabel = typeof escapeHtml === 'function' ? escapeHtml(opt.label) : opt.label;
+      return `<button type="button" class="pref-chip${isPinned ? ' active' : ''}" data-micro-key="${safeKey}" aria-pressed="${isPinned ? 'true' : 'false'}" onclick="togglePinnedMicro(this.dataset.microKey)">${isPinned ? '✓ ' : ''}${safeLabel}</button>`;
+    }).join('');
+  }
+
+  return prefs;
+}
+
+function saveUIPrefs(patch) {
+  const current = getUIPrefs();
+  const hasPatch = patch && typeof patch === 'object' && !Array.isArray(patch);
+  const next = _sanitizeUIPrefs(hasPatch ? { ...current, ...patch } : current);
+  if (typeof save === 'function') save(UI_PREFS_STORAGE_KEY, next);
+  if (hasPatch && Object.prototype.hasOwnProperty.call(patch, 'defaultNutritionTab') && NUTRITION_TABS.includes(next.defaultNutritionTab)) {
+    activeNutritionTab = next.defaultNutritionTab;
+    if (typeof save === 'function') save('fitdash_nut_tab', activeNutritionTab);
+  }
+  applyUIPrefs(next);
+  renderPersonalizeSettings(next);
+  _setPersonalizeStatus('✓ Preferences saved', 'var(--green)');
+  return next;
+}
+
+function resetUIPrefs() {
+  const next = _sanitizeUIPrefs(DEFAULT_UI_PREFS);
+  if (typeof save === 'function') save(UI_PREFS_STORAGE_KEY, next);
+  activeNutritionTab = next.defaultNutritionTab;
+  if (typeof save === 'function') save('fitdash_nut_tab', activeNutritionTab);
+  applyUIPrefs(next);
+  renderPersonalizeSettings(next);
+  _setPersonalizeStatus('↺ Reset to defaults', 'var(--muted)');
+  return next;
+}
+
+function togglePinnedMicro(key) {
+  if (typeof key !== 'string' || !_UI_PREF_MICRO_KEYS.has(key)) return getUIPrefs();
+  const current = getUIPrefs();
+  const exists = current.pinnedMicros.includes(key);
+  const nextPinned = exists
+    ? current.pinnedMicros.filter(k => k !== key)
+    : [...current.pinnedMicros, key];
+  return saveUIPrefs({ pinnedMicros: nextPinned });
+}
+
+applyUIPrefs();
+
 let activeNutritionTab = (() => {
-  const saved = typeof safeLoad === 'function' ? safeLoad('fitdash_nut_tab', 'log') : 'log';
-  return NUTRITION_TABS.includes(saved) ? saved : 'log';
+  const prefTab = getUIPrefs().defaultNutritionTab;
+  const saved = typeof safeLoad === 'function' ? safeLoad('fitdash_nut_tab', null) : null;
+  return NUTRITION_TABS.includes(saved) ? saved : (NUTRITION_TABS.includes(prefTab) ? prefTab : 'log');
 })();
 
 function switchNutritionTab(tab, opts = {}) {
@@ -234,14 +436,66 @@ function openNutritionTab(tab, opts = {}) {
   return switchNutritionTab(nextTab, opts);
 }
 
-function openAISettings() {
+function switchSettingsTab(tab, opts = {}) {
+  const nextTab = SETTINGS_TABS.includes(tab) ? tab : 'profile';
+  activeSettingsTab = nextTab;
+
+  SETTINGS_TABS.forEach(key => {
+    const isActive = (key === activeSettingsTab);
+    const btn = document.getElementById('settings-tab-btn-' + key);
+    if (btn) {
+      if (btn.classList && typeof btn.classList.toggle === 'function') btn.classList.toggle('active', isActive);
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        btn.setAttribute('tabindex', isActive ? '0' : '-1');
+      }
+    }
+    const panel = document.getElementById('settings-tab-' + key);
+    if (panel) panel.hidden = !isActive;
+  });
+
+  if (opts && opts.anchor && !opts.silentScroll) {
+    const anchorEl = document.getElementById(opts.anchor);
+    if (anchorEl && typeof anchorEl.scrollIntoView === 'function') {
+      anchorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
+  if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
+  return activeSettingsTab;
+}
+
+function openSettingsTab(tab, opts = {}) {
+  const nextTab = SETTINGS_TABS.includes(tab) ? tab : 'profile';
+  activeSettingsTab = nextTab;
   showPage('settings');
+  return switchSettingsTab(nextTab, opts);
+}
+
+function openSettingsSection(anchorId) {
+  const anchor = typeof anchorId === 'string' ? anchorId.trim() : '';
+  let targetTab = anchor && Object.prototype.hasOwnProperty.call(_SETTINGS_ANCHOR_TABS, anchor)
+    ? _SETTINGS_ANCHOR_TABS[anchor]
+    : null;
+  if (!targetTab && anchor) {
+    const el = document.getElementById(anchor);
+    const panel = (el && typeof el.closest === 'function') ? el.closest('.settings-panel') : null;
+    if (panel && typeof panel.id === 'string' && panel.id.startsWith('settings-tab-')) {
+      const derived = panel.id.slice('settings-tab-'.length);
+      if (SETTINGS_TABS.includes(derived)) targetTab = derived;
+    }
+  }
+  return openSettingsTab(targetTab || 'profile', anchor ? { anchor } : {});
+}
+
+function openAISettings() {
+  openSettingsTab('integrations', { anchor: 's-ai' });
   const providerEl = document.getElementById('s-ai-provider');
-  const section = document.getElementById('s-ai')
-    || (providerEl && typeof providerEl.closest === 'function' ? providerEl.closest('.settings-section') : null)
-    || providerEl;
-  if (section && typeof section.scrollIntoView === 'function') {
-    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (!document.getElementById('s-ai')) {
+    const section = (providerEl && typeof providerEl.closest === 'function' ? providerEl.closest('.settings-section') : null) || providerEl;
+    if (section && typeof section.scrollIntoView === 'function') {
+      section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
   const provider = (typeof aiConfig !== 'undefined' && aiConfig && aiConfig.provider) ? aiConfig.provider : 'groq';
   const keyInput = document.getElementById('s-api-key-' + provider);
@@ -293,7 +547,7 @@ function showPage(id) {
     if(typeof renderTrainingHistory === 'function') renderTrainingHistory();
     if(typeof renderTrainingReminder === 'function') renderTrainingReminder();
   }
-  if(id === 'settings') { renderSettings(); }
+  if(id === 'settings') { renderSettings(); switchSettingsTab(activeSettingsTab, { silentScroll: true }); }
   if(id === 'nutrition') { switchNutritionTab(activeNutritionTab, { silentScroll: true }); }
   if(id === 'dashboard') {
     renderDashboard();
@@ -837,6 +1091,7 @@ function getActiveAppContext() {
     return {
       module: 'settings',
       view: 'settings',
+      subTab: SETTINGS_TABS.includes(activeSettingsTab) ? activeSettingsTab : 'profile',
       title: 'Settings',
       summary: shareHealth
         ? `Goal: ${goalType} · Target: ${nut.calTarget} kcal | AI: ${provider}${model ? ` (${model})` : ''}`
@@ -2233,6 +2488,7 @@ function renderSettings() {
   document.getElementById('s-ai-web-search').checked = a.webSearch !== false;
   loadModelOptions(a.model);
   if(typeof renderWeekPlanSettings === 'function') { renderWeekPlanSettings(); renderReminderSettings(); }
+  if(typeof renderPersonalizeSettings === 'function') renderPersonalizeSettings();
 }
 
 function saveProfileSettings() {

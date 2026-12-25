@@ -109,8 +109,12 @@ function renderWeekStrip() {
 }
 
 function openReminderSettings(anchor) {
+  const targetId = anchor || 's-reminders';
+  if (typeof openSettingsSection === 'function') {
+    return openSettingsSection(targetId);
+  }
   showPage('settings');
-  setTimeout(() => { const t = document.getElementById(anchor || 's-reminders'); if(t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
+  setTimeout(() => { const t = document.getElementById(targetId); if(t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120);
 }
 
 // ── Reminder slots ───────────────────────────────────────────

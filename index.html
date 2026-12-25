@@ -844,358 +844,469 @@
 
 <!-- ══ SETTINGS PAGE ═══════════════════════════════════════════ -->
 <div id="page-settings" class="page" role="main" aria-label="Settings">
-  <div class="page-head-row" style="margin-bottom:20px">
+  <div class="page-head-row" style="margin-bottom:14px">
     <div class="page-head-title">Settings</div>
     <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Settings">✨ Ask AI</button>
   </div>
 
-  <!-- Account & Cloud Sync -->
-  <div class="settings-section" id="s-account">
-    <div class="settings-section-title">☁️ Account &amp; Cloud Sync</div>
-    <div class="settings-card">
-      <div id="cloud-account-status"></div>
-      <div class="settings-actions" style="margin-top:12px">
-        <button class="btn-red" id="cloud-signin-btn" onclick="openAuthModal('signin')" style="max-width:200px">👤 Sign In / Create Account</button>
-        <button class="btn-ghost" id="cloud-sync-btn" onclick="cloudSyncNow()" style="display:none">🔄 Sync now</button>
-        <button class="btn-ghost" id="cloud-signout-btn" onclick="cloudSignOut()" style="display:none">↩ Sign out</button>
-        <button class="btn-ghost" onclick="openPrivacyModal()">🔒 Privacy &amp; Health Disclaimer</button>
-      </div>
-      <details class="firebase-config-details">
-        <summary>Firebase config (app owner / self-hosting)</summary>
-        <div class="cloud-note" style="margin:8px 0">Paste the <code>firebaseConfig</code> object from Firebase Console → Project settings → Your apps. It is not a secret, but only the owner of the Firebase project should set it. Deploy <code>firestore.rules</code> so each user can only read their own data.</div>
-        <textarea class="settings-input" id="s-firebase-config" rows="6" spellcheck="false" placeholder='{ "apiKey": "...", "authDomain": "your-app.firebaseapp.com", "projectId": "your-app", "appId": "..." }'></textarea>
-        <div class="settings-actions" style="margin-top:8px">
-          <button class="btn-ghost" onclick="saveFirebaseConfigFromSettings()">💾 Save config</button>
-          <button class="btn-ghost" onclick="clearFirebaseConfigFromSettings()" style="color:var(--muted)">Remove config</button>
+  <div id="settings-subtabs" class="nut-subtabs settings-subtabs" role="tablist" aria-label="Settings sections">
+    <button type="button" role="tab" id="settings-tab-btn-profile" class="nut-tab-btn active" aria-selected="true" tabindex="0" aria-controls="settings-tab-profile" onclick="switchSettingsTab('profile')">👤 Profile &amp; Goals</button>
+    <button type="button" role="tab" id="settings-tab-btn-personalize" class="nut-tab-btn" aria-selected="false" tabindex="-1" aria-controls="settings-tab-personalize" onclick="switchSettingsTab('personalize')">✨ Personalize</button>
+    <button type="button" role="tab" id="settings-tab-btn-integrations" class="nut-tab-btn" aria-selected="false" tabindex="-1" aria-controls="settings-tab-integrations" onclick="switchSettingsTab('integrations')">🤖 AI &amp; Sync</button>
+    <button type="button" role="tab" id="settings-tab-btn-data" class="nut-tab-btn" aria-selected="false" tabindex="-1" aria-controls="settings-tab-data" onclick="switchSettingsTab('data')">💾 Data &amp; Tools</button>
+  </div>
+
+  <!-- Settings Sub-Tab 1: Profile & Goals -->
+  <div id="settings-tab-profile" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-btn-profile">
+    <!-- Profile -->
+    <div class="settings-section">
+      <div class="settings-section-title">👤 Profile</div>
+      <div class="settings-card">
+        <div class="settings-row">
+          <div><label class="settings-label">Height (cm)</label><input type="number" class="settings-input" id="s-height" placeholder="175" min="100" max="250"></div>
+          <div><label class="settings-label">Weight (kg)</label><input type="number" class="settings-input" id="s-weight" placeholder="72" min="30" max="300" step="0.1"></div>
         </div>
-        <div id="firebase-config-source" class="cloud-note" style="margin-top:6px"></div>
-        <div id="firebase-config-status" style="font-size:12px;margin-top:6px"></div>
-      </details>
-      <div id="cloud-danger-zone" class="danger-zone" style="display:none">
-        <div style="font-weight:700;color:var(--red)">Danger zone</div>
-        <div class="cloud-note" style="margin:4px 0 10px">Permanently deletes your cloud data (everything under users/&#123;uid&#125;/fitdash/state), your sign-in account, and all Reprix data on this device.</div>
-        <button class="btn-ghost danger-btn" id="cloud-delete-btn" onclick="cloudDeleteAccount()">🗑️ Delete Account &amp; All Cloud/Local Data</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Fitness Band & Health Connect -->
-  <div class="settings-section" id="s-health">
-    <div class="settings-section-title">⌚ Fitness Band &amp; Health Connect</div>
-    <div class="settings-card">
-      <div id="health-connect-status" class="cloud-note"></div>
-      <div id="health-connect-metrics" class="health-badges" style="display:none"></div>
-      <div class="settings-actions">
-        <button class="btn-red" id="health-connect-btn" onclick="handleHealthConnectClick()" style="display:none;max-width:240px">⌚ Connect Health Connect</button>
-        <button class="btn-ghost" id="health-sync-btn" onclick="handleHealthSyncClick()" style="display:none">🔄 Sync now</button>
-        <button class="btn-ghost" id="health-settings-btn" onclick="openHealthSettings()" style="display:none">⚙️ Health Connect Settings</button>
-        <button class="btn-ghost" id="health-disconnect-btn" onclick="handleHealthDisconnectClick()" style="display:none;color:var(--muted)">Disconnect</button>
-        <button class="btn-ghost" onclick="openHealthPrivacyPolicy()">🔒 Privacy Policy</button>
-      </div>
-      <div id="health-connect-feedback" aria-live="polite"></div>
-    </div>
-  </div>
-
-  <!-- Profile -->
-  <div class="settings-section">
-    <div class="settings-section-title">👤 Profile</div>
-    <div class="settings-card">
-      <div class="settings-row">
-        <div><label class="settings-label">Height (cm)</label><input type="number" class="settings-input" id="s-height" placeholder="175" min="100" max="250"></div>
-        <div><label class="settings-label">Weight (kg)</label><input type="number" class="settings-input" id="s-weight" placeholder="72" min="30" max="300" step="0.1"></div>
-      </div>
-      <div class="settings-row cols-3">
-        <div><label class="settings-label">Age</label><input type="number" class="settings-input" id="s-age" placeholder="25" min="10" max="100"></div>
-        <div><label class="settings-label">Gender</label><select class="settings-select" id="s-gender"><option value="male">Male</option><option value="female">Female</option></select></div>
-        <div><label class="settings-label">Activity</label><select class="settings-select" id="s-activity">
-          <option value="sedentary">Sedentary</option><option value="light">Light</option><option value="moderate" selected>Moderate</option><option value="active">Active</option><option value="veryActive">Very Active</option>
-        </select></div>
-      </div>
-      <button class="btn-red" onclick="saveProfileSettings()" style="margin-top:8px;max-width:200px">💾 Save Profile</button>
-    </div>
-  </div>
-
-  <!-- Weekly Schedule -->
-  <div class="settings-section" id="s-schedule">
-    <div class="settings-section-title">📅 Weekly Schedule</div>
-    <div class="settings-card">
-      <div style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5">Plan each day as a rest day or a training day with a routine. Reprix switches to that day's routine the first time you open it that day. Leave the time blank to use the default workout reminder time.</div>
-      <div id="s-week-plan" class="week-plan"></div>
-      <button class="btn-red" onclick="saveScheduleSettings()" style="margin-top:12px;max-width:200px">💾 Save Schedule</button>
-      <div id="schedule-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
-    </div>
-  </div>
-
-  <!-- Reminders -->
-  <div class="settings-section" id="s-reminders">
-    <div class="settings-section-title">⏰ Reminders</div>
-    <div class="settings-card">
-      <label class="rem-toggle rem-master"><input type="checkbox" id="s-rem-enabled"> Reminders on</label>
-      <div id="s-rem-permission" style="font-size:12px;color:var(--muted);margin:6px 0 14px;line-height:1.5"></div>
-      <div class="rem-row">
-        <label class="rem-toggle"><input type="checkbox" id="s-rem-workout-on"> 🏋️ Workout <span class="rem-sub">training days only, skipped once you log a session</span></label>
-        <div class="rem-fields"><div><label class="settings-label" for="s-rem-workout-time">Default time</label><input type="time" class="settings-input" id="s-rem-workout-time"></div></div>
-      </div>
-      <div class="rem-row">
-        <label class="rem-toggle"><input type="checkbox" id="s-rem-water-on"> 💧 Water <span class="rem-sub">stops once you hit your water goal</span></label>
-        <div class="rem-fields">
-          <div><label class="settings-label" for="s-rem-water-start">From</label><input type="time" class="settings-input" id="s-rem-water-start"></div>
-          <div><label class="settings-label" for="s-rem-water-end">Until</label><input type="time" class="settings-input" id="s-rem-water-end"></div>
-          <div><label class="settings-label" for="s-rem-water-every">Every</label><select class="settings-select" id="s-rem-water-every"><option value="30">30 min</option><option value="60">1 h</option><option value="90">1.5 h</option><option value="120">2 h</option><option value="180">3 h</option></select></div>
+        <div class="settings-row cols-3">
+          <div><label class="settings-label">Age</label><input type="number" class="settings-input" id="s-age" placeholder="25" min="10" max="100"></div>
+          <div><label class="settings-label">Gender</label><select class="settings-select" id="s-gender"><option value="male">Male</option><option value="female">Female</option></select></div>
+          <div><label class="settings-label">Activity</label><select class="settings-select" id="s-activity">
+            <option value="sedentary">Sedentary</option><option value="light">Light</option><option value="moderate" selected>Moderate</option><option value="active">Active</option><option value="veryActive">Very Active</option>
+          </select></div>
         </div>
+        <button class="btn-red" onclick="saveProfileSettings()" style="margin-top:8px;max-width:200px">💾 Save Profile</button>
       </div>
-      <div class="rem-row">
-        <label class="rem-toggle"><input type="checkbox" id="s-rem-meals-on"> 🍽️ Meals <span class="rem-sub">skipped if you've already logged that many foods today</span></label>
-        <div class="rem-fields"><div style="flex:1"><label class="settings-label" for="s-rem-meals-times">Times (24h, comma-separated)</label><input type="text" class="settings-input" id="s-rem-meals-times" placeholder="08:30, 13:30, 20:00"></div></div>
-      </div>
-      <div class="rem-row">
-        <label class="rem-toggle"><input type="checkbox" id="s-rem-weighin-on"> ⚖️ Weigh-in <span class="rem-sub">skipped if you've logged weight today</span></label>
-        <div class="rem-fields">
-          <div><label class="settings-label" for="s-rem-weighin-time">Time</label><input type="time" class="settings-input" id="s-rem-weighin-time"></div>
-          <div><span class="settings-label">Days</span><div class="rem-days" id="s-rem-weighin-days">
-        <button class="day-toggle-btn" data-day="0" onclick="this.classList.toggle('active')" aria-label="Sunday">S</button>
-        <button class="day-toggle-btn" data-day="1" onclick="this.classList.toggle('active')" aria-label="Monday">M</button>
-        <button class="day-toggle-btn" data-day="2" onclick="this.classList.toggle('active')" aria-label="Tuesday">T</button>
-        <button class="day-toggle-btn" data-day="3" onclick="this.classList.toggle('active')" aria-label="Wednesday">W</button>
-        <button class="day-toggle-btn" data-day="4" onclick="this.classList.toggle('active')" aria-label="Thursday">T</button>
-        <button class="day-toggle-btn" data-day="5" onclick="this.classList.toggle('active')" aria-label="Friday">F</button>
-        <button class="day-toggle-btn" data-day="6" onclick="this.classList.toggle('active')" aria-label="Saturday">S</button>
-          </div></div>
+    </div>
+
+    <!-- Body Recomp Goals -->
+    <div class="settings-section">
+      <div class="settings-section-title">🎯 Body Recomposition Goals</div>
+      <div class="settings-card">
+        <label class="settings-label" style="margin-bottom:10px">Goal Type</label>
+        <div class="goal-radio-group" id="goal-type-group">
+          <div class="goal-radio" data-val="cut" onclick="selectGoal('cut')">🔥 Cut<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Lose fat</span></div>
+          <div class="goal-radio" data-val="recomp" onclick="selectGoal('recomp')">⚖️ Recomp<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build &amp; lose</span></div>
+          <div class="goal-radio" data-val="bulk" onclick="selectGoal('bulk')">💪 Bulk<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build muscle</span></div>
         </div>
+        <div class="settings-row">
+          <div><label class="settings-label">Target Weight (kg)</label><input type="number" class="settings-input" id="s-target-weight" placeholder="68" step="0.5" min="30" max="300"></div>
+          <div><label class="settings-label">Target Body Fat %</label><input type="number" class="settings-input" id="s-target-bf" placeholder="15" step="0.5" min="3" max="50"></div>
+        </div>
+        <div class="settings-row">
+          <div><label class="settings-label">Cuisine Preference</label><select class="settings-select" id="s-cuisine">
+            <option value="both">Both (International + BD)</option><option value="international">International</option><option value="bangladeshi">Bangladeshi 🇧🇩</option>
+          </select></div>
+          <div><label class="settings-label">Daily Calorie Target</label><input type="number" class="settings-input" id="s-cal-target" placeholder="Auto (from AI)" step="50" min="800" max="5000"></div>
+          <div><label class="settings-label">Protein Target (g)</label><input type="number" class="settings-input" id="s-protein-target" placeholder="Auto: 1.6g/kg" step="1" min="20" max="400"></div>
+          <div><label class="settings-label">Carb Target (g)</label><input type="number" class="settings-input" id="s-carb-target" placeholder="Optional" step="1" min="20" max="800"></div>
+          <div><label class="settings-label">Fat Target (g)</label><input type="number" class="settings-input" id="s-fat-target" placeholder="Optional" step="1" min="15" max="300"></div>
+          <div><label class="settings-label">Water Target (ml)</label><input type="number" class="settings-input" id="s-water-target" placeholder="3000" step="100" min="500" max="8000"></div>
+        </div>
+        <button class="btn-red" onclick="saveGoalSettings()" style="margin-top:8px;max-width:200px">💾 Save Goals</button>
       </div>
-      <div class="rem-row">
-        <label class="rem-toggle"><input type="checkbox" id="s-rem-sleep-on"> 😴 Bedtime</label>
-        <div class="rem-fields"><div><label class="settings-label" for="s-rem-sleep-time">Wind-down time</label><input type="time" class="settings-input" id="s-rem-sleep-time"></div></div>
+    </div>
+
+    <!-- Weekly Schedule -->
+    <div class="settings-section" id="s-schedule">
+      <div class="settings-section-title">📅 Weekly Schedule</div>
+      <div class="settings-card">
+        <div style="font-size:13px;color:var(--muted);margin-bottom:12px;line-height:1.5">Plan each day as a rest day or a training day with a routine. Reprix switches to that day's routine the first time you open it that day. Leave the time blank to use the default workout reminder time.</div>
+        <div id="s-week-plan" class="week-plan"></div>
+        <button class="btn-red" onclick="saveScheduleSettings()" style="margin-top:12px;max-width:200px">💾 Save Schedule</button>
+        <div id="schedule-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
-        <button class="btn-red" onclick="saveReminderSettings()" style="max-width:200px">💾 Save Reminders</button>
-        <button class="btn-ghost" onclick="testReminder()">🔔 Test</button>
-        <button class="btn-ghost" onclick="downloadReminderCalendar()" title="Recurring calendar events with alerts, for when Reprix is closed">📆 Add to calendar (.ics)</button>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">🏋️ Equipment &amp; Limitations</div>
+      <div class="settings-card">
+        <div class="settings-label">Gym equipment available</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px" id="equipment-options">
+          <label><input type="checkbox" value="bodyweight"> Bodyweight only</label>
+          <label><input type="checkbox" value="dumbbells"> Dumbbells</label>
+          <label><input type="checkbox" value="bench"> Bench</label>
+          <label><input type="checkbox" value="pullup_bar"> Pull-up bar</label>
+          <label><input type="checkbox" value="bands"> Resistance bands</label>
+          <label><input type="checkbox" value="backpack"> Loaded backpack</label>
+          <label><input type="checkbox" value="chair"> Sturdy chair / step</label>
+          <label><input type="checkbox" value="barbell"> Barbell &amp; plates</label>
+          <label><input type="checkbox" value="kettlebell"> Kettlebell</label>
+          <label><input type="checkbox" value="machines"> Gym cables &amp; machines</label>
+          <label><input type="checkbox" value="cardio"> Cardio machines</label>
+        </div>
+        <label class="settings-label" for="s-limitations">Injuries or movement limitations</label>
+        <textarea class="settings-input" id="s-limitations" rows="3" placeholder="Example: avoid deep knee flexion; left shoulder discomfort"></textarea>
+        <button class="btn-red" onclick="saveTrainingPreferences()" style="margin-top:10px;max-width:220px">💾 Save Training Preferences</button>
       </div>
-      <div id="reminder-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
-      <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Browser reminders only fire while Reprix is open (a background tab or the installed app is fine). For reminders when it's closed, use "Add to calendar" — your calendar app will alert you. Everything stays on this device.</div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">📈 Progression</div>
+      <div class="settings-card">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.6">Next-set suggestions add reps until you hit the top of the rep range, then add one weight step. Missing the bottom of the range two sessions in a row suggests a ~10% drop.</div>
+        <label class="settings-label" for="s-weight-increment">Weight step</label>
+        <select class="settings-select" id="s-weight-increment" style="max-width:320px">
+          <option value="auto">Auto (1 kg under 20 kg, else 2.5 kg)</option>
+          <option value="0.5">0.5 kg</option>
+          <option value="1">1 kg</option>
+          <option value="1.25">1.25 kg</option>
+          <option value="2">2 kg</option>
+          <option value="2.5">2.5 kg</option>
+          <option value="5">5 kg</option>
+        </select>
+        <button class="btn-red" onclick="saveProgressionPrefs()" style="margin-top:10px;max-width:220px">💾 Save Progression</button>
+        <div id="progression-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">🏃 Cardio Plan</div>
+      <div class="settings-card">
+        <div class="settings-row">
+          <div><label class="settings-label">Weekly focus</label><select class="settings-select" id="s-cardio-focus"><option value="strength">Strength / hypertrophy · 150 min cardio</option><option value="cardio">Cardio focus · 300 min cardio</option></select></div>
+        </div>
+        <button class="btn-red" onclick="saveTrainingPreferences()" style="margin-top:10px;max-width:220px">💾 Save Cardio Plan</button>
+        <div id="cardio-plan-preview" style="margin-top:14px"></div>
+      </div>
     </div>
   </div>
 
-  <div class="settings-section">
-    <div class="settings-section-title">🏋️ Equipment &amp; Limitations</div>
-    <div class="settings-card">
-      <div class="settings-label">Gym equipment available</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 14px" id="equipment-options">
-        <label><input type="checkbox" value="bodyweight"> Bodyweight only</label>
-        <label><input type="checkbox" value="dumbbells"> Dumbbells</label>
-        <label><input type="checkbox" value="bench"> Bench</label>
-        <label><input type="checkbox" value="pullup_bar"> Pull-up bar</label>
-        <label><input type="checkbox" value="bands"> Resistance bands</label>
-        <label><input type="checkbox" value="backpack"> Loaded backpack</label>
-        <label><input type="checkbox" value="chair"> Sturdy chair / step</label>
-        <label><input type="checkbox" value="barbell"> Barbell &amp; plates</label>
-        <label><input type="checkbox" value="kettlebell"> Kettlebell</label>
-        <label><input type="checkbox" value="machines"> Gym cables &amp; machines</label>
-        <label><input type="checkbox" value="cardio"> Cardio machines</label>
-      </div>
-      <label class="settings-label" for="s-limitations">Injuries or movement limitations</label>
-      <textarea class="settings-input" id="s-limitations" rows="3" placeholder="Example: avoid deep knee flexion; left shoulder discomfort"></textarea>
-      <button class="btn-red" onclick="saveTrainingPreferences()" style="margin-top:10px;max-width:220px">💾 Save Training Preferences</button>
-    </div>
-  </div>
+  <!-- Settings Sub-Tab 2: Personalize -->
+  <div id="settings-tab-personalize" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-btn-personalize" hidden>
+    <!-- App Personalization -->
+    <div class="settings-section" id="s-personalize">
+      <div class="settings-section-title">✨ App Personalization</div>
+      <div class="settings-card">
+        <div class="pref-sub" style="margin-top:0;margin-bottom:14px">Tailor your calorie display, default screens, layout density, and pinned micronutrients. Changes save automatically.</div>
 
-  <div class="settings-section">
-    <div class="settings-section-title">📈 Progression</div>
-    <div class="settings-card">
-      <div style="font-size:12px;color:var(--muted);margin-bottom:10px;line-height:1.6">Next-set suggestions add reps until you hit the top of the rep range, then add one weight step. Missing the bottom of the range two sessions in a row suggests a ~10% drop.</div>
-      <label class="settings-label" for="s-weight-increment">Weight step</label>
-      <select class="settings-select" id="s-weight-increment" style="max-width:320px">
-        <option value="auto">Auto (1 kg under 20 kg, else 2.5 kg)</option>
-        <option value="0.5">0.5 kg</option>
-        <option value="1">1 kg</option>
-        <option value="1.25">1.25 kg</option>
-        <option value="2">2 kg</option>
-        <option value="2.5">2.5 kg</option>
-        <option value="5">5 kg</option>
-      </select>
-      <button class="btn-red" onclick="saveProgressionPrefs()" style="margin-top:10px;max-width:220px">💾 Save Progression</button>
-      <div id="progression-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
-    </div>
-  </div>
-
-  <div class="settings-section">
-    <div class="settings-section-title">🏃 Cardio Plan</div>
-    <div class="settings-card">
-      <div class="settings-row">
-        <div><label class="settings-label">Weekly focus</label><select class="settings-select" id="s-cardio-focus"><option value="strength">Strength / hypertrophy · 150 min cardio</option><option value="cardio">Cardio focus · 300 min cardio</option></select></div>
-      </div>
-      <button class="btn-red" onclick="saveTrainingPreferences()" style="margin-top:10px;max-width:220px">💾 Save Cardio Plan</button>
-      <div id="cardio-plan-preview" style="margin-top:14px"></div>
-    </div>
-  </div>
-
-  <!-- Body Recomp Goals -->
-  <div class="settings-section">
-    <div class="settings-section-title">🎯 Body Recomposition Goals</div>
-    <div class="settings-card">
-      <label class="settings-label" style="margin-bottom:10px">Goal Type</label>
-      <div class="goal-radio-group" id="goal-type-group">
-        <div class="goal-radio" data-val="cut" onclick="selectGoal('cut')">🔥 Cut<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Lose fat</span></div>
-        <div class="goal-radio" data-val="recomp" onclick="selectGoal('recomp')">⚖️ Recomp<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build &amp; lose</span></div>
-        <div class="goal-radio" data-val="bulk" onclick="selectGoal('bulk')">💪 Bulk<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build muscle</span></div>
-      </div>
-      <div class="settings-row">
-        <div><label class="settings-label">Target Weight (kg)</label><input type="number" class="settings-input" id="s-target-weight" placeholder="68" step="0.5" min="30" max="300"></div>
-        <div><label class="settings-label">Target Body Fat %</label><input type="number" class="settings-input" id="s-target-bf" placeholder="15" step="0.5" min="3" max="50"></div>
-      </div>
-      <div class="settings-row">
-        <div><label class="settings-label">Cuisine Preference</label><select class="settings-select" id="s-cuisine">
-          <option value="both">Both (International + BD)</option><option value="international">International</option><option value="bangladeshi">Bangladeshi 🇧🇩</option>
-        </select></div>
-        <div><label class="settings-label">Daily Calorie Target</label><input type="number" class="settings-input" id="s-cal-target" placeholder="Auto (from AI)" step="50" min="800" max="5000"></div>
-        <div><label class="settings-label">Protein Target (g)</label><input type="number" class="settings-input" id="s-protein-target" placeholder="Auto: 1.6g/kg" step="1" min="20" max="400"></div>
-        <div><label class="settings-label">Carb Target (g)</label><input type="number" class="settings-input" id="s-carb-target" placeholder="Optional" step="1" min="20" max="800"></div>
-        <div><label class="settings-label">Fat Target (g)</label><input type="number" class="settings-input" id="s-fat-target" placeholder="Optional" step="1" min="15" max="300"></div>
-        <div><label class="settings-label">Water Target (ml)</label><input type="number" class="settings-input" id="s-water-target" placeholder="3000" step="100" min="500" max="8000"></div>
-      </div>
-      <button class="btn-red" onclick="saveGoalSettings()" style="margin-top:8px;max-width:200px">💾 Save Goals</button>
-    </div>
-  </div>
-
-  <!-- AI Provider -->
-  <div class="settings-section" id="s-ai">
-    <div class="settings-section-title">🤖 AI Coach Setup</div>
-    <div class="settings-card">
-      <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.6">
-        Get a free API key from <strong style="color:var(--text)">Groq</strong> (fastest) at <span style="color:var(--blue)">console.groq.com</span>, <strong style="color:var(--text)">Google Gemini</strong> at <span style="color:var(--blue)">aistudio.google.com</span>, or <strong style="color:var(--text)">OpenRouter</strong> (more models) at <span style="color:var(--blue)">openrouter.ai</span>. For private local AI, install <strong style="color:var(--text)">Ollama</strong> and download a model on your computer.
-        The model list is loaded from your provider (Groq and Gemini need your API key first), so new models appear and retired ones disappear automatically. You can also switch models from the AI Coach chat header.
-        You can choose whether to store the API key in this browser; if unchecked the key will not be saved and will be cleared on reload.
-      </div>
-      <div class="settings-row">
-        <div><label class="settings-label">Provider</label><select class="settings-select" id="s-ai-provider" onchange="loadModelOptions()">
-          <option value="groq">Groq (fastest)</option><option value="gemini">Google Gemini (free tier)</option><option value="openrouter">OpenRouter (most models)</option><option value="ollama">Ollama (local/private)</option>
-        </select></div>
-        <div>
-          <label class="settings-label">Model</label>
-          <select class="settings-select" id="s-ai-model" onchange="onModelChoiceChanged()"></select>
-          <input type="text" class="settings-input" id="s-ai-model-custom" placeholder="Custom model ID (e.g. openrouter/auto)" style="margin-top:8px;display:none">
-          <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
-            <button class="btn-ghost" style="font-size:12px;padding:6px 10px" onclick="refreshModelsFromSettings()">&#x21bb; Refresh models</button>
-            <span id="ai-models-status" style="font-size:11px;color:var(--muted)"></span>
+        <div class="pref-group">
+          <div class="pref-group-head">
+            <div class="settings-label" style="margin-bottom:0">Calorie Display Mode</div>
+            <div class="pref-sub">How daily calorie summaries highlight your target</div>
+          </div>
+          <div id="pref-cal-display" class="pref-segmented" role="group" aria-label="Calorie display mode">
+            <button type="button" class="pref-seg-btn active" data-pref-cal="remaining" aria-pressed="true" onclick="saveUIPrefs({calorieDisplay:this.dataset.prefCal})">Remaining</button>
+            <button type="button" class="pref-seg-btn" data-pref-cal="consumed" aria-pressed="false" onclick="saveUIPrefs({calorieDisplay:this.dataset.prefCal})">Consumed</button>
+            <button type="button" class="pref-seg-btn" data-pref-cal="percent" aria-pressed="false" onclick="saveUIPrefs({calorieDisplay:this.dataset.prefCal})">% Target</button>
           </div>
         </div>
-      </div>
-      <div>
-        <label class="settings-label">API Key</label>
-        <div class="api-key-wrap">
-          <input type="password" class="settings-input" id="s-api-key-groq" placeholder="Enter Groq API Key..." style="display:none;">
-          <input type="password" class="settings-input" id="s-api-key-gemini" placeholder="Enter Google Gemini API Key..." style="display:none;">
-          <input type="password" class="settings-input" id="s-api-key-openrouter" placeholder="Enter OpenRouter API Key..." style="display:none;">
-          <input type="text" class="settings-input" id="s-api-key-ollama" placeholder="Not required for Ollama" disabled style="display:none;">
-          <button class="api-key-toggle" onclick="toggleApiKeyVis()" title="Show/hide key">👁️</button>
+
+        <div class="pref-group">
+          <label class="settings-label" for="pref-default-nut-tab">Default Nutrition Tab</label>
+          <select class="settings-select" id="pref-default-nut-tab" onchange="saveUIPrefs({defaultNutritionTab:this.value})">
+            <option value="log">🍽️ Log Today</option>
+            <option value="recipes">🥗 Recipes &amp; Plans</option>
+            <option value="builder">🍳 Dish Builder</option>
+          </select>
         </div>
-        <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <label style="font-size:13px"><input type="checkbox" id="s-api-store" style="margin-right:8px"> Store API key in this browser</label>
-          <button class="btn-ghost" style="font-size:12px;padding:6px 10px" onclick="clearStoredApiKey()">Clear stored key</button>
+
+        <div class="pref-group">
+          <div class="pref-group-head">
+            <div class="settings-label" style="margin-bottom:0">Layout Density</div>
+            <div class="pref-sub">Adjust card padding and vertical spacing across the app</div>
+          </div>
+          <div id="pref-density" class="pref-segmented cols-2" role="group" aria-label="Layout density">
+            <button type="button" class="pref-seg-btn active" data-pref-density="comfortable" aria-pressed="true" onclick="saveUIPrefs({density:this.dataset.prefDensity})">Comfortable</button>
+            <button type="button" class="pref-seg-btn" data-pref-density="compact" aria-pressed="false" onclick="saveUIPrefs({density:this.dataset.prefDensity})">Compact</button>
+          </div>
         </div>
-        <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" id="s-ai-share-health" style="margin-right:8px"> Include my health and progress data in AI prompts</label>
-        <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" id="s-ai-web-search" style="margin-right:8px"> Search the web for food nutrition (brands, local foods)</label>
-        <div style="font-size:11px;color:var(--muted);margin:4px 0 0 24px">Gemini uses Google Search, Groq uses its Compound web-search model, OpenRouter's web plugin uses paid credits. Ollama has no web search. If a search fails, the AI answers from its own knowledge.</div>
+
+        <div class="pref-group">
+          <div class="settings-label">Nutrition Modules</div>
+          <div class="pref-rows">
+            <label class="pref-row" for="pref-show-quick-picker">
+              <span class="pref-row-text">
+                <span class="pref-row-title">Quick-Log Frequent Foods</span>
+                <span class="pref-row-sub">Show recent &amp; quick-add food chips on Log Today</span>
+              </span>
+              <span class="pref-switch">
+                <input type="checkbox" id="pref-show-quick-picker" checked onchange="saveUIPrefs({showQuickPicker:this.checked})">
+                <span class="pref-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <label class="pref-row" for="pref-show-more-tools">
+              <span class="pref-row-text">
+                <span class="pref-row-title">Label Scanner &amp; Extra Tools</span>
+                <span class="pref-row-sub">Show nutrition label scanner &amp; optional AI helpers</span>
+              </span>
+              <span class="pref-switch">
+                <input type="checkbox" id="pref-show-more-tools" checked onchange="saveUIPrefs({showMoreTools:this.checked})">
+                <span class="pref-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <label class="pref-row" for="pref-show-satiety-tips">
+              <span class="pref-row-text">
+                <span class="pref-row-title">Satiety &amp; Low-Oil Tips</span>
+                <span class="pref-row-sub">Show high-volume cooking tips in Recipes &amp; Plans</span>
+              </span>
+              <span class="pref-switch">
+                <input type="checkbox" id="pref-show-satiety-tips" checked onchange="saveUIPrefs({showSatietyTips:this.checked})">
+                <span class="pref-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div class="pref-group">
+          <div class="pref-micro-head">
+            <div>
+              <div class="settings-label" style="margin-bottom:2px">Pinned Micronutrients</div>
+              <div class="pref-sub">Pick which of the 15 micronutrients to pin first</div>
+            </div>
+            <span id="pref-pinned-count" class="pref-count-badge">5 / 15 pinned</span>
+          </div>
+          <div id="pref-pinned-micros" class="pref-micro-chips" role="group" aria-label="Pinned micronutrients"></div>
+        </div>
+
+        <div class="pref-footer">
+          <button type="button" id="pref-reset-btn" class="btn-ghost" onclick="resetUIPrefs()">↺ Reset Defaults</button>
+          <div id="personalize-status" class="pref-status" aria-live="polite"></div>
+        </div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px">
-        <button class="btn-red" onclick="saveAISettings()" style="max-width:200px">💾 Save AI Config</button>
-        <button class="btn-ghost" id="test-ai-btn" onclick="testAIConnection()" style="font-size:12px">⚡ Test Connection</button>
-        <span id="ai-test-status" style="font-size:12px;color:var(--muted)"></span>
+    </div>
+
+    <!-- Theme -->
+    <div class="settings-section">
+      <div class="settings-section-title">🎨 Appearance</div>
+      <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div style="font-size:14px;font-weight:700">Theme</div>
+          <div style="font-size:12px;color:var(--muted)">Switch between dark and light mode</div>
+        </div>
+        <button class="pill-btn" onclick="toggleTheme()" id="theme-toggle-btn">🌙 Dark</button>
+      </div>
+      <div class="settings-card">
+        <div style="font-size:14px;font-weight:700">Theme &amp; Photo Wallpaper</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px">Choose a curated Reprix accent or extract a custom palette from any photo (stored privately on-device).</div>
+        <div id="theme-preset-grid" class="theme-preset-grid" role="group" aria-label="Theme presets"></div>
+        <div style="margin-top:12px">
+          <div class="settings-label" style="margin-bottom:6px">Color Intensity</div>
+          <div id="theme-intensity-group" class="theme-intensity-group" role="group" aria-label="Theme color intensity">
+            <button type="button" class="theme-intensity-btn" data-intensity="subtle" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Subtle</button>
+            <button type="button" class="theme-intensity-btn" data-intensity="balanced" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Balanced</button>
+            <button type="button" class="theme-intensity-btn" data-intensity="vivid" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Vivid</button>
+          </div>
+        </div>
+        <div class="settings-actions">
+          <button type="button" class="btn-primary" onclick="document.getElementById('theme-photo-input').click()">📷 Use Photo as Theme</button>
+          <input type="file" id="theme-photo-input" accept="image/*" style="display:none" onchange="handleThemePhotoUpload(this)">
+          <button type="button" class="btn-ghost" onclick="resetCustomTheme()">Reset Default Theme</button>
+        </div>
+        <div id="theme-photo-swatches-wrap" style="margin-top:12px" hidden>
+          <div class="settings-label" style="margin-bottom:4px">Extracted Photo Colors</div>
+          <div id="theme-photo-swatches" class="theme-swatch-row"></div>
+        </div>
+        <div id="theme-wallpaper-controls" class="theme-wallpaper-preview" hidden>
+          <div class="settings-label" style="margin-bottom:0">Dim / Readability</div>
+          <div class="theme-scrim-row">
+            <input type="range" id="theme-scrim-slider" min="25" max="90" step="1" value="56" aria-label="Wallpaper dim opacity" oninput="setWallpaperScrim(this.value / 100)">
+            <span id="theme-scrim-val" class="theme-scrim-val">56%</span>
+          </div>
+          <div>
+            <button type="button" class="btn-ghost" onclick="removeWallpaperOnly()">Remove Wallpaper</button>
+          </div>
+        </div>
+        <div id="theme-studio-status" aria-live="polite"></div>
+      </div>
+    </div>
+
+    <!-- Device Features -->
+    <div class="settings-section">
+      <div class="settings-section-title">🔊 Sound & Vibration</div>
+      <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <div>
+          <div style="font-size:14px;font-weight:700">Sound Effects</div>
+          <div style="font-size:12px;color:var(--muted)">Short beeps on timer and set completion</div>
+        </div>
+        <button class="pill-btn" onclick="toggleSound()" id="sound-toggle-btn">🔊 On</button>
+      </div>
+      <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between">
+        <div>
+          <div style="font-size:14px;font-weight:700">Haptic Feedback</div>
+          <div style="font-size:12px;color:var(--muted)">Vibrate on supported devices (Android/iOS)</div>
+        </div>
+        <button class="pill-btn" onclick="toggleHaptics()" id="haptic-toggle-btn">📳 On</button>
+      </div>
+    </div>
+
+    <!-- Reminders -->
+    <div class="settings-section" id="s-reminders">
+      <div class="settings-section-title">⏰ Reminders</div>
+      <div class="settings-card">
+        <label class="rem-toggle rem-master"><input type="checkbox" id="s-rem-enabled"> Reminders on</label>
+        <div id="s-rem-permission" style="font-size:12px;color:var(--muted);margin:6px 0 14px;line-height:1.5"></div>
+        <div class="rem-row">
+          <label class="rem-toggle"><input type="checkbox" id="s-rem-workout-on"> 🏋️ Workout <span class="rem-sub">training days only, skipped once you log a session</span></label>
+          <div class="rem-fields"><div><label class="settings-label" for="s-rem-workout-time">Default time</label><input type="time" class="settings-input" id="s-rem-workout-time"></div></div>
+        </div>
+        <div class="rem-row">
+          <label class="rem-toggle"><input type="checkbox" id="s-rem-water-on"> 💧 Water <span class="rem-sub">stops once you hit your water goal</span></label>
+          <div class="rem-fields">
+            <div><label class="settings-label" for="s-rem-water-start">From</label><input type="time" class="settings-input" id="s-rem-water-start"></div>
+            <div><label class="settings-label" for="s-rem-water-end">Until</label><input type="time" class="settings-input" id="s-rem-water-end"></div>
+            <div><label class="settings-label" for="s-rem-water-every">Every</label><select class="settings-select" id="s-rem-water-every"><option value="30">30 min</option><option value="60">1 h</option><option value="90">1.5 h</option><option value="120">2 h</option><option value="180">3 h</option></select></div>
+          </div>
+        </div>
+        <div class="rem-row">
+          <label class="rem-toggle"><input type="checkbox" id="s-rem-meals-on"> 🍽️ Meals <span class="rem-sub">skipped if you've already logged that many foods today</span></label>
+          <div class="rem-fields"><div style="flex:1"><label class="settings-label" for="s-rem-meals-times">Times (24h, comma-separated)</label><input type="text" class="settings-input" id="s-rem-meals-times" placeholder="08:30, 13:30, 20:00"></div></div>
+        </div>
+        <div class="rem-row">
+          <label class="rem-toggle"><input type="checkbox" id="s-rem-weighin-on"> ⚖️ Weigh-in <span class="rem-sub">skipped if you've logged weight today</span></label>
+          <div class="rem-fields">
+            <div><label class="settings-label" for="s-rem-weighin-time">Time</label><input type="time" class="settings-input" id="s-rem-weighin-time"></div>
+            <div><span class="settings-label">Days</span><div class="rem-days" id="s-rem-weighin-days">
+          <button class="day-toggle-btn" data-day="0" onclick="this.classList.toggle('active')" aria-label="Sunday">S</button>
+          <button class="day-toggle-btn" data-day="1" onclick="this.classList.toggle('active')" aria-label="Monday">M</button>
+          <button class="day-toggle-btn" data-day="2" onclick="this.classList.toggle('active')" aria-label="Tuesday">T</button>
+          <button class="day-toggle-btn" data-day="3" onclick="this.classList.toggle('active')" aria-label="Wednesday">W</button>
+          <button class="day-toggle-btn" data-day="4" onclick="this.classList.toggle('active')" aria-label="Thursday">T</button>
+          <button class="day-toggle-btn" data-day="5" onclick="this.classList.toggle('active')" aria-label="Friday">F</button>
+          <button class="day-toggle-btn" data-day="6" onclick="this.classList.toggle('active')" aria-label="Saturday">S</button>
+            </div></div>
+          </div>
+        </div>
+        <div class="rem-row">
+          <label class="rem-toggle"><input type="checkbox" id="s-rem-sleep-on"> 😴 Bedtime</label>
+          <div class="rem-fields"><div><label class="settings-label" for="s-rem-sleep-time">Wind-down time</label><input type="time" class="settings-input" id="s-rem-sleep-time"></div></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+          <button class="btn-red" onclick="saveReminderSettings()" style="max-width:200px">💾 Save Reminders</button>
+          <button class="btn-ghost" onclick="testReminder()">🔔 Test</button>
+          <button class="btn-ghost" onclick="downloadReminderCalendar()" title="Recurring calendar events with alerts, for when Reprix is closed">📆 Add to calendar (.ics)</button>
+        </div>
+        <div id="reminder-settings-status" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+        <div style="font-size:11px;color:var(--muted);margin-top:10px;line-height:1.5">Browser reminders only fire while Reprix is open (a background tab or the installed app is fine). For reminders when it's closed, use "Add to calendar" — your calendar app will alert you. Everything stays on this device.</div>
       </div>
     </div>
   </div>
 
-  <!-- Device Features -->
-  <div class="settings-section">
-    <div class="settings-section-title">🔊 Sound & Vibration</div>
-    <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-      <div>
-        <div style="font-size:14px;font-weight:700">Sound Effects</div>
-        <div style="font-size:12px;color:var(--muted)">Short beeps on timer and set completion</div>
-      </div>
-      <button class="pill-btn" onclick="toggleSound()" id="sound-toggle-btn">🔊 On</button>
-    </div>
-    <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between">
-      <div>
-        <div style="font-size:14px;font-weight:700">Haptic Feedback</div>
-        <div style="font-size:12px;color:var(--muted)">Vibrate on supported devices (Android/iOS)</div>
-      </div>
-      <button class="pill-btn" onclick="toggleHaptics()" id="haptic-toggle-btn">📳 On</button>
-    </div>
-  </div>
-
-  <!-- Theme -->
-  <div class="settings-section">
-    <div class="settings-section-title">🎨 Appearance</div>
-    <div class="settings-card" style="display:flex;align-items:center;justify-content:space-between">
-      <div>
-        <div style="font-size:14px;font-weight:700">Theme</div>
-        <div style="font-size:12px;color:var(--muted)">Switch between dark and light mode</div>
-      </div>
-      <button class="pill-btn" onclick="toggleTheme()" id="theme-toggle-btn">🌙 Dark</button>
-    </div>
-    <div class="settings-card">
-      <div style="font-size:14px;font-weight:700">Theme &amp; Photo Wallpaper</div>
-      <div style="font-size:12px;color:var(--muted);margin-top:2px">Choose a curated Reprix accent or extract a custom palette from any photo (stored privately on-device).</div>
-      <div id="theme-preset-grid" class="theme-preset-grid" role="group" aria-label="Theme presets"></div>
-      <div style="margin-top:12px">
-        <div class="settings-label" style="margin-bottom:6px">Color Intensity</div>
-        <div id="theme-intensity-group" class="theme-intensity-group" role="group" aria-label="Theme color intensity">
-          <button type="button" class="theme-intensity-btn" data-intensity="subtle" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Subtle</button>
-          <button type="button" class="theme-intensity-btn" data-intensity="balanced" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Balanced</button>
-          <button type="button" class="theme-intensity-btn" data-intensity="vivid" aria-pressed="false" onclick="setThemeIntensity(this.dataset.intensity)">Vivid</button>
+  <!-- Settings Sub-Tab 3: AI & Sync -->
+  <div id="settings-tab-integrations" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-btn-integrations" hidden>
+    <!-- AI Provider -->
+    <div class="settings-section" id="s-ai">
+      <div class="settings-section-title">🤖 AI Coach Setup</div>
+      <div class="settings-card">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.6">
+          Get a free API key from <strong style="color:var(--text)">Groq</strong> (fastest) at <span style="color:var(--blue)">console.groq.com</span>, <strong style="color:var(--text)">Google Gemini</strong> at <span style="color:var(--blue)">aistudio.google.com</span>, or <strong style="color:var(--text)">OpenRouter</strong> (more models) at <span style="color:var(--blue)">openrouter.ai</span>. For private local AI, install <strong style="color:var(--text)">Ollama</strong> and download a model on your computer.
+          The model list is loaded from your provider (Groq and Gemini need your API key first), so new models appear and retired ones disappear automatically. You can also switch models from the AI Coach chat header.
+          You can choose whether to store the API key in this browser; if unchecked the key will not be saved and will be cleared on reload.
         </div>
-      </div>
-      <div class="settings-actions">
-        <button type="button" class="btn-primary" onclick="document.getElementById('theme-photo-input').click()">📷 Use Photo as Theme</button>
-        <input type="file" id="theme-photo-input" accept="image/*" style="display:none" onchange="handleThemePhotoUpload(this)">
-        <button type="button" class="btn-ghost" onclick="resetCustomTheme()">Reset Default Theme</button>
-      </div>
-      <div id="theme-photo-swatches-wrap" style="margin-top:12px" hidden>
-        <div class="settings-label" style="margin-bottom:4px">Extracted Photo Colors</div>
-        <div id="theme-photo-swatches" class="theme-swatch-row"></div>
-      </div>
-      <div id="theme-wallpaper-controls" class="theme-wallpaper-preview" hidden>
-        <div class="settings-label" style="margin-bottom:0">Dim / Readability</div>
-        <div class="theme-scrim-row">
-          <input type="range" id="theme-scrim-slider" min="25" max="90" step="1" value="56" aria-label="Wallpaper dim opacity" oninput="setWallpaperScrim(this.value / 100)">
-          <span id="theme-scrim-val" class="theme-scrim-val">56%</span>
+        <div class="settings-row">
+          <div><label class="settings-label">Provider</label><select class="settings-select" id="s-ai-provider" onchange="loadModelOptions()">
+            <option value="groq">Groq (fastest)</option><option value="gemini">Google Gemini (free tier)</option><option value="openrouter">OpenRouter (most models)</option><option value="ollama">Ollama (local/private)</option>
+          </select></div>
+          <div>
+            <label class="settings-label">Model</label>
+            <select class="settings-select" id="s-ai-model" onchange="onModelChoiceChanged()"></select>
+            <input type="text" class="settings-input" id="s-ai-model-custom" placeholder="Custom model ID (e.g. openrouter/auto)" style="margin-top:8px;display:none">
+            <div style="display:flex;align-items:center;gap:8px;margin-top:8px">
+              <button class="btn-ghost" style="font-size:12px;padding:6px 10px" onclick="refreshModelsFromSettings()">&#x21bb; Refresh models</button>
+              <span id="ai-models-status" style="font-size:11px;color:var(--muted)"></span>
+            </div>
+          </div>
         </div>
         <div>
-          <button type="button" class="btn-ghost" onclick="removeWallpaperOnly()">Remove Wallpaper</button>
+          <label class="settings-label">API Key</label>
+          <div class="api-key-wrap">
+            <input type="password" class="settings-input" id="s-api-key-groq" placeholder="Enter Groq API Key..." style="display:none;">
+            <input type="password" class="settings-input" id="s-api-key-gemini" placeholder="Enter Google Gemini API Key..." style="display:none;">
+            <input type="password" class="settings-input" id="s-api-key-openrouter" placeholder="Enter OpenRouter API Key..." style="display:none;">
+            <input type="text" class="settings-input" id="s-api-key-ollama" placeholder="Not required for Ollama" disabled style="display:none;">
+            <button class="api-key-toggle" onclick="toggleApiKeyVis()" title="Show/hide key">👁️</button>
+          </div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <label style="font-size:13px"><input type="checkbox" id="s-api-store" style="margin-right:8px"> Store API key in this browser</label>
+            <button class="btn-ghost" style="font-size:12px;padding:6px 10px" onclick="clearStoredApiKey()">Clear stored key</button>
+          </div>
+          <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" id="s-ai-share-health" style="margin-right:8px"> Include my health and progress data in AI prompts</label>
+          <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" id="s-ai-web-search" style="margin-right:8px"> Search the web for food nutrition (brands, local foods)</label>
+          <div style="font-size:11px;color:var(--muted);margin:4px 0 0 24px">Gemini uses Google Search, Groq uses its Compound web-search model, OpenRouter's web plugin uses paid credits. Ollama has no web search. If a search fails, the AI answers from its own knowledge.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px">
+          <button class="btn-red" onclick="saveAISettings()" style="max-width:200px">💾 Save AI Config</button>
+          <button class="btn-ghost" id="test-ai-btn" onclick="testAIConnection()" style="font-size:12px">⚡ Test Connection</button>
+          <span id="ai-test-status" style="font-size:12px;color:var(--muted)"></span>
         </div>
       </div>
-      <div id="theme-studio-status" aria-live="polite"></div>
     </div>
-  </div>
 
-  <!-- Data Management -->
-  <div class="settings-section">
-    <div class="settings-section-title">💾 Data Management</div>
-    <div class="settings-card">
-      <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Export all your data as JSON for backup, or import a previous backup. API keys are included in exports.</div>
-      <div class="settings-actions">
-        <button class="btn-ghost" onclick="exportAllData()">⬇ Export JSON</button>
-        <button class="btn-ghost" onclick="document.getElementById('import-file').click()">⬆ Import JSON</button>
-        <input type="file" id="import-file" accept=".json" style="display:none" onchange="importAllData(event)">
-        <button class="btn-ghost" onclick="clearAllData()" style="color:var(--red)">🗑 Clear All Data</button>
+    <!-- Account & Cloud Sync -->
+    <div class="settings-section" id="s-account">
+      <div class="settings-section-title">☁️ Account &amp; Cloud Sync</div>
+      <div class="settings-card">
+        <div id="cloud-account-status"></div>
+        <div class="settings-actions" style="margin-top:12px">
+          <button class="btn-red" id="cloud-signin-btn" onclick="openAuthModal('signin')" style="max-width:200px">👤 Sign In / Create Account</button>
+          <button class="btn-ghost" id="cloud-sync-btn" onclick="cloudSyncNow()" style="display:none">🔄 Sync now</button>
+          <button class="btn-ghost" id="cloud-signout-btn" onclick="cloudSignOut()" style="display:none">↩ Sign out</button>
+          <button class="btn-ghost" onclick="openPrivacyModal()">🔒 Privacy &amp; Health Disclaimer</button>
+        </div>
+        <details class="firebase-config-details">
+          <summary>Firebase config (app owner / self-hosting)</summary>
+          <div class="cloud-note" style="margin:8px 0">Paste the <code>firebaseConfig</code> object from Firebase Console → Project settings → Your apps. It is not a secret, but only the owner of the Firebase project should set it. Deploy <code>firestore.rules</code> so each user can only read their own data.</div>
+          <textarea class="settings-input" id="s-firebase-config" rows="6" spellcheck="false" placeholder='{ "apiKey": "...", "authDomain": "your-app.firebaseapp.com", "projectId": "your-app", "appId": "..." }'></textarea>
+          <div class="settings-actions" style="margin-top:8px">
+            <button class="btn-ghost" onclick="saveFirebaseConfigFromSettings()">💾 Save config</button>
+            <button class="btn-ghost" onclick="clearFirebaseConfigFromSettings()" style="color:var(--muted)">Remove config</button>
+          </div>
+          <div id="firebase-config-source" class="cloud-note" style="margin-top:6px"></div>
+          <div id="firebase-config-status" style="font-size:12px;margin-top:6px"></div>
+        </details>
+        <div id="cloud-danger-zone" class="danger-zone" style="display:none">
+          <div style="font-weight:700;color:var(--red)">Danger zone</div>
+          <div class="cloud-note" style="margin:4px 0 10px">Permanently deletes your cloud data (everything under users/&#123;uid&#125;/fitdash/state), your sign-in account, and all Reprix data on this device.</div>
+          <button class="btn-ghost danger-btn" id="cloud-delete-btn" onclick="cloudDeleteAccount()">🗑️ Delete Account &amp; All Cloud/Local Data</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fitness Band & Health Connect -->
+    <div class="settings-section" id="s-health">
+      <div class="settings-section-title">⌚ Fitness Band &amp; Health Connect</div>
+      <div class="settings-card">
+        <div id="health-connect-status" class="cloud-note"></div>
+        <div id="health-connect-metrics" class="health-badges" style="display:none"></div>
+        <div class="settings-actions">
+          <button class="btn-red" id="health-connect-btn" onclick="handleHealthConnectClick()" style="display:none;max-width:240px">⌚ Connect Health Connect</button>
+          <button class="btn-ghost" id="health-sync-btn" onclick="handleHealthSyncClick()" style="display:none">🔄 Sync now</button>
+          <button class="btn-ghost" id="health-settings-btn" onclick="openHealthSettings()" style="display:none">⚙️ Health Connect Settings</button>
+          <button class="btn-ghost" id="health-disconnect-btn" onclick="handleHealthDisconnectClick()" style="display:none;color:var(--muted)">Disconnect</button>
+          <button class="btn-ghost" onclick="openHealthPrivacyPolicy()">🔒 Privacy Policy</button>
+        </div>
+        <div id="health-connect-feedback" aria-live="polite"></div>
       </div>
     </div>
   </div>
 
-  <div class="settings-section">
-    <div class="settings-section-title">🧰 Planning Tools</div>
-    <div class="settings-card">
-      <div class="settings-actions">
-        <button class="btn-ghost" onclick="generateGroceryList()">🛒 AI Grocery List</button>
-        <button class="btn-ghost" onclick="adjustCaloriesFromTrend()">⚖️ Adjust Calories</button>
-        <button class="btn-ghost" onclick="showDeloadRecommendation()">🧘 Deload Check</button>
-        <button class="btn-ghost" onclick="exportProgressReport()">🖨 Progress Report</button>
-        <button class="btn-ghost" onclick="exportEncryptedBackup()">🔐 Encrypted Backup</button>
+  <!-- Settings Sub-Tab 4: Data & Tools -->
+  <div id="settings-tab-data" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-btn-data" hidden>
+    <!-- Data Management -->
+    <div class="settings-section">
+      <div class="settings-section-title">💾 Data Management</div>
+      <div class="settings-card">
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Export all your data as JSON for backup, or import a previous backup. API keys are included in exports.</div>
+        <div class="settings-actions">
+          <button class="btn-ghost" onclick="exportAllData()">⬇ Export JSON</button>
+          <button class="btn-ghost" onclick="document.getElementById('import-file').click()">⬆ Import JSON</button>
+          <input type="file" id="import-file" accept=".json" style="display:none" onchange="importAllData(event)">
+          <button class="btn-ghost" onclick="clearAllData()" style="color:var(--red)">🗑 Clear All Data</button>
+        </div>
       </div>
-      <div id="planning-tools-status" style="font-size:12px;color:var(--muted);margin-top:12px"></div>
-      <div id="saved-grocery-list" style="font-size:12px;line-height:1.5;margin-top:10px"></div>
+    </div>
+
+    <div class="settings-section">
+      <div class="settings-section-title">🧰 Planning Tools</div>
+      <div class="settings-card">
+        <div class="settings-actions">
+          <button class="btn-ghost" onclick="generateGroceryList()">🛒 AI Grocery List</button>
+          <button class="btn-ghost" onclick="adjustCaloriesFromTrend()">⚖️ Adjust Calories</button>
+          <button class="btn-ghost" onclick="showDeloadRecommendation()">🧘 Deload Check</button>
+          <button class="btn-ghost" onclick="exportProgressReport()">🖨 Progress Report</button>
+          <button class="btn-ghost" onclick="exportEncryptedBackup()">🔐 Encrypted Backup</button>
+        </div>
+        <div id="planning-tools-status" style="font-size:12px;color:var(--muted);margin-top:12px"></div>
+        <div id="saved-grocery-list" style="font-size:12px;line-height:1.5;margin-top:10px"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -1552,7 +1663,7 @@
       <div id="auth-account-info" class="auth-account-info"></div>
       <div class="settings-actions" style="justify-content:center;margin-top:12px">
         <button class="btn-ghost" onclick="cloudSyncNow()">🔄 Sync now</button>
-        <button class="btn-ghost" onclick="closeAuthModal();showPage('settings');setTimeout(()=>document.getElementById('s-account').scrollIntoView({block:'start'}),60)">⚙️ Account settings</button>
+        <button class="btn-ghost" onclick="closeAuthModal();openSettingsTab('integrations',{anchor:'s-account'})">⚙️ Account settings</button>
         <button class="btn-ghost" onclick="cloudSignOut()">↩ Sign out</button>
       </div>
     </div>
