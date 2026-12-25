@@ -845,7 +845,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(counts.reauthWithRedirect, 0);
   });
 
-  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v30, and /auth-bridge.html bypass', () => {
+  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v31, and /auth-bridge.html bypass', () => {
     const bridge = readFileSync(join(ROOT, 'auth-bridge.html'), 'utf8');
     assert.ok(bridge.includes('<script src="./js/firebase-config.js"></script>'), 'auth-bridge.html must reuse ./js/firebase-config.js');
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(bridge), false, 'auth-bridge.html must not hardcode duplicate Firebase API keys');
@@ -866,7 +866,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
 
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
     assert.match(
       sw,
       /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
@@ -3202,7 +3202,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4938,9 +4938,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v30 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v31 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -6192,7 +6192,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v30', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v31', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -6291,9 +6291,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v30
+    // 5. service-worker.js at fitdash-shell-v31
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
   });
 });
 
@@ -6749,7 +6749,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v30, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v31, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6835,13 +6835,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v30
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v31
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
   });
 });
 
@@ -7732,5 +7732,278 @@ describe('Settings 4-Tab Layout, Deep-Link Routing & App Personalization', () =>
     });
     assert.equal(boot.ctx.document.documentElement.dataset.density, 'compact');
     assert.equal(vm.runInContext('activeNutritionTab', boot.ctx), 'builder');
+  });
+});
+
+describe('Nutrition & Dashboard Live UI Preferences Integration', () => {
+  function setupNutritionPrefsSandbox(preSeedStorage = {}) {
+    const els = new Map();
+    const makeRichEl = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      const attrs = new Map();
+      el.checked = false;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.setAttribute = (k, v) => { attrs.set(String(k), String(v)); };
+      el.getAttribute = (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null);
+      el.querySelector = () => null;
+      el.querySelectorAll = () => [];
+      return el;
+    };
+
+    const getEl = (id) => {
+      if (!els.has(id)) els.set(id, makeRichEl(id));
+      return els.get(id);
+    };
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isFavoriteFood() { return false; },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+    });
+    for (const [k, v] of Object.entries(preSeedStorage)) {
+      ctx.localStorage.setItem(k, v);
+    }
+    ctx.document.getElementById = getEl;
+    ctx.document.createElement = (tag) => makeRichEl(tag);
+    ctx.document.querySelector = () => makeRichEl();
+    ctx.document.querySelectorAll = () => [];
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/nutrition-db.js',
+      'js/nutrition.js',
+    ]);
+    return { ctx, getEl };
+  }
+
+  it('updates #nut-summary-text, #dash-nutrition-summary, and #cal-tracker-content across remaining/consumed/percent modes and refreshes live on saveUIPrefs()/resetUIPrefs()', () => {
+    const { ctx, getEl } = setupNutritionPrefsSandbox();
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      userGoals = { calTarget: 2000, proteinTarget: 150, carbTarget: 200, fatTarget: 60 };
+      calorieLog = { '${today}': [{ name: 'Chicken Bowl', calories: 1200, protein: 90, carbs: 110, fat: 30 }] };
+      renderCalorieTracker();
+    `, ctx);
+
+    // 1. Default 'remaining' mode
+    assert.equal(getEl('nut-summary-bar').dataset.calMode, 'remaining');
+    assert.equal(getEl('nut-summary-bar').getAttribute('data-cal-mode'), 'remaining');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>1200</strong> / 2000 kcal'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('800 left'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('P <strong>90</strong>/150g'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('<strong class="dash-nut-eaten">1200</strong>'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('800 kcal left'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('data-cal-mode="remaining"'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('800 kcal left'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('60%'));
+
+    // 2. Live switch to 'consumed' via saveUIPrefs() (without calling renderCalorieTracker manually)
+    ctx.saveUIPrefs({ calorieDisplay: 'consumed' });
+    assert.equal(getEl('nut-summary-bar').dataset.calMode, 'consumed');
+    assert.equal(getEl('nut-summary-bar').getAttribute('data-cal-mode'), 'consumed');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>1200</strong> / 2000 kcal eaten'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('60%'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('P <strong>90</strong>/150g'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('<strong class="dash-nut-eaten">1200</strong>'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('/ 2000 kcal'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('60% of goal'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('data-cal-mode="consumed"'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('/ 2000 kcal eaten'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('60% of goal'));
+
+    // 3. Live switch to 'percent' via saveUIPrefs()
+    ctx.saveUIPrefs({ calorieDisplay: 'percent' });
+    assert.equal(getEl('nut-summary-bar').dataset.calMode, 'percent');
+    assert.equal(getEl('nut-summary-bar').getAttribute('data-cal-mode'), 'percent');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<span class="nut-summary-pct"><strong>60%</strong> of 2000 kcal</span>'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('1200 kcal'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('P <strong>90</strong>/150g'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('<strong class="dash-nut-eaten">60%</strong>'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('1200 / 2000 kcal'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('data-cal-mode="percent"'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('<strong>60%</strong>'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('1200</strong> / 2000 kcal'));
+
+    // 4. Over-target rendering in percent mode + live resetUIPrefs() back to remaining
+    vm.runInContext(`
+      calorieLog['${today}'].push({ name: 'Dinner', calories: 1000, protein: 50, carbs: 90, fat: 35 });
+      renderCalorieTracker();
+    `, ctx);
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('nut-summary-pct is-over'));
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>110%</strong> of 2000 kcal'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('dash-nut-remaining is-over'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('2200 / 2000 kcal'));
+
+    ctx.resetUIPrefs();
+    assert.equal(getEl('nut-summary-bar').dataset.calMode, 'remaining');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('200 over'));
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('200 kcal over'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('data-cal-mode="remaining"'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('200 kcal over'));
+  });
+
+  it('filters pinned micronutrients in renderMicronutrientValues() and renderCalorieTracker() including 0-pinned, 15-pinned, and 1-arg backward compatibility', () => {
+    const { ctx, getEl } = setupNutritionPrefsSandbox();
+    const today = ctx.getLocalDateStr();
+    const sampleMicros = {
+      fiber_g: 22, sodium_mg: 1800, potassium_mg: 3000, calcium_mg: 850, iron_mg: 9,
+      magnesium_mg: 320, zinc_mg: 10, phosphorus_mg: 650, folate_mcg: 360, vitamin_a_mcg: 800,
+      vitamin_c_mg: 85, vitamin_d_mcg: 12, vitamin_e_mg: 14, vitamin_k_mcg: 110, vitamin_b12_mcg: 2.5,
+    };
+
+    // 1. 1-arg renderMicronutrientValues(vals) still returns all 15 unchanged
+    const all15Html = ctx.renderMicronutrientValues(sampleMicros);
+    assert.equal((all15Html.match(/% of daily reference/g) || []).length, 15);
+    assert.ok(all15Html.includes('Fiber') && all15Html.includes('Vitamin B12'));
+
+    // 2. 2-arg renderMicronutrientValues(vals, keysFilter) respects order and ignores invalid/duplicate keys
+    const subsetHtml = ctx.renderMicronutrientValues(sampleMicros, ['vitamin_b12_mcg', 'fiber_g', 'bogus_micro', 'fiber_g']);
+    assert.equal((subsetHtml.match(/% of daily reference/g) || []).length, 2);
+    assert.ok(subsetHtml.indexOf('Vitamin B12') >= 0 && subsetHtml.indexOf('Fiber') > subsetHtml.indexOf('Vitamin B12'));
+
+    // 3. Default 5 pinned micros in #micronutrient-values, remaining 10 inside #nut-micro-all-collapse
+    vm.runInContext(`
+      calorieLog['${today}'] = [{ name: 'Balanced Meal', calories: 600, protein: 45, carbs: 60, fat: 18 }];
+      micronutrientLog['${today}'] = ${JSON.stringify(sampleMicros)};
+      renderCalorieTracker();
+    `, ctx);
+    let trackerHtml = getEl('cal-tracker-content').innerHTML;
+    assert.ok(trackerHtml.includes('id="nut-pin-micros-btn"'));
+    assert.ok(trackerHtml.includes("openSettingsTab('personalize',{anchor:'s-personalize'})"));
+    assert.ok(trackerHtml.includes('id="micronutrient-btn"'));
+
+    const microStart = trackerHtml.indexOf('id="micronutrient-values"');
+    const collapseStart = trackerHtml.indexOf('id="nut-micro-all-collapse"');
+    assert.ok(microStart > 0 && collapseStart > microStart);
+    const pinnedSlice = trackerHtml.slice(microStart, collapseStart);
+    const collapseSlice = trackerHtml.slice(collapseStart);
+
+    assert.equal((pinnedSlice.match(/% of daily reference/g) || []).length, 5);
+    for (const label of ['Fiber', 'Sodium', 'Potassium', 'Iron', 'Vitamin D']) {
+      assert.ok(pinnedSlice.includes(label), `Expected pinned micro ${label} in #micronutrient-values`);
+    }
+    assert.equal(pinnedSlice.includes('Calcium'), false);
+    assert.equal(pinnedSlice.includes('Vitamin B12'), false);
+    assert.ok(collapseSlice.includes('View all 15 micronutrients (+10 more)'));
+    assert.ok(collapseSlice.includes('class="nut-micro-extra-grid"'));
+    assert.equal((collapseSlice.match(/% of daily reference/g) || []).length, 10);
+    assert.ok(collapseSlice.includes('Calcium') && collapseSlice.includes('Vitamin B12'));
+
+    // 4. Live togglePinnedMicro updates pinned vs collapsible counts immediately
+    ctx.togglePinnedMicro('calcium_mg');
+    trackerHtml = getEl('cal-tracker-content').innerHTML;
+    const pinnedSliceAfter = trackerHtml.slice(
+      trackerHtml.indexOf('id="micronutrient-values"'),
+      trackerHtml.indexOf('id="nut-micro-all-collapse"')
+    );
+    assert.equal((pinnedSliceAfter.match(/% of daily reference/g) || []).length, 6);
+    assert.ok(pinnedSliceAfter.includes('Calcium'));
+    assert.ok(trackerHtml.includes('View all 15 micronutrients (+9 more)'));
+
+    // 5. 0-pinned edge case: subtle note + all 15 in #nut-micro-all-collapse
+    ctx.saveUIPrefs({ pinnedMicros: [] });
+    trackerHtml = getEl('cal-tracker-content').innerHTML;
+    const zeroStart = trackerHtml.indexOf('id="micronutrient-values"');
+    const zeroCollapseStart = trackerHtml.indexOf('id="nut-micro-all-collapse"');
+    assert.ok(zeroStart > 0 && zeroCollapseStart > zeroStart);
+    const zeroPinnedSlice = trackerHtml.slice(zeroStart, zeroCollapseStart);
+    const zeroCollapseSlice = trackerHtml.slice(zeroCollapseStart);
+    assert.ok(zeroPinnedSlice.includes('No micronutrients pinned — tap ⚙️ Pin or expand all 15 below.'));
+    assert.equal((zeroPinnedSlice.match(/% of daily reference/g) || []).length, 0);
+    assert.equal((zeroCollapseSlice.match(/% of daily reference/g) || []).length, 15);
+
+    // 6. All 15 pinned edge case: all 15 in #micronutrient-values, no redundant #nut-micro-all-collapse
+    const all15Keys = Object.keys(sampleMicros);
+    ctx.saveUIPrefs({ pinnedMicros: all15Keys });
+    trackerHtml = getEl('cal-tracker-content').innerHTML;
+    assert.equal(trackerHtml.includes('id="nut-micro-all-collapse"'), false);
+    assert.equal((trackerHtml.match(/% of daily reference/g) || []).length, 15);
+  });
+
+  it('honors showQuickPicker in #cal-tracker-content, renders collapsed #nut-quick-foods-collapse, includes #nut-customize-btn in index.html, and fixes compact-density CSS', () => {
+    const { ctx, getEl } = setupNutritionPrefsSandbox();
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      userGoals.cuisinePref = 'both';
+      calorieLog['${today}'] = [];
+      recentFoods = [{ name: 'Boiled Eggs', kcal: 155, protein: 13, carbs: 1, fat: 11, grams: 100, country: 'BD' }];
+      renderCalorieTracker();
+    `, ctx);
+
+    // 1. showQuickPicker: true renders Recent foods directly and Quick food picker collapsed by default
+    const shownHtml = getEl('cal-tracker-content').innerHTML;
+    const recentPos = shownHtml.indexOf('Recent foods');
+    const quickCollapsePos = shownHtml.indexOf('<details id="nut-quick-foods-collapse" class="nut-collapse nut-quick-collapse">');
+    assert.ok(recentPos > 0 && quickCollapsePos > recentPos, 'Recent foods must appear directly above #nut-quick-foods-collapse');
+    assert.ok(shownHtml.includes('Boiled Eggs'));
+    assert.ok(shownHtml.includes('<summary>⚡ Quick food picker ('));
+    assert.ok(shownHtml.includes(') · Tap to log</summary>'));
+    assert.equal(/<details[^>]*id="nut-quick-foods-collapse"[^>]*\bopen\b/.test(shownHtml), false, '#nut-quick-foods-collapse must be collapsed by default');
+    const expectedQuickCount = vm.runInContext('COMMON_FOODS.BD.length + COMMON_FOODS.INT.length', ctx);
+    assert.ok(shownHtml.includes(`(${expectedQuickCount}) · Tap to log`));
+
+    // 2. showQuickPicker: false omits both Recent foods and Quick food picker from #cal-tracker-content
+    ctx.saveUIPrefs({ showQuickPicker: false });
+    const hiddenHtml = getEl('cal-tracker-content').innerHTML;
+    assert.equal(ctx.document.documentElement.dataset.prefQuickPicker, 'off');
+    assert.equal(hiddenHtml.includes('Recent foods'), false);
+    assert.equal(hiddenHtml.includes('nut-quick-foods-collapse'), false);
+    assert.equal(hiddenHtml.includes('addQuickFoodEntryFromButton'), false);
+
+    // 3. index.html wraps Nutrition header controls in .page-head-actions with #nut-customize-btn + .module-ai-btn
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    const nutStart = html.indexOf('<div id="page-nutrition"');
+    const nutSummaryStart = html.indexOf('id="nut-summary-bar"', nutStart);
+    assert.ok(nutStart > 0 && nutSummaryStart > nutStart);
+    const nutHeadSlice = html.slice(nutStart, nutSummaryStart);
+    assert.ok(nutHeadSlice.includes('class="page-head-actions"'));
+    assert.ok(nutHeadSlice.includes('id="nut-customize-btn"'));
+    assert.ok(nutHeadSlice.includes("onclick=\"openSettingsTab('personalize',{anchor:'s-personalize'})\""));
+    assert.ok(nutHeadSlice.includes('class="module-ai-btn"'));
+
+    // 4. css/style.css defines new Nutrition preference styles, mobile 2-col micro grid, fixed compact-density selectors, and zero backdrop-filter
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false);
+    for (const sel of [
+      '.page-head-actions', '.nut-customize-btn', '.nut-micro-actions',
+      '.nut-micro-all-collapse', '.nut-micro-extra-grid', '.nut-quick-collapse',
+      '.nut-summary-pct', '#micronutrient-values',
+    ]) {
+      assert.ok(css.includes(sel), `css/style.css must style ${sel}`);
+    }
+    assert.equal(
+      /\[data-density="compact"\]\s+\.meal-card\s*,|\[data-density="compact"\]\s+\.block-card\s*\{/.test(css),
+      false,
+      'Compact density must not apply padding-top/bottom directly to .meal-card or .block-card'
+    );
+    assert.match(css, /\[data-density="compact"\]\s+\.meal-card-header\s*\{[^}]*padding:\s*10px 13px/);
+    assert.match(css, /\[data-density="compact"\]\s+\.meal-card-body\s*\{[^}]*padding:\s*0 13px 10px/);
+    assert.match(css, /\[data-density="compact"\]\s+\.block-header\s*\{[^}]*padding:\s*11px 14px/);
+    assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?#micronutrient-values,\s*\r?\n\s*\.nut-micro-extra-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
   });
 });

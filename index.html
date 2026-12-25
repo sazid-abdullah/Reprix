@@ -298,7 +298,10 @@
       <div class="page-head-title" style="margin-bottom:4px">Nutrition</div>
       <div style="font-size:13px;color:var(--muted)">Log daily meals offline, explore high-volume recipes, or build custom dishes</div>
     </div>
-    <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Nutrition">✨ Ask AI</button>
+    <div class="page-head-actions">
+      <button type="button" id="nut-customize-btn" class="btn-ghost nut-customize-btn" onclick="openSettingsTab('personalize',{anchor:'s-personalize'})" title="Customize Nutrition layout &amp; pinned nutrients" aria-label="Customize Nutrition">⚙️ Customize</button>
+      <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about Nutrition">✨ Ask AI</button>
+    </div>
   </div>
 
   <div id="nut-summary-bar" class="nut-summary-bar">

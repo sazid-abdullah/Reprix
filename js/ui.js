@@ -346,6 +346,7 @@ function saveUIPrefs(patch) {
   }
   applyUIPrefs(next);
   renderPersonalizeSettings(next);
+  if (typeof renderCalorieTracker === 'function') renderCalorieTracker();
   _setPersonalizeStatus('✓ Preferences saved', 'var(--green)');
   return next;
 }
@@ -357,6 +358,7 @@ function resetUIPrefs() {
   if (typeof save === 'function') save('fitdash_nut_tab', activeNutritionTab);
   applyUIPrefs(next);
   renderPersonalizeSettings(next);
+  if (typeof renderCalorieTracker === 'function') renderCalorieTracker();
   _setPersonalizeStatus('↺ Reset to defaults', 'var(--muted)');
   return next;
 }

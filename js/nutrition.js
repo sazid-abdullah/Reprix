@@ -835,23 +835,77 @@ function _getTodayNutritionTotals() {
   };
 }
 
+const _MICRONUTRIENT_DEFS = [
+  ['Fiber', 'g', 'fiber_g', 25],
+  ['Sodium', 'mg', 'sodium_mg', 2300],
+  ['Potassium', 'mg', 'potassium_mg', 3400],
+  ['Calcium', 'mg', 'calcium_mg', 1000],
+  ['Iron', 'mg', 'iron_mg', 8],
+  ['Magnesium', 'mg', 'magnesium_mg', 400],
+  ['Zinc', 'mg', 'zinc_mg', 11],
+  ['Phosphorus', 'mg', 'phosphorus_mg', 700],
+  ['Folate', 'mcg', 'folate_mcg', 400],
+  ['Vitamin A', 'mcg', 'vitamin_a_mcg', 900],
+  ['Vitamin C', 'mg', 'vitamin_c_mg', 90],
+  ['Vitamin D', 'mcg', 'vitamin_d_mcg', 15],
+  ['Vitamin E', 'mg', 'vitamin_e_mg', 15],
+  ['Vitamin K', 'mcg', 'vitamin_k_mcg', 120],
+  ['Vitamin B12', 'mcg', 'vitamin_b12_mcg', 2.4],
+];
+const _MICRONUTRIENT_DEF_BY_KEY = new Map(_MICRONUTRIENT_DEFS.map(d => [d[2], d]));
+
+function _getNutritionUIPrefs() {
+  if (typeof getUIPrefs === 'function') {
+    const prefs = getUIPrefs();
+    if (prefs && typeof prefs === 'object') return prefs;
+  }
+  return {
+    calorieDisplay: 'remaining',
+    showQuickPicker: true,
+    pinnedMicros: ['fiber_g', 'sodium_mg', 'potassium_mg', 'iron_mg', 'vitamin_d_mcg'],
+  };
+}
+
 function renderNutritionSummary() {
   const el = document.getElementById('nut-summary-text');
   if (!el) return;
   const s = _getTodayNutritionTotals();
-  const remainHtml = s.isOver
-    ? `<span class="nut-summary-rem is-over">${escapeHtml(String(s.overCals))} over</span>`
-    : `<span class="nut-summary-rem">${escapeHtml(String(s.remainingCals))} left</span>`;
+  const prefs = _getNutritionUIPrefs();
+  const calMode = (prefs.calorieDisplay === 'consumed' || prefs.calorieDisplay === 'percent')
+    ? prefs.calorieDisplay
+    : 'remaining';
+  const bar = document.getElementById('nut-summary-bar');
+  if (bar) {
+    if (bar.dataset) bar.dataset.calMode = calMode;
+    if (typeof bar.setAttribute === 'function') bar.setAttribute('data-cal-mode', calMode);
+  }
   const proteinHtml = s.proteinTarget
     ? `P <strong>${escapeHtml(String(s.totalP))}</strong>/${escapeHtml(String(s.proteinTarget))}g`
     : `P <strong>${escapeHtml(String(s.totalP))}g</strong>`;
-  el.innerHTML = `<span class="nut-summary-kcal"><strong>${escapeHtml(String(s.totalCals))}</strong> / ${escapeHtml(String(s.target))} kcal</span><span class="nut-summary-sep">·</span>${remainHtml}<span class="nut-summary-sep">·</span><span class="nut-summary-pro">${proteinHtml}</span>`;
+  const pctStatusCls = s.isOver ? ' is-over' : '';
+
+  if (calMode === 'consumed') {
+    el.innerHTML = `<span class="nut-summary-kcal"><strong>${escapeHtml(String(s.totalCals))}</strong> / ${escapeHtml(String(s.target))} kcal eaten</span><span class="nut-summary-sep">·</span><span class="nut-summary-pct${pctStatusCls}">${escapeHtml(String(s.rawPct))}%</span><span class="nut-summary-sep">·</span><span class="nut-summary-pro">${proteinHtml}</span>`;
+  } else if (calMode === 'percent') {
+    el.innerHTML = `<span class="nut-summary-pct${pctStatusCls}"><strong>${escapeHtml(String(s.rawPct))}%</strong> of ${escapeHtml(String(s.target))} kcal</span><span class="nut-summary-sep">·</span><span class="nut-summary-kcal">${escapeHtml(String(s.totalCals))} kcal</span><span class="nut-summary-sep">·</span><span class="nut-summary-pro">${proteinHtml}</span>`;
+  } else {
+    const remainHtml = s.isOver
+      ? `<span class="nut-summary-rem is-over">${escapeHtml(String(s.overCals))} over</span>`
+      : `<span class="nut-summary-rem">${escapeHtml(String(s.remainingCals))} left</span>`;
+    el.innerHTML = `<span class="nut-summary-kcal"><strong>${escapeHtml(String(s.totalCals))}</strong> / ${escapeHtml(String(s.target))} kcal</span><span class="nut-summary-sep">·</span>${remainHtml}<span class="nut-summary-sep">·</span><span class="nut-summary-pro">${proteinHtml}</span>`;
+  }
 }
 
 function renderDashboardNutritionSummary() {
   const el = document.getElementById('dash-nutrition-summary');
   if (!el) return;
   const s = _getTodayNutritionTotals();
+  const prefs = _getNutritionUIPrefs();
+  const calMode = (prefs.calorieDisplay === 'consumed' || prefs.calorieDisplay === 'percent')
+    ? prefs.calorieDisplay
+    : 'remaining';
+  if (el.dataset) el.dataset.calMode = calMode;
+  if (typeof el.setAttribute === 'function') el.setAttribute('data-cal-mode', calMode);
   const isClose = !s.isOver && s.rawPct > 80;
   const statusCls = s.isOver ? ' is-over' : (isClose ? ' is-close' : '');
   const barColor = s.rawPct > 100 ? 'var(--red)' : s.rawPct > 80 ? 'var(--yellow)' : 'var(--green)';
@@ -865,13 +919,32 @@ function renderDashboardNutritionSummary() {
     ? `${s.entries.length} item${s.entries.length === 1 ? '' : 's'} logged`
     : 'Nothing logged yet today';
 
-  el.innerHTML = `
-    <div class="dash-nut-head">
+  let headHtml;
+  if (calMode === 'consumed') {
+    headHtml = `
       <div class="dash-nut-kcal">
         <strong class="dash-nut-eaten">${escapeHtml(String(s.totalCals))}</strong>
         <span class="dash-nut-target">/ ${escapeHtml(String(s.target))} kcal</span>
       </div>
-      <span class="dash-nut-remaining${statusCls}">${escapeHtml(remainText)}</span>
+      <span class="dash-nut-remaining${statusCls}">${escapeHtml(String(s.rawPct))}% of goal</span>`;
+  } else if (calMode === 'percent') {
+    headHtml = `
+      <div class="dash-nut-kcal">
+        <strong class="dash-nut-eaten">${escapeHtml(String(s.rawPct))}%</strong>
+        <span class="dash-nut-target">of daily target</span>
+      </div>
+      <span class="dash-nut-remaining${statusCls}">${escapeHtml(String(s.totalCals))} / ${escapeHtml(String(s.target))} kcal</span>`;
+  } else {
+    headHtml = `
+      <div class="dash-nut-kcal">
+        <strong class="dash-nut-eaten">${escapeHtml(String(s.totalCals))}</strong>
+        <span class="dash-nut-target">/ ${escapeHtml(String(s.target))} kcal</span>
+      </div>
+      <span class="dash-nut-remaining${statusCls}">${escapeHtml(remainText)}</span>`;
+  }
+
+  el.innerHTML = `
+    <div class="dash-nut-head">${headHtml}
     </div>
     <div class="dash-nut-bar cardio-bar" role="progressbar" aria-valuenow="${escapeHtml(String(s.barPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Daily calorie progress">
       <div class="dash-nut-fill cardio-fill${statusCls}" style="width:${escapeHtml(String(s.barPct))}%;background:${barColor}"></div>
@@ -913,13 +986,39 @@ function renderCalorieTracker() {
   const barPct = Math.min(100, rawPct);
   const barColor = rawPct > 100 ? 'var(--red)' : rawPct > 80 ? 'var(--yellow)' : 'var(--green)';
 
+  const prefs = _getNutritionUIPrefs();
+  const calMode = (prefs.calorieDisplay === 'consumed' || prefs.calorieDisplay === 'percent')
+    ? prefs.calorieDisplay
+    : 'remaining';
+  const diff = (Number(target) || 0) - totalCals;
+  const isOver = diff < 0;
+  const remainingCals = Math.round(Math.max(0, diff));
+  const overCals = isOver ? Math.round(Math.abs(diff)) : 0;
+  const pctStatusCls = isOver ? ' is-over' : '';
+
+  let progressHeadHtml;
+  if (calMode === 'consumed') {
+    progressHeadHtml = `
+      <span><strong style="color:var(--text)">${escapeHtml(String(totalCals))}</strong> <span style="color:var(--muted)">/ ${escapeHtml(String(target))} kcal eaten</span></span>
+      <span class="nut-summary-pct${pctStatusCls}">${escapeHtml(String(rawPct))}% of goal</span>`;
+  } else if (calMode === 'percent') {
+    progressHeadHtml = `
+      <span class="nut-summary-pct${pctStatusCls}"><strong>${escapeHtml(String(rawPct))}%</strong> <span style="color:var(--muted)">of daily target</span></span>
+      <span style="color:var(--muted)"><strong style="color:var(--text)">${escapeHtml(String(totalCals))}</strong> / ${escapeHtml(String(target))} kcal</span>`;
+  } else {
+    const remainBadge = isOver
+      ? `<span class="nut-summary-rem is-over">${escapeHtml(String(overCals))} kcal over</span>`
+      : `<span class="nut-summary-rem">${escapeHtml(String(remainingCals))} kcal left</span>`;
+    progressHeadHtml = `
+      <span><strong style="color:var(--text)">${escapeHtml(String(totalCals))}</strong> <span style="color:var(--muted)">/ ${escapeHtml(String(target))} kcal</span></span>
+      <span>${remainBadge} <span style="color:var(--muted)">· ${escapeHtml(String(rawPct))}%</span></span>`;
+  }
+
   let html = '';
 
   // Progress bar
-  html += `<div style="margin-bottom:16px">
-    <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:6px">
-      <span><strong style="color:var(--text)">${totalCals}</strong> <span style="color:var(--muted)">/ ${target} cal</span></span>
-      <span style="color:var(--muted)">${rawPct}%</span>
+  html += `<div data-cal-mode="${escapeHtml(calMode)}" style="margin-bottom:16px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:6px">${progressHeadHtml}
     </div>
     <div class="cardio-bar"><div class="cardio-fill" style="width:${barPct}%;background:${barColor}"></div></div>
     <div class="cal-macro-pills" style="margin-top:8px;justify-content:center">
@@ -937,23 +1036,54 @@ function renderCalorieTracker() {
 
   const micronutrients = micronutrientLog[today];
   const loggedMicros = !micronutrients ? _sumLoggedEntryMicros(entries) : { micros: null, count: 0 };
-  const microBodyHtml = micronutrients
-    ? renderMicronutrientValues(micronutrients)
-    : (loggedMicros.count > 0 && loggedMicros.micros
-      ? `<div style="grid-column:1/-1;font-size:11px;color:var(--muted);padding:2px 0">Tracked from ${loggedMicros.count} logged food(s) — tap Estimate micros for full AI coverage</div>${renderMicronutrientValues(loggedMicros.micros)}`
-      : '<div style="grid-column:1/-1;font-size:12px;color:var(--muted);padding:8px 0">Add food first, then estimate fiber, sodium, potassium, calcium, iron, and vitamins.</div>');
+  const activeMicros = micronutrients || (loggedMicros.count > 0 && loggedMicros.micros ? loggedMicros.micros : null);
+  let microBodyHtml = '';
+  let microExtraCollapseHtml = '';
+  if (activeMicros) {
+    const trackedNote = (!micronutrients && loggedMicros.count > 0)
+      ? `<div style="grid-column:1/-1;font-size:11px;color:var(--muted);padding:2px 0">Tracked from ${loggedMicros.count} logged food(s) — tap Estimate micros for full AI coverage</div>`
+      : '';
+    const allMicroKeys = _MICRONUTRIENT_DEFS.map(d => d[2]);
+    const rawPinned = Array.isArray(prefs.pinnedMicros) ? prefs.pinnedMicros : [];
+    const pinnedSet = new Set();
+    const pinnedKeys = [];
+    for (const k of rawPinned) {
+      if (typeof k === 'string' && _MICRONUTRIENT_DEF_BY_KEY.has(k) && !pinnedSet.has(k)) {
+        pinnedSet.add(k);
+        pinnedKeys.push(k);
+      }
+    }
+    const otherKeys = allMicroKeys.filter(k => !pinnedSet.has(k));
+
+    if (pinnedKeys.length > 0 && otherKeys.length > 0) {
+      microBodyHtml = `${trackedNote}${renderMicronutrientValues(activeMicros, pinnedKeys)}`;
+      microExtraCollapseHtml = `<details id="nut-micro-all-collapse" class="nut-collapse nut-micro-all-collapse"><summary>View all 15 micronutrients (+${otherKeys.length} more)</summary><div class="nut-collapse-body"><div class="nut-micro-extra-grid">${renderMicronutrientValues(activeMicros, otherKeys)}</div></div></details>`;
+    } else if (pinnedKeys.length === 0) {
+      microBodyHtml = `${trackedNote}<div style="grid-column:1/-1;font-size:12px;color:var(--muted);padding:6px 0">No micronutrients pinned — tap ⚙️ Pin or expand all 15 below.</div>`;
+      microExtraCollapseHtml = `<details id="nut-micro-all-collapse" class="nut-collapse nut-micro-all-collapse"><summary>View all 15 micronutrients</summary><div class="nut-collapse-body"><div class="nut-micro-extra-grid">${renderMicronutrientValues(activeMicros, allMicroKeys)}</div></div></details>`;
+    } else {
+      microBodyHtml = `${trackedNote}${renderMicronutrientValues(activeMicros, pinnedKeys)}`;
+      microExtraCollapseHtml = '';
+    }
+  } else {
+    microBodyHtml = '<div style="grid-column:1/-1;font-size:12px;color:var(--muted);padding:8px 0">Add food first, then estimate fiber, sodium, potassium, calcium, iron, and vitamins.</div>';
+  }
   html += `<div style="border-top:1px solid var(--border);padding-top:14px;margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <div>
         <div style="font-size:13px;font-weight:700">Micronutrients</div>
         <div style="font-size:11px;color:var(--muted)">AI estimates from today's logged foods</div>
       </div>
-      <button class="btn-ghost" id="micronutrient-btn" onclick="estimateDailyMicronutrients()" style="font-size:11px">🤖 Estimate micros</button>
+      <div class="nut-micro-actions">
+        <button type="button" class="btn-ghost nut-pin-micros-btn" id="nut-pin-micros-btn" onclick="openSettingsTab('personalize',{anchor:'s-personalize'})" title="Choose pinned micronutrients" aria-label="Pin micronutrients">⚙️ Pin</button>
+        <button type="button" class="btn-ghost" id="micronutrient-btn" onclick="estimateDailyMicronutrients()" style="font-size:11px">🤖 Estimate micros</button>
+      </div>
     </div>
     <div id="micronutrient-status" style="font-size:11px;color:var(--muted);margin-top:8px"></div>
-    <div id="micronutrient-values" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px">
+    <div id="micronutrient-values">
       ${microBodyHtml}
     </div>
+    ${microExtraCollapseHtml}
   </div>`;
 
   // Quick food picker
@@ -963,32 +1093,28 @@ function renderCalorieTracker() {
   else if(cuisinePref === 'international' || cuisinePref === 'intl' || cuisinePref === 'int') quickOptions = COMMON_FOODS.INT;
   else quickOptions = [...COMMON_FOODS.BD, ...COMMON_FOODS.INT];
 
-  if(recentFoods.length) {
-    html += `<div style="margin-bottom:12px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span style="font-size:13px;font-weight:700">Recent foods</span>
-        <button class="btn-ghost" style="font-size:11px;padding:6px 10px;color:var(--muted)" onclick="clearRecentFoods()">Clear recent</button>
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px">${recentFoods.map(item => `
-        <div class="recent-food-pill" style="display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:8px 10px;">
-          <button class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
-          <button class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" data-name="${escapeHtml(item.name)}" onclick="removeRecentFood(this.dataset.name);event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood(this.dataset.name); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
-        </div>`).join('')}</div>
-    </div>`;
-  }
-  if(quickOptions.length) {
-    const quickLabel = cuisinePref === 'bangladeshi' || cuisinePref === 'bd'
-      ? 'Bangladeshi quick foods'
-      : cuisinePref.startsWith('int')
-      ? 'International quick foods'
-      : 'Quick food picker';
-    html += `<div style="margin-bottom:16px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <span style="font-size:13px;font-weight:700">${quickLabel}</span>
-        <span style="font-size:11px;color:var(--muted)">Tap to log instantly</span>
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div>
-    </div>`;
+  if(prefs.showQuickPicker !== false) {
+    if(recentFoods.length) {
+      html += `<div style="margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span style="font-size:13px;font-weight:700">Recent foods</span>
+          <button class="btn-ghost" style="font-size:11px;padding:6px 10px;color:var(--muted)" onclick="clearRecentFoods()">Clear recent</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">${recentFoods.map(item => `
+          <div class="recent-food-pill" style="display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:8px 10px;">
+            <button class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
+            <button class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" data-name="${escapeHtml(item.name)}" onclick="removeRecentFood(this.dataset.name);event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood(this.dataset.name); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
+          </div>`).join('')}</div>
+      </div>`;
+    }
+    if(quickOptions.length) {
+      const quickLabel = cuisinePref === 'bangladeshi' || cuisinePref === 'bd'
+        ? 'Bangladeshi quick foods'
+        : cuisinePref.startsWith('int')
+        ? 'International quick foods'
+        : 'Quick food picker';
+      html += `<details id="nut-quick-foods-collapse" class="nut-collapse nut-quick-collapse"><summary>⚡ ${escapeHtml(quickLabel)} (${quickOptions.length}) · Tap to log</summary><div class="nut-collapse-body"><div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div></div></details>`;
+    }
   }
 
   // Entry list
@@ -1030,27 +1156,24 @@ function renderMacroTargetBar(label, total, target, color) {
   </div>`;
 }
 
-function renderMicronutrientValues(values) {
+function renderMicronutrientValues(values, keysFilter) {
   const safeValues = (values && typeof values === 'object') ? values : {};
-  const targets = {
-    fiber_g:25, sodium_mg:2300, potassium_mg:3400, calcium_mg:1000, iron_mg:8,
-    magnesium_mg:400, zinc_mg:11, phosphorus_mg:700, folate_mcg:400, vitamin_a_mcg:900,
-    vitamin_c_mg:90, vitamin_d_mcg:15, vitamin_e_mg:15, vitamin_k_mcg:120, vitamin_b12_mcg:2.4
-  };
-  const items = [
-    ['Fiber', safeValues.fiber_g, 'g', 'fiber_g'], ['Sodium', safeValues.sodium_mg, 'mg', 'sodium_mg'],
-    ['Potassium', safeValues.potassium_mg, 'mg', 'potassium_mg'], ['Calcium', safeValues.calcium_mg, 'mg', 'calcium_mg'],
-    ['Iron', safeValues.iron_mg, 'mg', 'iron_mg'], ['Magnesium', safeValues.magnesium_mg, 'mg', 'magnesium_mg'],
-    ['Zinc', safeValues.zinc_mg, 'mg', 'zinc_mg'], ['Phosphorus', safeValues.phosphorus_mg, 'mg', 'phosphorus_mg'],
-    ['Folate', safeValues.folate_mcg, 'mcg', 'folate_mcg'], ['Vitamin A', safeValues.vitamin_a_mcg, 'mcg', 'vitamin_a_mcg'],
-    ['Vitamin C', safeValues.vitamin_c_mg, 'mg', 'vitamin_c_mg'], ['Vitamin D', safeValues.vitamin_d_mcg, 'mcg', 'vitamin_d_mcg'],
-    ['Vitamin E', safeValues.vitamin_e_mg, 'mg', 'vitamin_e_mg'], ['Vitamin K', safeValues.vitamin_k_mcg, 'mcg', 'vitamin_k_mcg'],
-    ['Vitamin B12', safeValues.vitamin_b12_mcg, 'mcg', 'vitamin_b12_mcg']
-  ];
-  return items.map(([label, value, unit, key]) => {
-    const rawNum = Number(value);
+  let defs;
+  if (Array.isArray(keysFilter)) {
+    const seen = new Set();
+    defs = [];
+    for (const k of keysFilter) {
+      if (typeof k === 'string' && _MICRONUTRIENT_DEF_BY_KEY.has(k) && !seen.has(k)) {
+        seen.add(k);
+        defs.push(_MICRONUTRIENT_DEF_BY_KEY.get(k));
+      }
+    }
+  } else {
+    defs = _MICRONUTRIENT_DEFS;
+  }
+  return defs.map(([label, unit, key, target]) => {
+    const rawNum = Number(safeValues[key]);
     const num = (Number.isFinite(rawNum) && rawNum >= 0) ? rawNum : 0;
-    const target = targets[key];
     const pct = target ? Math.round(num / target * 100) : 0;
     const color = key === 'sodium_mg'
       ? (pct > 100 ? 'var(--red)' : pct > 80 ? 'var(--yellow)' : 'var(--green)')
@@ -1097,7 +1220,7 @@ async function estimateDailyMicronutrients() {
     const jsonMatch = response.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || response.match(/(\{[\s\S]*\})/);
     if(!jsonMatch) throw new Error('AI response did not contain JSON.');
     const parsed = JSON.parse(jsonMatch[1].trim());
-    const keys = ['fiber_g','sodium_mg','potassium_mg','calcium_mg','iron_mg','magnesium_mg','zinc_mg','phosphorus_mg','folate_mcg','vitamin_a_mcg','vitamin_c_mg','vitamin_d_mcg','vitamin_e_mg','vitamin_k_mcg','vitamin_b12_mcg'];
+    const keys = _MICRONUTRIENT_DEFS.map(d => d[2]);
     let validCount = 0;
     const normalized = {};
     keys.forEach(key => {
@@ -1113,14 +1236,26 @@ async function estimateDailyMicronutrients() {
     if(validCount < 8) throw new Error('Incomplete micronutrient data returned.');
     micronutrientLog[today] = normalized;
     save('fitdash_micronutrient_log', micronutrientLog);
-    values.innerHTML = renderMicronutrientValues(micronutrientLog[today]);
-    status.textContent = 'Estimated from today\'s logged foods. Values are approximate.';
-    status.style.color = 'var(--green)';
+    if (document.getElementById('cal-tracker-content')) {
+      renderCalorieTracker();
+    } else if (values) {
+      values.innerHTML = renderMicronutrientValues(micronutrientLog[today]);
+    }
+    const freshStatus = document.getElementById('micronutrient-status') || status;
+    if (freshStatus) {
+      freshStatus.textContent = 'Estimated from today\'s logged foods. Values are approximate.';
+      if (freshStatus.style) freshStatus.style.color = 'var(--green)';
+    }
   } catch(err) {
-    status.textContent = `Micronutrient estimate failed: ${err.message.slice(0,120)}`;
-    status.style.color = 'var(--red)';
+    const freshStatus = document.getElementById('micronutrient-status') || status;
+    if (freshStatus) {
+      freshStatus.textContent = `Micronutrient estimate failed: ${err.message.slice(0,120)}`;
+      if (freshStatus.style) freshStatus.style.color = 'var(--red)';
+    }
   } finally {
-    button.disabled = false;
+    const freshBtn = document.getElementById('micronutrient-btn');
+    if (freshBtn) freshBtn.disabled = false;
+    if (button) button.disabled = false;
   }
 }
 
