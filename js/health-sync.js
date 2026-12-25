@@ -7,6 +7,7 @@ const HEALTH_READ_TYPES = ['steps', 'calories', 'workouts', 'sleep', 'weight', '
 const HEALTH_SYNC_WINDOW_DAYS = 30;
 const HEALTH_AUTO_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
 const HEALTH_MAX_WORKOUT_PAGES = 5;
+const MAX_HEALTH_CARDIO_LOG = 500;
 
 const HEALTH_NON_CARDIO_TYPES = new Set([
   'strengthTraining',
@@ -372,7 +373,11 @@ function mergeHealthWorkouts(existingLog, workouts, currentWeekKey) {
     return (Number(b.id) || 0) - (Number(a.id) || 0);
   });
 
-  return { cardioLog: baseLog, addedCount, addedThisWeekMins };
+  const cappedLog = baseLog.length > MAX_HEALTH_CARDIO_LOG
+    ? baseLog.slice(0, MAX_HEALTH_CARDIO_LOG)
+    : baseLog;
+
+  return { cardioLog: cappedLog, addedCount, addedThisWeekMins };
 }
 
 function _sleepQualityForHours(hours) {
@@ -761,7 +766,7 @@ async function syncHealthConnect({ force = false } = {}) {
         const mergedWo = mergeHealthWorkouts(cardioLog, allWorkouts, curWeek);
         counts.workoutsAdded = mergedWo.addedCount;
         counts.workoutsThisWeekMins = mergedWo.addedThisWeekMins;
-        if (mergedWo.addedCount > 0) {
+        if (mergedWo.addedCount > 0 || mergedWo.cardioLog.length !== (Array.isArray(cardioLog) ? cardioLog.length : 0)) {
           cardioLog = mergedWo.cardioLog;
           save('fitdash_cardio_log', cardioLog);
         }

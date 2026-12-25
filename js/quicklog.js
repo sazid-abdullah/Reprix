@@ -2,6 +2,38 @@
 let favoriteFoods = safeLoad('fitdash_fav_foods', []);
 if(!Array.isArray(favoriteFoods)) favoriteFoods = [];
 let qlActiveExercise = null;
+let _qlSetSeq = 0;
+
+function _cloneQuickFoodMicros(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let hasVal = false;
+  for (const [k, v] of Object.entries(raw)) {
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 0) {
+      out[k] = n;
+      hasVal = true;
+    }
+  }
+  return hasVal ? out : null;
+}
+
+function _resolveQuickFoodMicros(button) {
+  if (!button || !button.dataset) return null;
+  if (button.dataset.micros) {
+    try {
+      const parsed = JSON.parse(button.dataset.micros);
+      const cloned = _cloneQuickFoodMicros(parsed);
+      if (cloned) return cloned;
+    } catch (_) {}
+  }
+  const name = button.dataset.name;
+  if (name && Array.isArray(favoriteFoods)) {
+    const fav = favoriteFoods.find(f => f && f.name === name);
+    if (fav && fav.micros) return _cloneQuickFoodMicros(fav.micros);
+  }
+  return null;
+}
 
 const QL_LOOKBACK_DAYS = 30;
 const QL_MAX_FOODS = 8;
@@ -21,8 +53,18 @@ function toggleFavoriteFoodFromEntry(idx) {
   if(isFavoriteFood(entry.name)) {
     favoriteFoods = favoriteFoods.filter(f => f.name !== entry.name);
   } else {
-    favoriteFoods.push({ name: entry.name, kcal: entry.calories, protein: entry.protein, carbs: entry.carbs,
-                         fat: entry.fat, grams: entry.grams, country: entry.country || 'INT' });
+    const fav = {
+      name: entry.name,
+      kcal: entry.calories,
+      protein: entry.protein,
+      carbs: entry.carbs,
+      fat: entry.fat,
+      grams: entry.grams,
+      country: entry.country || 'INT',
+    };
+    const micros = _cloneQuickFoodMicros(entry.micros);
+    if (micros) fav.micros = micros;
+    favoriteFoods.push(fav);
   }
   save('fitdash_fav_foods', favoriteFoods);
   renderCalorieTracker();
@@ -49,7 +91,17 @@ function getQuickFoods() {
         const key = trimmed.toLowerCase();
         if(!counts[key]) counts[key] = { n: 0, item: null };
         counts[key].n++;
-        counts[key].item = { name: trimmed, kcal: e.calories, protein: e.protein, carbs: e.carbs, fat: e.fat, grams: e.grams, country: e.country || 'INT' };
+        const eMicros = _cloneQuickFoodMicros(e.micros);
+        counts[key].item = {
+          name: trimmed,
+          kcal: e.calories,
+          protein: e.protein,
+          carbs: e.carbs,
+          fat: e.fat,
+          grams: e.grams,
+          country: e.country || 'INT',
+          ...(eMicros ? { micros: eMicros } : {}),
+        };
       });
     });
   const frequent = Object.values(counts)
@@ -76,7 +128,9 @@ function getQuickExercises() {
 }
 
 function qlFoodButton(item) {
-  const attrs = `data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal||0}" data-protein="${item.protein||0}" data-carbs="${item.carbs||0}" data-fat="${item.fat||0}" data-grams="${item.grams||0}" data-country="${escapeHtml(item.country||'INT')}"`;
+  const micros = _cloneQuickFoodMicros(item.micros);
+  const microAttr = micros ? ` data-micros="${escapeHtml(JSON.stringify(micros))}"` : '';
+  const attrs = `data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal||0}" data-protein="${item.protein||0}" data-carbs="${item.carbs||0}" data-fat="${item.fat||0}" data-grams="${item.grams||0}" data-country="${escapeHtml(item.country||'INT')}"${microAttr}`;
   return `<span class="ql-pill-wrap"><button class="pill-btn" onclick="quickLogFood(this)" ${attrs} aria-label="Log ${escapeHtml(item.name)}, ${item.kcal||0} calories">${item.pinned ? '★ ' : ''}${escapeHtml(item.name)} · ${item.kcal||0}</button>${item.pinned ? `<button class="del-btn del-btn-sm" onclick="unpinFavoriteFood(this.dataset.name)" data-name="${escapeHtml(item.name)}" title="Unpin" aria-label="Unpin ${escapeHtml(item.name)}">×</button>` : ''}</span>`;
 }
 
@@ -233,7 +287,20 @@ function quickLogSleepLikeLast() {
 }
 
 function quickLogFood(button) {
-  const result = addQuickFoodEntryFromButton(button);
+  const micros = _resolveQuickFoodMicros(button);
+  const result = (micros && typeof addFoodEntry === 'function')
+    ? addFoodEntry(
+        button.dataset.name,
+        Number(button.dataset.grams) || 0,
+        Number(button.dataset.kcal) || 0,
+        Number(button.dataset.protein) || 0,
+        Number(button.dataset.carbs) || 0,
+        Number(button.dataset.fat) || 0,
+        'quick',
+        button.dataset.country || 'INT',
+        { micros }
+      )
+    : addQuickFoodEntryFromButton(button);
   if(!result) return;
   const { date, entry } = result;
   showUndoToast(`Logged ${button.dataset.name}`, () => {
@@ -299,7 +366,11 @@ function quickLogSet() {
   const priorBest = getExerciseBests()[name];
   const wasChecked = checklist.workout;
   const { session, created } = getTodayQuickSession();
-  const key = `Q-${Date.now()}`;
+  const nowTs = Date.now();
+  let key = `Q-${nowTs}-${++_qlSetSeq}`;
+  while (session.exercises[key]) {
+    key = `Q-${nowTs}-${++_qlSetSeq}`;
+  }
   session.exercises[key] = { weight, reps, exName: name, setLabel: 'Quick set' };
   session.setsCompleted = Object.keys(session.exercises).length;
   session.volumeKg = Math.round(Object.values(session.exercises).reduce((sum, e) => sum + (e.weight || 0) * (e.reps || 0), 0));

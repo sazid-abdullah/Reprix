@@ -261,7 +261,24 @@ function showSystemNotification(title, body, data) {
 const REMINDER_ACTIONS = {
   workout: { label: 'Start workout', run: () => showPage('training') },
   water:   { label: '+250 ml', run: () => (typeof quickAddWater === 'function' ? quickAddWater(250) : addWater(250)) },
-  meal:    { label: 'Log food', run: () => { showPage('dashboard'); setTimeout(() => qlScrollTo('food-name-input'), 150); } },
+  meal:    {
+    label: 'Log food',
+    run: () => {
+      if (typeof openNutritionTab === 'function') openNutritionTab('log', { focusInput: true });
+      else if (typeof showPage === 'function') showPage('nutrition');
+      setTimeout(() => {
+        if (typeof qlScrollTo === 'function') {
+          qlScrollTo('food-name-input');
+        } else {
+          const target = document.getElementById('food-name-input');
+          if (target) {
+            if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            if (typeof target.focus === 'function') { try { target.focus(); } catch (_) {} }
+          }
+        }
+      }, 150);
+    },
+  },
   weighin: { label: 'Log weight', run: () => { showPage('dashboard'); setTimeout(() => qlScrollTo('ql-weight'), 150); } },
   sleep:   { label: 'Got it', run: () => {} },
 };

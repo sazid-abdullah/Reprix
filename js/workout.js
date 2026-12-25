@@ -2324,15 +2324,20 @@ function openExerciseLibraryModal() {
   renderExerciseLibraryList();
 
   if(typeof hydrateExerciseDbFromIDB === 'function' && typeof getExerciseDbStatus === 'function' && !getExerciseDbStatus().hydrated) {
-    hydrateExerciseDbFromIDB().then(() => {
+    Promise.resolve(hydrateExerciseDbFromIDB()).then(() => {
       if(_isExerciseLibraryModalOpen()) {
         _exlibRefreshHeader();
         renderExerciseLibraryList();
+        _maybeAutoSyncExerciseLibrary();
       }
-    }).catch(() => {});
+    }).catch(() => {
+      if(_isExerciseLibraryModalOpen()) {
+        _maybeAutoSyncExerciseLibrary();
+      }
+    });
+  } else {
+    _maybeAutoSyncExerciseLibrary();
   }
-
-  _maybeAutoSyncExerciseLibrary();
 
   const searchEl = document.getElementById('exlib-search');
   if(searchEl && typeof searchEl.focus === 'function') {

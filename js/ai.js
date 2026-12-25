@@ -647,38 +647,168 @@ function _stripAIMarkersForDisplay(text) {
 }
 
 function formatAIResponse(text) {
-  // Convert markdown-style formatting to HTML after stripping raw Reprix marker blocks
-  let html = escapeHtml(_stripAIMarkersForDisplay(text));
-  // Bold
-  html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-  // Links (http/https only)
-  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:var(--blue)">$1</a>');
-  // Inline code
-  html = html.replace(/`([^`]+)`/g, '<code style="background:var(--card2);padding:1px 5px;border-radius:3px;font-size:12px">$1</code>');
-  // Tables: detect lines with | separators
-  const lines = html.split('\n');
+  // Convert markdown-style formatting to HTML strictly AFTER escaping raw text (XSS-safe)
+  const escaped = escapeHtml(_stripAIMarkersForDisplay(text));
+
+  const formatEmphasis = str => {
+    let s = str;
+    // Bold + italic (***text***)
+    s = s.replace(/\*\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*\*/g, '<strong><em>$1</em></strong>');
+    // Bold (**text**)
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    // Italic (*text*), avoiding ** and mid-word/spaced asterisks (e.g. 2*3*4, foo*bar*baz, 2 * 3)
+    s = s.replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])/g, '$1<em>$2</em>');
+    return s;
+  };
+
+  const formatInline = str => {
+    const codeTokens = [];
+    const linkTokens = [];
+    // Protect inline code spans first so markdown syntax inside code is untouched
+    let out = str.replace(/`([^`]+)`/g, (_m, code) => {
+      const idx = codeTokens.length;
+      codeTokens.push(`<code style="background:var(--card2);padding:1px 5px;border-radius:3px;font-size:12px">${code}</code>`);
+      return `<CODE_TOK_${idx}>`;
+    });
+    // Protect links (http/https only) so URLs are never altered by emphasis formatting
+    out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+      const idx = linkTokens.length;
+      linkTokens.push({ label, url });
+      return `<LINK_TOK_${idx}>`;
+    });
+    out = formatEmphasis(out);
+    out = out.replace(/<LINK_TOK_(\d+)>/g, (_m, idx) => {
+      const item = linkTokens[Number(idx)];
+      return `<a href="${item.url}" target="_blank" rel="noopener noreferrer" style="color:var(--blue)">${formatEmphasis(item.label)}</a>`;
+    });
+    out = out.replace(/<CODE_TOK_(\d+)>/g, (_m, idx) => codeTokens[Number(idx)]);
+    return out;
+  };
+
+  const lines = escaped.replace(/\r\n?/g, '\n').split('\n');
+  const blocks = [];
   let inTable = false;
   let tableHtml = '';
-  const processed = [];
+  let listType = null;
+  let listItems = [];
+  let quoteLines = [];
+
+  const flushTable = () => {
+    if(!inTable) return;
+    if(tableHtml !== '<table>') {
+      blocks.push({ isBlock: true, html: tableHtml + '</table>' });
+    }
+    inTable = false;
+    tableHtml = '';
+  };
+  const flushList = () => {
+    if(!listType) return;
+    blocks.push({ isBlock: true, html: `<${listType} class="chat-md-list">${listItems.join('')}</${listType}>` });
+    listType = null;
+    listItems = [];
+  };
+  const flushQuote = () => {
+    if(!quoteLines.length) return;
+    blocks.push({ isBlock: true, html: `<blockquote class="chat-md-quote">${quoteLines.join('<br>')}</blockquote>` });
+    quoteLines = [];
+  };
+  const flushAll = () => {
+    flushTable();
+    flushList();
+    flushQuote();
+  };
+
   for(let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
-    if(line.startsWith('|') && line.endsWith('|')) {
+
+    // Pipe tables
+    if(line.length > 1 && line.startsWith('|') && line.endsWith('|')) {
+      flushList();
+      flushQuote();
       if(!inTable) { inTable = true; tableHtml = '<table>'; }
       const isSep = /^\|[\s\-:|]+\|$/.test(line);
       if(isSep) continue;
       const cells = line.split('|').filter(c => c.trim() !== '');
       const tag = !tableHtml.includes('<tr>') ? 'th' : 'td';
-      tableHtml += '<tr>' + cells.map(c => `<${tag}>${c.trim()}</${tag}>`).join('') + '</tr>';
-    } else {
-      if(inTable) { tableHtml += '</table>'; processed.push(tableHtml); tableHtml = ''; inTable = false; }
-      processed.push(line);
+      tableHtml += '<tr>' + cells.map(c => `<${tag}>${formatInline(c.trim())}</${tag}>`).join('') + '</tr>';
+      continue;
     }
+    flushTable();
+
+    // Horizontal rules (--- or *** alone on a line)
+    if(/^(?:-\s*){3,}$/.test(line) || /^(?:\*\s*){3,}$/.test(line)) {
+      flushList();
+      flushQuote();
+      blocks.push({ isBlock: true, html: '<hr class="chat-md-hr">' });
+      continue;
+    }
+
+    // Headings (#, ##, ### ...)
+    const headingMatch = line.match(/^#{1,6}\s+(.+)$/);
+    if(headingMatch) {
+      flushList();
+      flushQuote();
+      blocks.push({ isBlock: true, html: `<div class="chat-md-h">${formatInline(headingMatch[1].trim())}</div>` });
+      continue;
+    }
+
+    // Blockquotes (&gt; ...)
+    const quoteMatch = line.match(/^&gt;\s+(.+)$/);
+    if(quoteMatch) {
+      flushList();
+      quoteLines.push(formatInline(quoteMatch[1].trim()));
+      continue;
+    }
+    if(quoteLines.length && line === '&gt;') {
+      quoteLines.push('');
+      continue;
+    }
+    flushQuote();
+
+    // Unordered lists (- , * , • )
+    const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+    if(ulMatch) {
+      if(listType && listType !== 'ul') flushList();
+      listType = 'ul';
+      listItems.push(`<li>${formatInline(ulMatch[1].trim())}</li>`);
+      continue;
+    }
+
+    // Ordered lists (1. )
+    const olMatch = line.match(/^\d+\.\s+(.+)$/);
+    if(olMatch) {
+      if(listType && listType !== 'ol') flushList();
+      listType = 'ol';
+      listItems.push(`<li>${formatInline(olMatch[1].trim())}</li>`);
+      continue;
+    }
+    flushList();
+
+    // Regular text / empty line
+    blocks.push({ isBlock: false, html: line ? formatInline(line) : '' });
   }
-  if(inTable) { tableHtml += '</table>'; processed.push(tableHtml); }
-  html = processed.join('<br>');
-  // Bullet points
-  html = html.replace(/^- (.*)/gm, '• $1');
-  return html;
+  flushAll();
+
+  const outParts = [];
+  for(let i = 0; i < blocks.length; i++) {
+    const cur = blocks[i];
+    if(!cur.isBlock && cur.html === '') {
+      let prevNonEmpty = null;
+      for(let p = i - 1; p >= 0; p--) {
+        if(blocks[p].isBlock || blocks[p].html !== '') { prevNonEmpty = blocks[p]; break; }
+      }
+      let nextNonEmpty = null;
+      for(let n = i + 1; n < blocks.length; n++) {
+        if(blocks[n].isBlock || blocks[n].html !== '') { nextNonEmpty = blocks[n]; break; }
+      }
+      if(!prevNonEmpty || !nextNonEmpty || prevNonEmpty.isBlock || nextNonEmpty.isBlock) continue;
+    }
+    if(outParts.length > 0 && !outParts[outParts.length - 1].isBlock && !cur.isBlock) {
+      outParts.push({ isBlock: false, html: '<br>' });
+    }
+    outParts.push(cur);
+  }
+  return outParts.map(p => p.html).join('');
 }
 
 // ══ SWARM AI COACH ORCHESTRATOR ══════════════════════════════
@@ -951,12 +1081,30 @@ function _swarmCollectLiveSignals() {
     ? Math.round((recentSleep.reduce((sum, s) => sum + Number(s.hours), 0) / recentSleep.length) * 10) / 10
     : null;
 
+  const parseSleepDate = raw => {
+    if(typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+    if(typeof parseLocalDate === 'function') {
+      const d = parseLocalDate(trimmed);
+      return (d instanceof Date && !Number.isNaN(d.getTime())) ? d : null;
+    }
+    const [y, m, d] = trimmed.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  };
+  const todayDateObj = parseSleepDate(todayKey);
+  const latestSleepDate = latestSleep ? parseSleepDate(latestSleep.date) : null;
+  const latestSleepAgeDays = (todayDateObj && latestSleepDate)
+    ? Math.round((todayDateObj.getTime() - latestSleepDate.getTime()) / 86400000)
+    : null;
+  const latestSleepIsRecent = latestSleepAgeDays !== null && latestSleepAgeDays >= 0 && latestSleepAgeDays <= 2;
+
   const workoutProteinSynergy = workedOutToday && proteinGap >= 10;
-  const lowSleep = latestSleep !== null && Number(latestSleep.hours) < 6.5;
+  const lowSleep = latestSleep !== null && latestSleepIsRecent && Number(latestSleep.hours) < 6.5;
   const isCalorieDeficit = (
     ['cut', 'lose', 'deficit', 'fat_loss'].includes(goalType)
     || (tdee !== null && calTarget < tdee - 50)
-    || (goalType !== 'bulk' && todayFoods.length > 0 && remainingKcal > 0)
   );
   const sleepDeficitSynergy = lowSleep && isCalorieDeficit;
   const lowHydrationSynergy = todayWaterMl > 0 && waterTarget > 0 && (todayWaterMl / waterTarget) < 0.5;
@@ -1718,7 +1866,9 @@ const AI_MEAL_SLOT_EMOJIS = {
 function _parseMealKcal(val) {
   if(val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
   if(typeof val === 'number') return Number.isFinite(val) && val >= 0 ? Math.round(val) : null;
-  const m = String(val).match(/(\d[\d,]*(?:\.\d+)?)/);
+  const trimmed = String(val).trim();
+  if(!trimmed || trimmed.startsWith('-')) return null;
+  const m = trimmed.match(/(\d[\d,]*(?:\.\d+)?)/);
   if(!m) return null;
   const n = Number(m[1].replace(/,/g, ''));
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
@@ -1730,7 +1880,9 @@ function _parseMealNum(val, dp = 1) {
   if(typeof val === 'number') {
     n = val;
   } else {
-    const m = String(val).match(/(\d[\d,]*(?:\.\d+)?)/);
+    const trimmed = String(val).trim();
+    if(!trimmed || trimmed.startsWith('-')) return null;
+    const m = trimmed.match(/(\d[\d,]*(?:\.\d+)?)/);
     if(!m) return null;
     n = Number(m[1].replace(/,/g, ''));
   }
@@ -2604,7 +2756,7 @@ function _parseFitdashMarkerJSON(rawBlock) {
 const _AI_GOAL_NUMERIC_SPECS = [
   { key: 'calTarget',         aliases: ['calTarget', 'calories', 'kcal', 'dailyCalories', 'dailyCal'], min: 800,  max: 6000, decimals: 0 },
   { key: 'proteinTarget',     aliases: ['proteinTarget', 'protein', 'proteinG'],                       min: 20,   max: 400,  decimals: 0 },
-  { key: 'carbTarget',        aliases: ['carbTarget', 'carbs', 'carbohydrates', 'carbsG'],             min: 20,   max: 800,  decimals: 0 },
+  { key: 'carbTarget',        aliases: ['carbTarget', 'carbs', 'carbohydrates', 'carbsG'],             min: 20,   max: 900,  decimals: 0 },
   { key: 'fatTarget',         aliases: ['fatTarget', 'fat', 'fats', 'fatG'],                           min: 15,   max: 300,  decimals: 0 },
   { key: 'waterTarget',       aliases: ['waterTarget', 'water', 'waterMl', 'water_ml'],                min: 500,  max: 8000, decimals: 0, isWater: true },
   { key: 'targetWeight',      aliases: ['targetWeight', 'goalWeight'],                                 min: 30,   max: 300,  decimals: 1 },
@@ -3541,21 +3693,23 @@ async function generateHealthierRecipeWithAI(recipe, opts = {}) {
 }
 
 let _aiPlanRevision = 0;
+const _aiMealSlotRevisions = new Map();
 const _aiMealPendingOps = new Set();
 
 function _recalcAIPlanDailyCal(plan) {
   if(!plan || !plan.meals) return plan ? plan.dailyCal : null;
   let sum = 0;
+  let counted = 0;
   for(const slot of ['breakfast', 'lunch', 'dinner', 'snacks']) {
     const arr = plan.meals[slot];
     if(!Array.isArray(arr)) continue;
     for(const item of arr) {
       if(!item || typeof item !== 'object') continue;
       const k = _parseMealKcal(item.kcal ?? item.calories ?? item.cal);
-      if(k !== null) sum += k;
+      if(k !== null) { sum += k; counted++; }
     }
   }
-  return sum > 0 ? Math.round(sum) : (plan.dailyCal || null);
+  return counted > 0 ? Math.round(sum) : (plan.dailyCal || null);
 }
 
 function _reopenAIMealCard(slotKey, idx) {
@@ -3579,6 +3733,7 @@ function applyAIPlan(planData) {
   const normalized = normalizeAIMealPlan(planData) || planData;
   if(!normalized || typeof normalized !== 'object') return;
   _aiPlanRevision++;
+  _aiMealSlotRevisions.clear();
   aiPlan = { ...normalized, createdAt: getLocalDateStr() };
   save('fitdash_ai_plan', aiPlan);
   renderAIPlan();
@@ -3769,9 +3924,19 @@ async function enrichAIMealWithAI(slotKey, idx, btn) {
     return null;
   }
 
-  const reqRev = _aiPlanRevision;
+  const reqPlanRev = _aiPlanRevision;
+  const reqSlotRev = _aiMealSlotRevisions.get(opKey) || 0;
   const planRef = aiPlan;
   const mealRef = meal;
+  const isStale = () => (
+    !aiPlan
+    || aiPlan !== planRef
+    || _aiPlanRevision !== reqPlanRev
+    || (_aiMealSlotRevisions.get(opKey) || 0) !== reqSlotRev
+    || !aiPlan.meals
+    || !Array.isArray(aiPlan.meals[slotKey])
+    || aiPlan.meals[slotKey][idx] !== mealRef
+  );
   const origBtnText = btn ? btn.textContent : '';
   _aiMealPendingOps.add(opKey);
   if(btn) { btn.disabled = true; btn.textContent = '✨ Filling…'; }
@@ -3814,8 +3979,8 @@ async function enrichAIMealWithAI(slotKey, idx, btn) {
     const parsed = parseAIFormGuideJSON(rawReply);
     if(!parsed) throw new Error('AI response did not contain valid meal details JSON.');
 
-    // Ignore stale completion if plan was cleared or replaced mid-request
-    if(!aiPlan || aiPlan !== planRef || _aiPlanRevision !== reqRev || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey]) || aiPlan.meals[slotKey][idx] !== mealRef) {
+    // Ignore stale completion if plan was cleared/replaced or this meal slot changed mid-request
+    if(isStale()) {
       return null;
     }
 
@@ -3825,10 +3990,14 @@ async function enrichAIMealWithAI(slotKey, idx, btn) {
       kcal: parsed.kcal !== undefined ? parsed.kcal : parsed.calories,
     };
     const sanitized = sanitizer(nutrInput);
-    const hasAiKcal = _parseMealKcal(parsed.kcal ?? parsed.calories) !== null;
-    const hasAiP = _parseMealNum(parsed.protein, 1) !== null;
-    const hasAiC = _parseMealNum(parsed.carbs, 1) !== null;
-    const hasAiF = _parseMealNum(parsed.fat, 1) !== null;
+    const parsedAiKcal = _parseMealKcal(parsed.kcal ?? parsed.calories);
+    const parsedAiP = _parseMealNum(parsed.protein, 1);
+    const parsedAiC = _parseMealNum(parsed.carbs, 1);
+    const parsedAiF = _parseMealNum(parsed.fat, 1);
+    const hasAiKcal = Number.isFinite(parsedAiKcal) && parsedAiKcal >= 0;
+    const hasAiP = Number.isFinite(parsedAiP) && parsedAiP >= 0;
+    const hasAiC = Number.isFinite(parsedAiC) && parsedAiC >= 0;
+    const hasAiF = Number.isFinite(parsedAiF) && parsedAiF >= 0;
 
     const normIngredients = _normalizeMealIngredientsArray(parsed.ingredients);
     const normSteps = _normalizeMealStepsArray(parsed.steps ?? parsed.cookingSteps ?? parsed.instructions);
@@ -3845,10 +4014,10 @@ async function enrichAIMealWithAI(slotKey, idx, btn) {
     const updated = {
       ...meal,
       desc,
-      kcal: hasAiKcal ? Math.round(sanitized.kcal) : (enriched.kcal != null ? enriched.kcal : meal.kcal),
-      protein: hasAiP ? Math.round(sanitized.protein * 10) / 10 : (enriched.protein != null ? enriched.protein : meal.protein),
-      carbs: hasAiC ? Math.round(sanitized.carbs * 10) / 10 : (enriched.carbs != null ? enriched.carbs : meal.carbs),
-      fat: hasAiF ? Math.round(sanitized.fat * 10) / 10 : (enriched.fat != null ? enriched.fat : meal.fat),
+      kcal: hasAiKcal ? parsedAiKcal : (enriched.kcal != null ? enriched.kcal : meal.kcal),
+      protein: hasAiP ? parsedAiP : (enriched.protein != null ? enriched.protein : meal.protein),
+      carbs: hasAiC ? parsedAiC : (enriched.carbs != null ? enriched.carbs : meal.carbs),
+      fat: hasAiF ? parsedAiF : (enriched.fat != null ? enriched.fat : meal.fat),
     };
     if(normIngredients.length) updated.ingredients = normIngredients;
     if(normSteps.length) updated.steps = normSteps;
@@ -3863,7 +4032,7 @@ async function enrichAIMealWithAI(slotKey, idx, btn) {
     if(prevKcal !== _parseMealKcal(updated.kcal)) {
       aiPlan.dailyCal = _recalcAIPlanDailyCal(aiPlan);
     }
-    _aiPlanRevision++;
+    _aiMealSlotRevisions.set(opKey, reqSlotRev + 1);
     save('fitdash_ai_plan', aiPlan);
     renderAIPlan();
     _reopenAIMealCard(slotKey, idx);
@@ -3875,7 +4044,7 @@ async function enrichAIMealWithAI(slotKey, idx, btn) {
     }
     return updated;
   } catch(err) {
-    if(aiPlan === planRef && _aiPlanRevision === reqRev) {
+    if(!isStale()) {
       const msg = typeof friendlyAIError === 'function'
         ? friendlyAIError(err)
         : (err && err.message ? String(err.message) : 'Failed to fill meal details');
@@ -3918,9 +4087,19 @@ async function swapAIMealWithAI(slotKey, idx, btn) {
     return null;
   }
 
-  const reqRev = _aiPlanRevision;
+  const reqPlanRev = _aiPlanRevision;
+  const reqSlotRev = _aiMealSlotRevisions.get(opKey) || 0;
   const planRef = aiPlan;
   const mealRef = meal;
+  const isStale = () => (
+    !aiPlan
+    || aiPlan !== planRef
+    || _aiPlanRevision !== reqPlanRev
+    || (_aiMealSlotRevisions.get(opKey) || 0) !== reqSlotRev
+    || !aiPlan.meals
+    || !Array.isArray(aiPlan.meals[slotKey])
+    || aiPlan.meals[slotKey][idx] !== mealRef
+  );
   const origBtnText = btn ? btn.textContent : '';
   _aiMealPendingOps.add(opKey);
   if(btn) { btn.disabled = true; btn.textContent = '🔄 Swapping…'; }
@@ -3965,8 +4144,8 @@ async function swapAIMealWithAI(slotKey, idx, btn) {
       throw new Error('AI response did not contain a valid replacement meal JSON object.');
     }
 
-    // Ignore stale completion if plan was cleared or replaced mid-request
-    if(!aiPlan || aiPlan !== planRef || _aiPlanRevision !== reqRev || !aiPlan.meals || !Array.isArray(aiPlan.meals[slotKey]) || aiPlan.meals[slotKey][idx] !== mealRef) {
+    // Ignore stale completion if plan was cleared/replaced or this meal slot changed mid-request
+    if(isStale()) {
       return null;
     }
 
@@ -3980,16 +4159,26 @@ async function swapAIMealWithAI(slotKey, idx, btn) {
     const normSwaps = _normalizeMealSwaps(parsed);
     const normMicros = _normalizeMealMicros(sanitized.micros);
 
+    const parsedKcal = _parseMealKcal(parsed.kcal ?? parsed.calories);
+    const parsedProtein = _parseMealNum(parsed.protein, 1);
+    const parsedCarbs = _parseMealNum(parsed.carbs, 1);
+    const parsedFat = _parseMealNum(parsed.fat, 1);
+    const pickNonNeg = (val, fallback) => (Number.isFinite(val) && val >= 0) ? val : fallback;
+    const sanitizedKcal = (Number.isFinite(sanitized.kcal) && sanitized.kcal >= 0) ? Math.round(sanitized.kcal) : 0;
+    const sanitizedProtein = (Number.isFinite(sanitized.protein) && sanitized.protein >= 0) ? Math.round(sanitized.protein * 10) / 10 : 0;
+    const sanitizedCarbs = (Number.isFinite(sanitized.carbs) && sanitized.carbs >= 0) ? Math.round(sanitized.carbs * 10) / 10 : 0;
+    const sanitizedFat = (Number.isFinite(sanitized.fat) && sanitized.fat >= 0) ? Math.round(sanitized.fat * 10) / 10 : 0;
+
     const swapped = {
       name: parsed.name.replace(/\s+/g, ' ').trim().slice(0, 140),
       emoji: (typeof parsed.emoji === 'string' && parsed.emoji.trim())
         ? parsed.emoji.trim()
         : (AI_MEAL_SLOT_EMOJIS[slotKey] || '🍽️'),
       desc: (typeof parsed.desc === 'string' && parsed.desc.trim()) ? parsed.desc.trim().slice(0, 200) : '',
-      kcal: _parseMealKcal(parsed.kcal ?? parsed.calories) ?? Math.round(sanitized.kcal),
-      protein: _parseMealNum(parsed.protein, 1) ?? Math.round(sanitized.protein * 10) / 10,
-      carbs: _parseMealNum(parsed.carbs, 1) ?? Math.round(sanitized.carbs * 10) / 10,
-      fat: _parseMealNum(parsed.fat, 1) ?? Math.round(sanitized.fat * 10) / 10,
+      kcal: pickNonNeg(parsedKcal, sanitizedKcal),
+      protein: pickNonNeg(parsedProtein, sanitizedProtein),
+      carbs: pickNonNeg(parsedCarbs, sanitizedCarbs),
+      fat: pickNonNeg(parsedFat, sanitizedFat),
     };
     if(normIngredients.length) swapped.ingredients = normIngredients;
     if(normSteps.length) swapped.steps = normSteps;
@@ -4001,7 +4190,7 @@ async function swapAIMealWithAI(slotKey, idx, btn) {
 
     aiPlan.meals[slotKey][idx] = swapped;
     aiPlan.dailyCal = _recalcAIPlanDailyCal(aiPlan);
-    _aiPlanRevision++;
+    _aiMealSlotRevisions.set(opKey, reqSlotRev + 1);
     save('fitdash_ai_plan', aiPlan);
     renderAIPlan();
     _reopenAIMealCard(slotKey, idx);
@@ -4013,7 +4202,7 @@ async function swapAIMealWithAI(slotKey, idx, btn) {
     }
     return swapped;
   } catch(err) {
-    if(aiPlan === planRef && _aiPlanRevision === reqRev) {
+    if(!isStale()) {
       const msg = typeof friendlyAIError === 'function'
         ? friendlyAIError(err)
         : (err && err.message ? String(err.message) : 'Failed to swap meal');
@@ -4033,6 +4222,7 @@ async function swapAIMealWithAI(slotKey, idx, btn) {
 function clearAIPlan() {
   if(!confirm('Clear your AI-generated meal plan?')) return;
   _aiPlanRevision++;
+  _aiMealSlotRevisions.clear();
   aiPlan = null;
   save('fitdash_ai_plan', null);
   switchPlan('hv');
@@ -4160,6 +4350,29 @@ function _collectAIRecompContext() {
     }
   }
 
+  let plannedTrainingDays = null;
+  const planSource = (typeof weekPlan !== 'undefined' && Array.isArray(weekPlan) && weekPlan.length)
+    ? weekPlan
+    : (typeof safeLoad === 'function' ? safeLoad('fitdash_week_plan', null) : null);
+  if(Array.isArray(planSource) && planSource.length) {
+    let validEntries = 0;
+    let trainingCount = 0;
+    for(let day = 0; day < 7; day++) {
+      const entry = planSource[day];
+      if(typeof entry === 'string') {
+        validEntries++;
+        if(entry.trim().toLowerCase() !== 'rest') trainingCount++;
+      } else if(entry && typeof entry === 'object' && typeof entry.routine === 'string') {
+        validEntries++;
+        if(entry.routine.trim().toLowerCase() !== 'rest') trainingCount++;
+      }
+    }
+    if(validEntries > 0) plannedTrainingDays = trainingCount;
+  }
+  if(plannedTrainingDays === null && Array.isArray(profile.schedule)) {
+    plannedTrainingDays = profile.schedule.length;
+  }
+
   return {
     todayStr,
     profile,
@@ -4175,7 +4388,7 @@ function _collectAIRecompContext() {
     todayWaterMl,
     waterTarget,
     avgSleepHours,
-    plannedTrainingDays: Array.isArray(profile.schedule) ? profile.schedule.length : null,
+    plannedTrainingDays,
   };
 }
 
@@ -4438,7 +4651,7 @@ function _renderAIRecompFallbackNotice(previewEl, statusEl, res) {
 
   previewEl.hidden = false;
   previewEl.innerHTML = `<div style="font-size:12px;color:var(--text);line-height:1.5;margin-bottom:10px">${escapeHtml(errMsg)}</div>`
-    + `<div class="recomp-actions">`
+    + `<div class="recomp-ai-actions">`
     + (showSetup ? `<button type="button" id="btn-ai-recomp-setup" class="btn-ghost" data-recomp-action="setup-ai">${escapeHtml(setupLabel)}</button>` : '')
     + `<button type="button" id="btn-ai-recomp-offline" class="btn-red" data-recomp-action="offline-calc">⚡ Use Offline Auto-Calculate</button>`
     + `<button type="button" id="btn-ai-recomp-dismiss" class="btn-ghost" data-recomp-action="dismiss">Dismiss</button>`
@@ -4531,7 +4744,7 @@ function _renderAIRecompPreview(previewEl, statusEl, strategy) {
     + summaryHtml
     + diffHtml
     + adjHtml
-    + `<div class="recomp-actions">`
+    + `<div class="recomp-ai-actions">`
     + `<button type="button" id="btn-ai-recomp-apply" class="btn-red" data-recomp-action="apply">✅ Apply AI Targets</button>`
     + `<button type="button" id="btn-ai-recomp-dismiss" class="btn-ghost" data-recomp-action="dismiss">Dismiss</button>`
     + `</div>`;

@@ -435,7 +435,7 @@ function switchNutritionTab(tab, opts = {}) {
 function openNutritionTab(tab, opts = {}) {
   const nextTab = NUTRITION_TABS.includes(tab) ? tab : 'log';
   activeNutritionTab = nextTab;
-  showPage('nutrition');
+  showPage('nutrition', { skipTabSwitch: true });
   return switchNutritionTab(nextTab, opts);
 }
 
@@ -471,7 +471,7 @@ function switchSettingsTab(tab, opts = {}) {
 function openSettingsTab(tab, opts = {}) {
   const nextTab = SETTINGS_TABS.includes(tab) ? tab : 'profile';
   activeSettingsTab = nextTab;
-  showPage('settings');
+  showPage('settings', { skipTabSwitch: true });
   return switchSettingsTab(nextTab, opts);
 }
 
@@ -517,7 +517,8 @@ function mobileOpenPlan() {
   return openNutritionTab('recipes');
 }
 
-function showPage(id) {
+function showPage(id, opts = {}) {
+  const pageOpts = (opts && typeof opts === 'object') ? opts : {};
   _cachedPages.forEach(p => p.classList.remove('active'));
   _cachedTabs.forEach(t => t.classList.remove('active'));
   _cachedDrawerTabs.forEach(t => t.classList.remove('active'));
@@ -553,8 +554,13 @@ function showPage(id) {
     if(typeof renderTrainingHistory === 'function') renderTrainingHistory();
     if(typeof renderTrainingReminder === 'function') renderTrainingReminder();
   }
-  if(id === 'settings') { renderSettings(); switchSettingsTab(activeSettingsTab, { silentScroll: true }); }
-  if(id === 'nutrition') { switchNutritionTab(activeNutritionTab, { silentScroll: true }); }
+  if(id === 'settings') {
+    renderSettings();
+    if (!pageOpts.skipTabSwitch) switchSettingsTab(activeSettingsTab, { silentScroll: true });
+  }
+  if(id === 'nutrition') {
+    if (!pageOpts.skipTabSwitch) switchNutritionTab(activeNutritionTab, { silentScroll: true });
+  }
   if(id === 'dashboard') {
     renderDashboard();
     if(typeof renderCalorieTracker === 'function') renderCalorieTracker();
@@ -2551,13 +2557,36 @@ function renderSettings() {
 }
 
 function saveProfileSettings() {
-  const h = parseFloat(document.getElementById('s-height').value) || null;
-  const w = parseFloat(document.getElementById('s-weight').value) || null;
-  const a = parseInt(document.getElementById('s-age').value) || null;
+  const hRaw = String(document.getElementById('s-height')?.value ?? '').trim();
+  const wRaw = String(document.getElementById('s-weight')?.value ?? '').trim();
+  const aRaw = String(document.getElementById('s-age')?.value ?? '').trim();
 
-  if (h && (h < 100 || h > 250)) { alert('Invalid height'); return; }
-  if (w && (w < 30 || w > 300)) { alert('Invalid weight'); return; }
-  if (a && (a < 10 || a > 100)) { alert('Invalid age'); return; }
+  let h = null;
+  if (hRaw !== '') {
+    h = Number(hRaw);
+    if (!Number.isFinite(h) || h < 100 || h > 250) {
+      alert('Invalid height. Please enter a value between 100 and 250 cm.');
+      return;
+    }
+  }
+
+  let w = null;
+  if (wRaw !== '') {
+    w = Number(wRaw);
+    if (!Number.isFinite(w) || w < 30 || w > 300) {
+      alert('Invalid weight. Please enter a value between 30 and 300 kg.');
+      return;
+    }
+  }
+
+  let a = null;
+  if (aRaw !== '') {
+    a = Number(aRaw);
+    if (!Number.isFinite(a) || !Number.isInteger(a) || a < 10 || a > 100) {
+      alert('Invalid age. Please enter a whole number between 10 and 100.');
+      return;
+    }
+  }
 
   userProfile = {
     ...userProfile,
@@ -2568,8 +2597,6 @@ function saveProfileSettings() {
     activity: document.getElementById('s-activity').value,
   };
   save('fitdash_profile', userProfile);
-  // sync to pre-workout modal too
-  save('fitdash_profile', { ...userProfile, height: userProfile.height, age: userProfile.age, gender: userProfile.gender, activity: userProfile.activity, weight: userProfile.weight });
   maybeAutoRecalcGoals('profile');
   alert('Profile saved!');
 }
@@ -2656,21 +2683,50 @@ function exportProgressReport() {
   else downloadText('reprix-progress-report.txt', text);
 }
 
+function _getBackupWebCrypto() {
+  if (typeof crypto !== 'undefined' && crypto && crypto.subtle) return crypto;
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && globalThis.crypto.subtle) return globalThis.crypto;
+  if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) return window.crypto;
+  return null;
+}
+
 async function exportEncryptedBackup() {
   const password = prompt('Enter a password for this encrypted backup:');
-  if(!password) return;
-  if(!window.crypto?.subtle) { setPlanningStatus('Encrypted backup is not supported in this browser.', 'var(--red)'); return; }
+  if (!password) return;
+  const webCrypto = _getBackupWebCrypto();
+  if (!webCrypto || !webCrypto.subtle || typeof webCrypto.getRandomValues !== 'function') {
+    setPlanningStatus('Encrypted backup is not supported in this browser.', 'var(--red)');
+    return;
+  }
   const data = {};
-  for(let i=0; i<localStorage.length; i++) { const key=localStorage.key(i); if(key && key.startsWith('fitdash_')) data[key]=localStorage.getItem(key); }
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key || !key.startsWith('fitdash_') || BACKUP_EXCLUDED_KEYS.includes(key)) continue;
+    data[key] = localStorage.getItem(key);
+  }
   const encoder = new TextEncoder();
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const baseKey = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']);
-  const key = await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:100000,hash:'SHA-256'}, baseKey, {name:'AES-GCM',length:256}, false, ['encrypt']);
-  const ciphertext = await crypto.subtle.encrypt({name:'AES-GCM',iv}, key, encoder.encode(JSON.stringify(data)));
-  const payload = {version:1, salt:Array.from(salt), iv:Array.from(iv), data:Array.from(new Uint8Array(ciphertext))};
+  const salt = webCrypto.getRandomValues(new Uint8Array(16));
+  const iv = webCrypto.getRandomValues(new Uint8Array(12));
+  const baseKey = await webCrypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await webCrypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const ciphertext = await webCrypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(data)));
+  const payload = {
+    version: 1,
+    encrypted: true,
+    format: 'reprix-encrypted-backup',
+    salt: Array.from(salt),
+    iv: Array.from(iv),
+    data: Array.from(new Uint8Array(ciphertext)),
+  };
   downloadText('reprix-encrypted-backup.json', JSON.stringify(payload), 'application/json');
-  setPlanningStatus('Encrypted backup downloaded. Keep the password safe.');
+  setPlanningStatus('Encrypted backup downloaded (API keys & cloud tokens excluded). Keep the password safe.');
+  return payload;
 }
 
 // ══ BODY RECOMPOSITION ENGINE & GOAL UPDATER ═════════════════
@@ -3429,6 +3485,104 @@ function exportAllData() {
   document.body.removeChild(a); URL.revokeObjectURL(url);
 }
 
+function isEncryptedBackupPayload(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  if (obj.encrypted === true) return true;
+  if (obj.iv && obj.ciphertext) return true;
+  if (
+    obj.version === 1 &&
+    Array.isArray(obj.salt) &&
+    Array.isArray(obj.iv) &&
+    Array.isArray(obj.data)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function decryptBackupPayload(payload, password) {
+  const webCrypto = _getBackupWebCrypto();
+  const subtle = webCrypto && webCrypto.subtle ? webCrypto.subtle : null;
+  if (!subtle) {
+    throw new Error('Encrypted backup decryption is not supported in this browser (WebCrypto unavailable).');
+  }
+  if (typeof password !== 'string' || !password) {
+    throw new Error('Backup password is required.');
+  }
+  const rawCipher = Array.isArray(payload?.data)
+    ? payload.data
+    : (Array.isArray(payload?.ciphertext) ? payload.ciphertext : null);
+  if (
+    !payload || typeof payload !== 'object' ||
+    !Array.isArray(payload.salt) || payload.salt.length === 0 ||
+    !Array.isArray(payload.iv) || payload.iv.length === 0 ||
+    !rawCipher || rawCipher.length === 0
+  ) {
+    throw new Error('Unsupported or malformed encrypted backup format.');
+  }
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const salt = new Uint8Array(payload.salt);
+  const iv = new Uint8Array(payload.iv);
+  const cipherBytes = new Uint8Array(rawCipher);
+  const baseKey = await subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+  let decryptedBuf;
+  try {
+    decryptedBuf = await subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+  } catch (_) {
+    throw new Error('Incorrect backup password or corrupted encrypted backup.');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(decoder.decode(decryptedBuf));
+  } catch (_) {
+    throw new Error('Decrypted backup data is not valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Decrypted backup has an invalid format.');
+  }
+  return parsed;
+}
+
+function _summarizeBackupCategories(importable) {
+  const keys = new Set(importable.map(([k]) => k));
+  const categories = [];
+  if (keys.has('fitdash_sessions')) categories.push('sessions');
+  if (
+    keys.has('fitdash_calorie_log') ||
+    keys.has('fitdash_micronutrient_log') ||
+    keys.has('fitdash_fav_foods') ||
+    keys.has('fitdash_saved_recipes')
+  ) {
+    categories.push('foods');
+  }
+  if (keys.has('fitdash_weights') || keys.has('fitdash_bodycomp') || keys.has('fitdash_circ')) {
+    categories.push('weights');
+  }
+  if (keys.has('fitdash_goals')) categories.push('goals');
+  if (keys.has('fitdash_prs')) categories.push('PRs');
+  if (keys.has('fitdash_profile')) categories.push('profile');
+  if (
+    keys.has('fitdash_sleep') ||
+    keys.has('fitdash_water') ||
+    keys.has('fitdash_cardio') ||
+    keys.has('fitdash_cardio_log')
+  ) {
+    categories.push('sleep/water/cardio');
+  }
+  if (keys.has('fitdash_routines') || keys.has('fitdash_custom_ex') || keys.has('fitdash_week_plan')) {
+    categories.push('routines');
+  }
+  return categories;
+}
+
 function importAllData(event) {
   const file = event.target.files[0];
   if(!file) return;
@@ -3438,20 +3592,39 @@ function importAllData(event) {
     return;
   }
   const reader = new FileReader();
-  reader.onload = function(e) {
+  reader.onload = async function(e) {
     try {
-      const data = JSON.parse(e.target.result);
+      let data = JSON.parse(e.target.result);
       if(!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid format');
-      if(data.encrypted === true || (data.iv && data.ciphertext)) {
-        alert('This appears to be an encrypted backup file and cannot be imported directly. Please import an unencrypted Reprix JSON backup.');
-        return;
+      let wasEncrypted = false;
+      if(isEncryptedBackupPayload(data)) {
+        const webCrypto = _getBackupWebCrypto();
+        if(!webCrypto || !webCrypto.subtle) {
+          alert('This backup is encrypted, but decryption is not supported in this browser (WebCrypto unavailable). No existing data was changed.');
+          return;
+        }
+        const password = prompt('This backup is encrypted. Enter the backup password to decrypt and restore:');
+        if(!password) {
+          alert('Encrypted backup import cancelled. No existing data was changed.');
+          return;
+        }
+        try {
+          data = await decryptBackupPayload(data, password);
+        } catch(decErr) {
+          alert('Could not decrypt backup: ' + (decErr && decErr.message ? decErr.message : 'Wrong password or corrupted file.') + ' No existing data was changed.');
+          return;
+        }
+        wasEncrypted = true;
       }
       const importable = Object.entries(data).filter(([k]) => k.startsWith('fitdash_') && !BACKUP_EXCLUDED_KEYS.includes(k));
       if(importable.length === 0) {
         alert('No importable Reprix data keys were found in this backup file.');
         return;
       }
-      if(!confirm(`Import ${importable.length} data keys? This will overwrite your current data.`)) return;
+      const categories = _summarizeBackupCategories(importable);
+      const sourceLabel = wasEncrypted ? 'decrypted backup' : 'backup';
+      const categoryLine = categories.length ? `\nDetected data: ${categories.join(', ')}.` : '';
+      if(!confirm(`Import ${importable.length} data key${importable.length === 1 ? '' : 's'} from this ${sourceLabel}?${categoryLine}\n\nThis will overwrite matching data on this device (API keys and cloud sync settings are untouched).`)) return;
       importable.forEach(([k, v]) => {
         // Export stores raw localStorage strings (already JSON-stringified).
         // save() will JSON.stringify again, so parse first to restore the original value.
@@ -3463,7 +3636,8 @@ function importAllData(event) {
       });
       // run migrations after import
       try { migrateStorage(); } catch(_) {}
-      location.reload();
+      if (typeof location !== 'undefined' && typeof location.reload === 'function') location.reload();
+      else if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') window.location.reload();
     } catch(err) {
       alert('Invalid backup file: ' + err.message);
     }
@@ -3636,26 +3810,40 @@ function updateSleepQualityUI(q) {
 }
 
 function logSleep() {
-  const bedtime = document.getElementById('sleep-bedtime').value;
-  const wake = document.getElementById('sleep-wake').value;
+  const bedtime = String(document.getElementById('sleep-bedtime')?.value ?? '').trim();
+  const wake = String(document.getElementById('sleep-wake')?.value ?? '').trim();
   if(!bedtime || !wake) { alert('Please enter both bedtime and wake up time.'); return; }
   if(!currentSleepQuality) { alert('Please select sleep quality.'); return; }
-  
+
+  const timeRe = /^([01]\d|2[0-3]):([0-5]\d)$/;
+  const bMatch = timeRe.exec(bedtime);
+  const wMatch = timeRe.exec(wake);
+  if (!bMatch || !wMatch) {
+    alert('Please enter valid times in 24-hour HH:MM format (00:00-23:59).');
+    return;
+  }
+
   // Calc hours (handle crossing midnight)
-  let [bh, bm] = bedtime.split(':').map(Number);
-  let [wh, wm] = wake.split(':').map(Number);
-  let bMins = bh * 60 + bm;
+  const bh = Number(bMatch[1]);
+  const bm = Number(bMatch[2]);
+  const wh = Number(wMatch[1]);
+  const wm = Number(wMatch[2]);
+  const bMins = bh * 60 + bm;
   let wMins = wh * 60 + wm;
   if (wMins < bMins) wMins += 24 * 60; // crossed midnight
   const hours = Math.round(((wMins - bMins) / 60) * 100) / 100;
-  
+  if (!Number.isFinite(hours) || hours <= 0) {
+    alert('Bedtime and wake up time must be different (sleep duration must be greater than 0 hours).');
+    return;
+  }
+
   const today = getLocalDateStr();
   const entry = { date: today, bedtime, wake, hours, quality: currentSleepQuality };
-  
+
   sleepHistory = sleepHistory.filter(s => s.date !== today);
   sleepHistory.push(entry);
   save('fitdash_sleep', sleepHistory);
-  
+
   renderSleep();
 }
 

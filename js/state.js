@@ -7,7 +7,27 @@ function safeLoad(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
     if(raw === null) return fallback;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if(fallback !== null && fallback !== undefined) {
+      let valid = true;
+      if(Array.isArray(fallback)) {
+        valid = Array.isArray(parsed);
+      } else if(typeof fallback === 'object') {
+        valid = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+      } else if(typeof fallback === 'number') {
+        valid = typeof parsed === 'number' && Number.isFinite(parsed);
+      } else if(typeof fallback === 'string') {
+        valid = typeof parsed === 'string';
+      } else if(typeof fallback === 'boolean') {
+        valid = typeof parsed === 'boolean';
+      }
+      if(!valid) {
+        if(FITDASH_DEBUG) console.warn('fitdash: mismatched localStorage shape for key "' + key + '", resetting to default.');
+        try { localStorage.removeItem(key); } catch(_) {}
+        return fallback;
+      }
+    }
+    return parsed;
   } catch(e) {
     if(FITDASH_DEBUG) console.warn('fitdash: corrupted localStorage key "' + key + '", resetting to default.', e);
     try { localStorage.removeItem(key); } catch(_) {}
@@ -44,16 +64,21 @@ migrateStorage();
 
 // Mobile quick actions
 function mobileLogFood() {
-  showPage('dashboard');
+  const res = typeof openNutritionTab === 'function'
+    ? openNutritionTab('log')
+    : (typeof showPage === 'function' ? showPage('nutrition') : undefined);
   setTimeout(() => {
     const el = document.getElementById('food-name-input') || document.getElementById('cal-tracker-content');
     if(el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if(typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
       if(el.id === 'food-name-input' && typeof el.focus === 'function') {
         try { el.focus({ preventScroll: true }); } catch(_) {}
       }
     }
   }, 140);
+  return res;
 }
 
 function mobileStartWorkout() {
@@ -93,10 +118,23 @@ function save(key, val) {
  */
 function parseLocalDate(str) {
   if(!str) return new Date();
-  const parts = str.split('-');
-  if(parts.length !== 3) return new Date(str);
-  const [y, m, d] = parts.map(Number);
-  return new Date(y, m - 1, d);
+  if(str instanceof Date || Object.prototype.toString.call(str) === '[object Date]') {
+    const t = typeof str.getTime === 'function' ? str.getTime() : NaN;
+    return Number.isFinite(t) ? new Date(t) : new Date();
+  }
+  if(typeof str !== 'string') return new Date();
+  const trimmed = str.trim();
+  if(!trimmed) return new Date();
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if(match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const parsed = new Date(y, m - 1, d);
+    return Number.isFinite(parsed.getTime()) ? parsed : new Date();
+  }
+  const fallbackDate = new Date(trimmed);
+  return Number.isFinite(fallbackDate.getTime()) ? fallbackDate : new Date();
 }
 
 /**

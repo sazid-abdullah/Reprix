@@ -1358,7 +1358,7 @@ try {
     <div class="settings-section">
       <div class="settings-section-title">💾 Data Management</div>
       <div class="settings-card">
-        <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Export all your data as JSON for backup, or import a previous backup. API keys are included in exports.</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px">Export your Reprix data as JSON for backup, or import a plain JSON or password-encrypted backup. API keys and cloud sync tokens are excluded for safety.</div>
         <div class="settings-actions">
           <button class="btn-ghost" onclick="exportAllData()">⬇ Export JSON</button>
           <button class="btn-ghost" onclick="document.getElementById('import-file').click()">⬆ Import JSON</button>
@@ -1683,7 +1683,7 @@ try {
     <p style="color:var(--muted);font-size:14px;line-height:1.6">
       - <b>AI Setup:</b> Go to Settings -> AI Config to add a free API key (like Groq or Google Gemini). This powers the smart food logging and chat.<br>
       - <b>Offline Support:</b> This app works 100% offline. All data is saved safely in your browser's local storage.<br>
-      - <b>Data Backup:</b> In Settings, use "Export Data" regularly to download your history, since clearing your browser cache could delete your progress.
+      - <b>Data Backup:</b> In Settings, use "Export JSON" or "Encrypted Backup" regularly to download your history (API keys and cloud sync tokens are excluded for safety), and restore plain or encrypted backups anytime via "Import JSON".
     </p>
 
     <button class="btn-ghost" style="width:100%;font-size:16px;padding:12px;margin-top:32px" onclick="document.getElementById('guide-modal').style.display='none'">Close Guide</button>

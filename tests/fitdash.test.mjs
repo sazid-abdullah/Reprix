@@ -846,7 +846,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(counts.reauthWithRedirect, 0);
   });
 
-  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v35, and /auth-bridge.html bypass', () => {
+  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v36, and /auth-bridge.html bypass', () => {
     const bridge = readFileSync(join(ROOT, 'auth-bridge.html'), 'utf8');
     assert.ok(bridge.includes('<script src="./js/firebase-config.js"></script>'), 'auth-bridge.html must reuse ./js/firebase-config.js');
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(bridge), false, 'auth-bridge.html must not hardcode duplicate Firebase API keys');
@@ -867,7 +867,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
 
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
     assert.match(
       sw,
       /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
@@ -3203,7 +3203,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4939,9 +4939,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v35 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v36 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -6193,7 +6193,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v35', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v36', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -6292,9 +6292,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v35
+    // 5. service-worker.js at fitdash-shell-v36
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
   });
 });
 
@@ -6750,7 +6750,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v35, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v36, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6836,13 +6836,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v35
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v36
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
   });
 });
 
@@ -8974,9 +8974,9 @@ describe('Goals Applied Fix, Auto-Recomp Engine, AI Recomp Strategist & Online A
       assert.ok(getEl('ndb-recipe-results').innerHTML.includes('Chicken Handi'));
     }
 
-    // 4. Static integration verification: SW v35, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
+    // 4. Static integration verification: SW v36, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
     const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
     for (const id of [
       'id="s-goals"', 'id="s-auto-recomp"', 'id="s-recomp-cycling"', 'id="recomp-meta-line"',
@@ -9425,7 +9425,7 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     assert.equal(/<details[^>]*id="ib-custom-collapse"[^>]*\bopen\b/.test(html), true, '#ib-custom-collapse must stay open across re-renders when opened');
   });
 
-  it('silently resets activeNutritionDate on showPage(dashboard), anchors Hero Set goal to s-goals, preserves collapse open states in renderCalorieTracker(), and bumps SW v35 + Step 2 CSS parity', () => {
+  it('silently resets activeNutritionDate on showPage(dashboard), anchors Hero Set goal to s-goals, preserves collapse open states in renderCalorieTracker(), and bumps SW v36 + Step 2 CSS parity', () => {
     const { ctx, getEl } = setupNutritionOverhaulSandbox();
     const today = ctx.getLocalDateStr();
 
@@ -9466,9 +9466,9 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     assert.equal(getEl('nut-quick-foods-collapse').open, true);
     assert.equal(getEl('nut-micro-all-collapse').open, true);
 
-    // 4. SW v35 and Step 2 CSS selectors + zero backdrop-filter
+    // 4. SW v36 and Step 2 CSS selectors + zero backdrop-filter
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
     for (const sel of [
@@ -9482,7 +9482,7 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     }
   });
 
-  it('turns Dish Builder into a multi-ingredient Mixing Bowl with 1-tap staples, inline gram scaling, servings splitter, custom-gram fallback, and auto-width .btn-red (SW v35)', () => {
+  it('turns Dish Builder into a multi-ingredient Mixing Bowl with 1-tap staples, inline gram scaling, servings splitter, custom-gram fallback, and auto-width .btn-red (SW v36)', () => {
     const { ctx, getEl } = setupNutritionOverhaulSandbox();
     const today = ctx.getLocalDateStr();
     vm.runInContext(`
@@ -9613,9 +9613,9 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     assert.equal(custom2.grams, 15);
     assert.equal(Math.round(custom2.calories), 133);
 
-    // 5. CSS scopes .ib-studio .btn-red to width: auto, includes Mixing Bowl selectors, zero backdrop-filter, and SW v35
+    // 5. CSS scopes .ib-studio .btn-red to width: auto, includes Mixing Bowl selectors, zero backdrop-filter, and SW v36
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
     assert.match(css, /\.ib-studio\s+\.btn-red\s*\{[^}]*width\s*:\s*auto\b/);
@@ -9627,5 +9627,699 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     ]) {
       assert.ok(css.includes(sel), `css/style.css must style ${sel}`);
     }
+  });
+});
+
+describe('SW v36 Hardening — Sync, Encrypted Backup, Validation, AI Markdown & IDB Hydration', () => {
+  function makeSeparateStorage() {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key(i) { return [...map.keys()][i] ?? null; },
+      getItem(k) { return map.has(k) ? map.get(k) : null; },
+      setItem(k, v) { map.set(String(k), String(v)); },
+      removeItem(k) { map.delete(String(k)); },
+      clear() { map.clear(); },
+      _map: map,
+    };
+  }
+
+  it('persists native OAuth state in localStorage across WebView cold-starts and wipes fitdash_*, Health Connect keys, and IndexedDB stores safely', async () => {
+    const ls = makeSeparateStorage();
+    const ss = makeSeparateStorage();
+
+    // 1. Create native OAuth state in session A -> persisted in localStorage, not sessionStorage
+    const ctxA = createFitDashSandbox({ localStorage: ls, sessionStorage: ss });
+    ctxA.window.localStorage = ls;
+    ctxA.window.sessionStorage = ss;
+    loadScripts(ctxA, ['js/state.js', 'js/firebase-sync.js']);
+
+    const created = ctxA._createNativeAuthState('signin');
+    assert.ok(ls.getItem('fitdash_native_auth_state'), 'Native OAuth state must persist in localStorage');
+    assert.equal(ss.getItem('fitdash_native_auth_state'), null, 'sessionStorage should not hold duplicate copy when localStorage succeeds');
+
+    // 2. Cold-start simulation: fresh VM context (empty memory & empty sessionStorage) sharing localStorage
+    const ssCold = makeSeparateStorage();
+    const ctxB = createFitDashSandbox({ localStorage: ls, sessionStorage: ssCold });
+    ctxB.window.localStorage = ls;
+    ctxB.window.sessionStorage = ssCold;
+    loadScripts(ctxB, ['js/state.js', 'js/firebase-sync.js']);
+
+    const consumed = ctxB._consumeNativeAuthState(created.state);
+    assert.ok(consumed && consumed.state === created.state && consumed.mode === 'signin', 'Cold-start context must consume pending OAuth state from localStorage');
+    assert.equal(ls.getItem('fitdash_native_auth_state'), null, 'Consuming state must clear localStorage');
+
+    // 3. Legacy sessionStorage fallback still works and clears sessionStorage on consume
+    ssCold.setItem('fitdash_native_auth_state', JSON.stringify({ state: 'legacy_nonce_1234567890abcdef', mode: 'signin', createdAt: Date.now() }));
+    const consumedLegacy = ctxB._consumeNativeAuthState('legacy_nonce_1234567890abcdef');
+    assert.ok(consumedLegacy && consumedLegacy.state === 'legacy_nonce_1234567890abcdef');
+    assert.equal(ssCold.getItem('fitdash_native_auth_state'), null);
+
+    // 4. _wipeLocalCachesAndHealth clears fitdash_* + Health Connect + auth state + IDB stores without hanging
+    const deletedDbs = [];
+    const mockIndexedDB = {
+      deleteDatabase(name) {
+        deletedDbs.push(name);
+        const req = {};
+        if (name === 'reprix_nutrition_db') {
+          setTimeout(() => { if (typeof req.onblocked === 'function') req.onblocked(); }, 5);
+        } else {
+          setTimeout(() => { if (typeof req.onsuccess === 'function') req.onsuccess(); }, 5);
+        }
+        return req;
+      },
+    };
+    const lsWipe = makeSeparateStorage();
+    const ssWipe = makeSeparateStorage();
+    lsWipe.setItem('fitdash_sessions', '[{"id":1}]');
+    lsWipe.setItem('fitdash_health_meta', '{"connected":true}');
+    lsWipe.setItem('fitdash_health_daily', '{"2026-07-30":{"steps":9000}}');
+    lsWipe.setItem('fitdash_health_custom', '1');
+    lsWipe.setItem('fitdash_native_auth_state', '{"state":"abc"}');
+    lsWipe.setItem('fitdash_ai_config', '{"key":"secret"}');
+    lsWipe.setItem('fitdash_firebase_config', '{"projectId":"reprix-41390"}');
+    lsWipe.setItem('fitdash_theme', '"dark"');
+    lsWipe.setItem('unrelated_key', 'keep');
+    ssWipe.setItem('fitdash_native_auth_state', '{"state":"abc"}');
+
+    const ctxWipe = createFitDashSandbox({
+      localStorage: lsWipe,
+      sessionStorage: ssWipe,
+      indexedDB: mockIndexedDB,
+    });
+    ctxWipe.window.localStorage = lsWipe;
+    ctxWipe.window.sessionStorage = ssWipe;
+    ctxWipe.window.indexedDB = mockIndexedDB;
+    loadScripts(ctxWipe, ['js/state.js', 'js/firebase-sync.js']);
+
+    await ctxWipe._wipeLocalCachesAndHealth();
+    assert.equal(lsWipe.getItem('fitdash_sessions'), null);
+    assert.equal(lsWipe.getItem('fitdash_health_meta'), null);
+    assert.equal(lsWipe.getItem('fitdash_health_daily'), null);
+    assert.equal(lsWipe.getItem('fitdash_health_custom'), null);
+    assert.equal(lsWipe.getItem('fitdash_native_auth_state'), null);
+    assert.equal(lsWipe.getItem('fitdash_ai_config'), null);
+    assert.equal(ssWipe.getItem('fitdash_native_auth_state'), null);
+    assert.equal(lsWipe.getItem('fitdash_firebase_config'), '{"projectId":"reprix-41390"}');
+    assert.equal(lsWipe.getItem('fitdash_theme'), '"dark"');
+    assert.equal(lsWipe.getItem('unrelated_key'), 'keep');
+    assert.ok(deletedDbs.includes('reprix_exercise_db'), 'Local wipe must delete reprix_exercise_db');
+    assert.ok(deletedDbs.includes('reprix_nutrition_db'), 'Local wipe must delete reprix_nutrition_db');
+    assert.ok(deletedDbs.includes('fitdash_ai_chats_v1'), 'Local wipe must delete fitdash_ai_chats_v1');
+
+    // Missing indexedDB must resolve cleanly without throwing
+    const ctxNoIdb = createFitDashSandbox({ localStorage: makeSeparateStorage(), sessionStorage: makeSeparateStorage() });
+    loadScripts(ctxNoIdb, ['js/state.js', 'js/firebase-sync.js']);
+    await ctxNoIdb._wipeLocalCachesAndHealth();
+  });
+
+  it('hardens safeLoad() shape validation, parseLocalDate() non-string guards, mobileLogFood() routing, and Health Connect 500-entry cardio cap', () => {
+    const timers = [];
+    const routed = [];
+    let scrolled = 0;
+    let focused = 0;
+    const foodInput = makeElementStub('food-name-input');
+    foodInput.scrollIntoView = () => { scrolled++; };
+    foodInput.focus = () => { focused++; };
+
+    const ctx = createFitDashSandbox({
+      setTimeout(fn) { timers.push(fn); return timers.length; },
+      openNutritionTab(tab) { routed.push(['openNutritionTab', tab]); return tab; },
+      showPage(page) { routed.push(['showPage', page]); },
+    });
+    ctx.document.getElementById = (id) => (id === 'food-name-input' ? foodInput : makeElementStub(id));
+    loadScripts(ctx, ['js/state.js', 'js/health-sync.js']);
+
+    // 1. safeLoad() rejects corrupted shape mismatches and removes bad keys
+    ctx.localStorage.setItem('fitdash_bad_arr', JSON.stringify({ not: 'an-array' }));
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.safeLoad('fitdash_bad_arr', []))), []);
+    assert.equal(ctx.localStorage.getItem('fitdash_bad_arr'), null);
+
+    ctx.localStorage.setItem('fitdash_bad_obj_str', JSON.stringify('corrupted-string'));
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.safeLoad('fitdash_bad_obj_str', { a: 1 }))), { a: 1 });
+    assert.equal(ctx.localStorage.getItem('fitdash_bad_obj_str'), null);
+
+    ctx.localStorage.setItem('fitdash_bad_obj_arr', JSON.stringify([1, 2, 3]));
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.safeLoad('fitdash_bad_obj_arr', {}))), {});
+    assert.equal(ctx.localStorage.getItem('fitdash_bad_obj_arr'), null);
+
+    ctx.localStorage.setItem('fitdash_bad_num', JSON.stringify('42'));
+    assert.equal(ctx.safeLoad('fitdash_bad_num', 10), 10);
+    assert.equal(ctx.localStorage.getItem('fitdash_bad_num'), null);
+
+    ctx.localStorage.setItem('fitdash_bad_str', JSON.stringify(999));
+    assert.equal(ctx.safeLoad('fitdash_bad_str', 'default'), 'default');
+    assert.equal(ctx.localStorage.getItem('fitdash_bad_str'), null);
+
+    ctx.localStorage.setItem('fitdash_bad_bool', JSON.stringify('true'));
+    assert.equal(ctx.safeLoad('fitdash_bad_bool', false), false);
+    assert.equal(ctx.localStorage.getItem('fitdash_bad_bool'), null);
+
+    // null / undefined fallback preserves parsed value
+    ctx.localStorage.setItem('fitdash_any', JSON.stringify({ ok: true }));
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.safeLoad('fitdash_any', null))), { ok: true });
+
+    // 2. parseLocalDate() handles Date clones, invalid Date, non-strings, malformed strings, and YYYY-MM-DD
+    const srcDate = new Date(2026, 5, 14, 9, 30, 0);
+    const cloned = ctx.parseLocalDate(srcDate);
+    assert.notEqual(cloned, srcDate);
+    assert.equal(cloned.getTime(), srcDate.getTime());
+    for (const bad of [new Date('invalid'), 12345, {}, [], true, null, undefined, '', 'not-a-valid-date']) {
+      const parsed = ctx.parseLocalDate(bad);
+      assert.equal(Number.isFinite(parsed.getTime()), true, `parseLocalDate(${String(bad)}) must return a valid Date`);
+    }
+    const isoLocal = ctx.parseLocalDate('2026-08-19');
+    assert.equal(isoLocal.getFullYear(), 2026);
+    assert.equal(isoLocal.getMonth(), 7);
+    assert.equal(isoLocal.getDate(), 19);
+
+    // 3. mobileLogFood() routes to openNutritionTab('log') and scrolls/focuses #food-name-input
+    ctx.mobileLogFood();
+    assert.deepEqual(routed, [['openNutritionTab', 'log']]);
+    timers.forEach(fn => fn());
+    assert.equal(scrolled, 1);
+    assert.equal(focused, 1);
+
+    // Fallback when openNutritionTab is absent -> showPage('nutrition'), never dashboard
+    const fallbackRoutes = [];
+    const ctxFb = createFitDashSandbox({
+      setTimeout: () => 1,
+      showPage(page) { fallbackRoutes.push(page); },
+    });
+    loadScripts(ctxFb, ['js/state.js']);
+    ctxFb.mobileLogFood();
+    assert.deepEqual(fallbackRoutes, ['nutrition']);
+
+    // 4. mergeHealthWorkouts() caps cardioLog at 500 newest entries
+    const existing = [];
+    for (let i = 1; i <= 520; i++) {
+      const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+      const month = String(Math.floor((i - 1) / 28) % 12 + 1).padStart(2, '0');
+      const year = 2020 + Math.floor((i - 1) / 336);
+      existing.push({
+        id: 1000 + i,
+        date: `${year}-${month}-${day}`,
+        type: 'running',
+        duration: 30,
+        kcal: 250,
+        weekKey: `${year}-W01`,
+      });
+    }
+    const incoming = [
+      {
+        workoutType: 'running',
+        startDate: '2026-12-20T08:00:00.000Z',
+        endDate: '2026-12-20T08:40:00.000Z',
+        duration: 2400,
+        totalEnergyBurned: 360,
+        sourceId: 'hc-newest-1',
+      },
+      {
+        workoutType: 'cycling',
+        startDate: '2026-12-21T08:00:00.000Z',
+        endDate: '2026-12-21T08:30:00.000Z',
+        duration: 1800,
+        totalEnergyBurned: 280,
+        sourceId: 'hc-newest-2',
+      },
+    ];
+    const merged = JSON.parse(JSON.stringify(ctx.mergeHealthWorkouts(existing, incoming, '2026-W51')));
+    assert.equal(merged.cardioLog.length, 500, 'mergeHealthWorkouts must cap cardioLog at 500 entries');
+    assert.equal(merged.addedCount, 2);
+    assert.equal(merged.cardioLog[0].date, '2026-12-21');
+    assert.equal(merged.cardioLog[1].date, '2026-12-20');
+    assert.equal(merged.cardioLog.some(e => e.id === 1001), false, 'Oldest entries beyond 500 must be dropped');
+  });
+
+  it('encrypts/decrypts WebCrypto backups cleanly, excludes BACKUP_EXCLUDED_KEYS, and rejects wrong passwords without clobbering localStorage', async () => {
+    const downloads = [];
+    const alerts = [];
+    const confirms = [];
+    let nextPrompt = 'ReprixSecret#2026';
+    let nextConfirm = true;
+    let reloadCount = 0;
+    const readerTasks = [];
+
+    class FakeFileReader {
+      readAsText(file) {
+        const self = this;
+        const p = Promise.resolve().then(() => self.onload && self.onload({ target: { result: file._text } }));
+        readerTasks.push(p);
+      }
+    }
+
+    const { ctx } = setupAppSandbox(['js/data.js', 'js/state.js', 'js/ui.js'], {
+      crypto: globalThis.crypto,
+      TextEncoder,
+      TextDecoder,
+      Uint8Array,
+      FileReader: FakeFileReader,
+      alert(msg) { alerts.push(String(msg)); },
+      confirm(msg) { confirms.push(String(msg)); return nextConfirm; },
+      prompt() { return nextPrompt; },
+      location: { reload() { reloadCount++; } },
+    });
+    ctx.downloadText = (filename, content) => { downloads.push({ filename, content }); };
+    ctx.window.crypto = globalThis.crypto;
+    ctx.window.location = { reload() { reloadCount++; } };
+
+    // Seed exportable + excluded keys
+    ctx.localStorage.setItem('fitdash_sessions', JSON.stringify([{ id: 1, date: '2026-07-01' }]));
+    ctx.localStorage.setItem('fitdash_calorie_log', JSON.stringify({ '2026-07-01': [{ name: 'Oats', calories: 300 }] }));
+    ctx.localStorage.setItem('fitdash_weights', JSON.stringify([{ date: '2026-07-01', val: 75 }]));
+    ctx.localStorage.setItem('fitdash_goals', JSON.stringify({ calTarget: 2200 }));
+    ctx.localStorage.setItem('fitdash_ai_config', JSON.stringify({ apiKey: 'sk-secret-key' }));
+    ctx.localStorage.setItem('fitdash_firebase_config', JSON.stringify({ apiKey: 'AIza-secret' }));
+    ctx.localStorage.setItem('fitdash_sync_meta', JSON.stringify({ uid: 'u-123' }));
+
+    const payload = await ctx.exportEncryptedBackup();
+    assert.equal(payload.version, 1);
+    assert.equal(payload.encrypted, true);
+    assert.equal(payload.format, 'reprix-encrypted-backup');
+    assert.equal(downloads.length, 1);
+    const exportedJson = downloads[0].content;
+
+    assert.equal(ctx.isEncryptedBackupPayload(payload), true);
+    assert.equal(ctx.isEncryptedBackupPayload({ iv: [1], ciphertext: [2] }), true);
+    assert.equal(ctx.isEncryptedBackupPayload({ version: 1, salt: [1], iv: [2], data: [3] }), true);
+    assert.equal(ctx.isEncryptedBackupPayload({ fitdash_goals: '{}' }), false);
+
+    // Direct decrypt verifies BACKUP_EXCLUDED_KEYS were never included
+    const decrypted = JSON.parse(JSON.stringify(await ctx.decryptBackupPayload(payload, 'ReprixSecret#2026')));
+    assert.ok(decrypted.fitdash_sessions);
+    assert.ok(decrypted.fitdash_calorie_log);
+    assert.ok(decrypted.fitdash_weights);
+    assert.ok(decrypted.fitdash_goals);
+    assert.equal('fitdash_ai_config' in decrypted, false);
+    assert.equal('fitdash_firebase_config' in decrypted, false);
+    assert.equal('fitdash_sync_meta' in decrypted, false);
+
+    // Wrong password rejects cleanly
+    await assert.rejects(() => ctx.decryptBackupPayload(payload, 'WrongPassword!'), /password|corrupted/i);
+
+    // Overwrite localStorage with sentinel values to test importAllData() safety on wrong password / cancel
+    ctx.localStorage.setItem('fitdash_goals', JSON.stringify({ calTarget: 1999 }));
+    ctx.localStorage.setItem('fitdash_ai_config', JSON.stringify({ apiKey: 'keep-local-key' }));
+
+    // Case 1: Wrong password during importAllData leaves existing data untouched
+    nextPrompt = 'WrongPassword!';
+    ctx.importAllData({ target: { files: [{ size: exportedJson.length, _text: exportedJson }] } });
+    await Promise.all(readerTasks.splice(0));
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_goals')).calTarget, 1999);
+    assert.equal(reloadCount, 0);
+    assert.match(alerts[alerts.length - 1], /Could not decrypt backup/i);
+
+    // Case 2: Cancel password prompt leaves existing data untouched
+    nextPrompt = null;
+    ctx.importAllData({ target: { files: [{ size: exportedJson.length, _text: exportedJson }] } });
+    await Promise.all(readerTasks.splice(0));
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_goals')).calTarget, 1999);
+    assert.equal(reloadCount, 0);
+
+    // Case 3: Correct password shows pre-restore category summary and restores non-excluded keys
+    nextPrompt = 'ReprixSecret#2026';
+    nextConfirm = true;
+    ctx.importAllData({ target: { files: [{ size: exportedJson.length, _text: exportedJson }] } });
+    await Promise.all(readerTasks.splice(0));
+    assert.equal(confirms.length, 1);
+    assert.match(confirms[0], /5 data keys/i);
+    assert.match(confirms[0], /sessions/i);
+    assert.match(confirms[0], /foods/i);
+    assert.match(confirms[0], /weights/i);
+    assert.match(confirms[0], /goals/i);
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_goals')).calTarget, 2200);
+    assert.equal(JSON.parse(ctx.localStorage.getItem('fitdash_ai_config')).apiKey, 'keep-local-key');
+    assert.equal(reloadCount, 1);
+  });
+
+  it('validates saveProfileSettings() and logSleep(), eliminates double-render on openNutritionTab()/openSettingsTab(), hardens quicklog.js, and routes REMINDER_ACTIONS.meal to Nutrition', () => {
+    const alerts = [];
+    const { ctx, getEl } = setupAppSandbox(
+      ['js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js', 'js/ui.js', 'js/nutrition.js', 'js/quicklog.js', 'js/reminders.js'],
+      { alert(msg) { alerts.push(String(msg)); } }
+    );
+
+    // 1. saveProfileSettings() rejects invalid non-empty inputs without saving or coercing to null
+    vm.runInContext(`userProfile = { height: 175, weight: 75, age: 28, gender: 'male', activity: 'moderate' };`, ctx);
+    getEl('s-gender').value = 'male';
+    getEl('s-activity').value = 'moderate';
+    for (const [h, w, a] of [['abc', '75', '28'], ['0', '75', '28'], ['175', '-5', '28'], ['175', '75', '9'], ['175', '75', '25.5']]) {
+      getEl('s-height').value = h;
+      getEl('s-weight').value = w;
+      getEl('s-age').value = a;
+      ctx.saveProfileSettings();
+      const prof = JSON.parse(JSON.stringify(vm.runInContext('userProfile', ctx)));
+      assert.equal(prof.height, 175);
+      assert.equal(prof.weight, 75);
+      assert.equal(prof.age, 28);
+    }
+    // Valid profile saves once (no redundant duplicate save('fitdash_profile', ...))
+    let profileWrites = 0;
+    const origSetItem = ctx.localStorage.setItem.bind(ctx.localStorage);
+    ctx.localStorage.setItem = (k, v) => { if (k === 'fitdash_profile') profileWrites++; return origSetItem(k, v); };
+    getEl('s-height').value = '180';
+    getEl('s-weight').value = '80';
+    getEl('s-age').value = '30';
+    ctx.saveProfileSettings();
+    ctx.localStorage.setItem = origSetItem;
+    assert.equal(profileWrites, 1, 'saveProfileSettings must write fitdash_profile exactly once');
+    assert.equal(vm.runInContext('userProfile.height', ctx), 180);
+
+    // 2. logSleep() rejects invalid HH:MM and 0h identical bed/wake times
+    vm.runInContext(`sleepHistory = []; currentSleepQuality = 4;`, ctx);
+    for (const [bed, wake] of [['25:00', '07:00'], ['23:60', '07:00'], ['abc', '07:00'], ['23:00', '23:00']]) {
+      getEl('sleep-bedtime').value = bed;
+      getEl('sleep-wake').value = wake;
+      ctx.logSleep();
+      assert.equal(vm.runInContext('sleepHistory.length', ctx), 0, `logSleep(${bed}, ${wake}) must not save invalid entry`);
+    }
+    getEl('sleep-bedtime').value = '23:00';
+    getEl('sleep-wake').value = '06:30';
+    ctx.logSleep();
+    assert.equal(vm.runInContext('sleepHistory.length', ctx), 1);
+    assert.equal(vm.runInContext('sleepHistory[0].hours', ctx), 7.5);
+
+    // 3. openNutritionTab() and openSettingsTab() pass skipTabSwitch so each tab renders once, not twice
+    vm.runInContext(`
+      globalThis._nutSwitchCount = 0;
+      globalThis._setSwitchCount = 0;
+      const _origNutSwitch = switchNutritionTab;
+      switchNutritionTab = function(tab, opts) { globalThis._nutSwitchCount++; return _origNutSwitch(tab, opts); };
+      const _origSetSwitch = switchSettingsTab;
+      switchSettingsTab = function(tab, opts) { globalThis._setSwitchCount++; return _origSetSwitch(tab, opts); };
+    `, ctx);
+    ctx.openNutritionTab('recipes');
+    assert.equal(ctx._nutSwitchCount, 1, 'openNutritionTab must call switchNutritionTab once, not twice');
+    ctx.openSettingsTab('goals');
+    assert.equal(ctx._setSwitchCount, 1, 'openSettingsTab must call switchSettingsTab once, not twice');
+
+    // 4. quicklog.js generates unique set keys in same-ms rapid calls and preserves micros on pinned favorites
+    const origDateNow = ctx.Date.now;
+    ctx.Date.now = () => 1760000000000;
+    vm.runInContext(`sessions = []; qlActiveExercise = 'Barbell Bench Press';`, ctx);
+    getEl('ql-set-weight').value = '80';
+    getEl('ql-set-reps').value = '8';
+    ctx.quickLogSet();
+    getEl('ql-set-weight').value = '80';
+    getEl('ql-set-reps').value = '8';
+    ctx.quickLogSet();
+    getEl('ql-set-weight').value = '80';
+    getEl('ql-set-reps').value = '8';
+    ctx.quickLogSet();
+    ctx.Date.now = origDateNow;
+    const quickKeys = Object.keys(vm.runInContext('sessions[0].exercises', ctx));
+    assert.equal(quickKeys.length, 3, 'Three rapid same-ms quickLogSet() calls must produce 3 unique keys');
+    assert.equal(new Set(quickKeys).size, 3);
+
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      favoriteFoods = [];
+      calorieLog = {
+        '${today}': [{
+          name: 'Spinach Salmon Bowl',
+          grams: 250,
+          calories: 460,
+          protein: 38,
+          carbs: 28,
+          fat: 20,
+          country: 'INT',
+          micros: { fiber_g: 6, iron_mg: 3.2, potassium_mg: 780 }
+        }]
+      };
+    `, ctx);
+    ctx.toggleFavoriteFoodFromEntry(0);
+    const pinnedFav = JSON.parse(JSON.stringify(vm.runInContext('favoriteFoods[0]', ctx)));
+    assert.deepEqual(pinnedFav.micros, { fiber_g: 6, iron_mg: 3.2, potassium_mg: 780 });
+    const btnHtml = ctx.qlFoodButton({ ...pinnedFav, pinned: true });
+    assert.ok(btnHtml.includes('data-micros='), 'qlFoodButton must serialize micros into data-micros');
+
+    const fakeFavBtn = {
+      dataset: {
+        name: pinnedFav.name,
+        kcal: String(pinnedFav.kcal),
+        protein: String(pinnedFav.protein),
+        carbs: String(pinnedFav.carbs),
+        fat: String(pinnedFav.fat),
+        grams: String(pinnedFav.grams),
+        country: 'INT',
+        micros: JSON.stringify(pinnedFav.micros),
+      },
+    };
+    ctx.quickLogFood(fakeFavBtn);
+    const relogged = JSON.parse(JSON.stringify(vm.runInContext(`calorieLog['${today}'][1]`, ctx)));
+    assert.deepEqual(relogged.micros, { fiber_g: 6, iron_mg: 3.2, potassium_mg: 780 });
+
+    // Backward compatibility: favorite without micros still logs cleanly
+    ctx.quickLogFood({ dataset: { name: 'Plain Rice', kcal: '200', protein: '4', carbs: '44', fat: '0.5', grams: '150', country: 'INT' } });
+    assert.equal(vm.runInContext(`calorieLog['${today}'].length`, ctx), 3);
+
+    // 5. REMINDER_ACTIONS.meal routes to Nutrition log tab instead of Dashboard
+    const mealRoutes = [];
+    const ctxRem = createFitDashSandbox({
+      setTimeout: (fn) => { fn(); return 1; },
+      setInterval: () => 1,
+      clearInterval() {},
+      URLSearchParams,
+      location: { search: '' },
+      dateToStableStr: (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+      openNutritionTab(tab, opts) { mealRoutes.push(['openNutritionTab', tab, opts]); },
+      showPage(page) { mealRoutes.push(['showPage', page]); },
+      qlScrollTo(id) { mealRoutes.push(['qlScrollTo', id]); },
+    });
+    loadScripts(ctxRem, ['js/data.js', 'js/state.js', 'js/reminders.js']);
+    vm.runInContext('REMINDER_ACTIONS.meal.run()', ctxRem);
+    assert.equal(mealRoutes[0][0], 'openNutritionTab');
+    assert.equal(mealRoutes[0][1], 'log');
+    assert.deepEqual(mealRoutes[1], ['qlScrollTo', 'food-name-input']);
+
+    // 6. Static index.html copy & CSS rich markdown / mobile stacking / SW v36 verification
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    assert.match(html, /API keys and cloud sync tokens are excluded/i);
+    assert.match(html, /password-encrypted backup/i);
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false);
+    for (const sel of [
+      '.chat-md-h', '.chat-md-hr', '.chat-md-list', '.chat-md-quote',
+      '[data-theme="light"] .chat-md-quote', '[data-wallpaper="on"] .chat-md-quote',
+      '.ib-footer-bar > button:nth-child(3)',
+    ]) {
+      assert.ok(css.includes(sel), `css/style.css must define ${sel}`);
+    }
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v36'/);
+  });
+
+  it('renders rich XSS-safe AI chat markdown, fixes recomp/swarm signals & 0g meal swaps, and sequences Exercise Library IDB hydration before auto-sync', async () => {
+    const { ctx, getEl } = setupAppSandbox(
+      ['js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js', 'js/ui.js', 'js/nutrition.js', 'js/ai.js'],
+      {
+        aiConfig: { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'test-key' },
+      }
+    );
+
+    // 1. Rich Chat Markdown Formatter + strict XSS escaping
+    const mdSample = [
+      '### Daily Plan <script>alert(1)</script>',
+      '---',
+      '- **Protein**: *160g* target & `2*3*4` stays intact',
+      '* <img src=x onerror=alert(1)> safe item',
+      '• Bullet with [Guide](https://example.com/a*b) and [Bad](javascript:alert(1))',
+      '1. First *step*',
+      '2. Second **step**',
+      '> Keep consistency >150g protein <svg onload=alert(1)>',
+      '| Meal | Kcal |',
+      '| --- | --- |',
+      '| **Oats** | *320* |',
+      'Math check: foo*bar*baz and 2 * 3 = 6',
+    ].join('\n');
+    const rendered = ctx.formatAIResponse(mdSample);
+    assert.ok(rendered.includes('<div class="chat-md-h">Daily Plan &lt;script&gt;alert(1)&lt;/script&gt;</div>'));
+    assert.ok(rendered.includes('<hr class="chat-md-hr">'));
+    assert.ok(rendered.includes('<ul class="chat-md-list">'));
+    assert.ok(rendered.includes('<li><strong>Protein</strong>: <em>160g</em> target &amp; <code'));
+    assert.ok(rendered.includes('<ol class="chat-md-list"><li>First <em>step</em></li><li>Second <strong>step</strong></li></ol>'));
+    assert.ok(rendered.includes('<blockquote class="chat-md-quote">Keep consistency &gt;150g protein &lt;svg onload=alert(1)&gt;</blockquote>'));
+    assert.ok(rendered.includes('<table><tr><th>Meal</th><th>Kcal</th></tr><tr><td><strong>Oats</strong></td><td><em>320</em></td></tr></table>'));
+    assert.ok(rendered.includes('href="https://example.com/a*b"'));
+    assert.ok(rendered.includes('foo*bar*baz'));
+    assert.equal(rendered.includes('<script>'), false);
+    assert.equal(rendered.includes('<img '), false);
+    assert.equal(rendered.includes('<svg '), false);
+    assert.equal(rendered.includes('href="javascript:'), false);
+
+    // 2. _AI_GOAL_NUMERIC_SPECS allows 900g carbs & _collectAIRecompContext reads weekPlan
+    const goals900 = JSON.parse(JSON.stringify(ctx._normalizeAIGoalPatch({ carbTarget: 900 })));
+    assert.equal(goals900.carbTarget, 900, 'carbTarget up to 900g must be preserved (not clamped at 800g)');
+    const goals950 = JSON.parse(JSON.stringify(ctx._normalizeAIGoalPatch({ carbTarget: 950 })));
+    assert.equal(goals950.carbTarget, 900, 'carbTarget > 900g must clamp at 900g');
+
+    vm.runInContext(`
+      weekPlan = [
+        { routine: 'rest', time: '' },
+        { routine: 'A', time: '07:00' },
+        { routine: 'B', time: '07:00' },
+        { routine: 'rest', time: '' },
+        { routine: 'A', time: '07:00' },
+        { routine: 'B', time: '07:00' },
+        { routine: 'C', time: '09:00' }
+      ];
+      userProfile = { height: 178, weight: 76, age: 27, gender: 'male', activity: 'moderate', schedule: [1, 3] };
+    `, ctx);
+    const recompCtx = JSON.parse(JSON.stringify(ctx._collectAIRecompContext()));
+    assert.equal(recompCtx.plannedTrainingDays, 5, '_collectAIRecompContext must count non-rest days from weekPlan');
+
+    // Recomp preview & fallback notice render .recomp-ai-actions
+    const prevEl = getEl('ai-recomp-preview');
+    const statEl = getEl('recomp-ai-status');
+    ctx._renderAIRecompFallbackNotice(prevEl, statEl, { code: 'missing_key', error: 'No key' });
+    assert.ok(prevEl.innerHTML.includes('class="recomp-ai-actions"'));
+    ctx._renderAIRecompPreview(prevEl, statEl, {
+      mode: 'recomp',
+      summary: 'Balanced recomp',
+      calTarget: 2300,
+      proteinTarget: 165,
+      carbTarget: 250,
+      fatTarget: 70,
+      recompCycling: false,
+      adjustments: ['Hit 165g protein daily'],
+    });
+    assert.ok(prevEl.innerHTML.includes('class="recomp-ai-actions"'));
+
+    // 3. _swarmCollectLiveSignals ignores stale sleep entries & doesn't misfire midday recomp deficit
+    const today = ctx.getLocalDateStr();
+    const staleDate = new Date();
+    staleDate.setDate(staleDate.getDate() - 10);
+    const staleKey = `${staleDate.getFullYear()}-${String(staleDate.getMonth() + 1).padStart(2, '0')}-${String(staleDate.getDate()).padStart(2, '0')}`;
+    const hasSleepDeficitAlert = (sig) => Array.isArray(sig.synergyAlerts) && sig.synergyAlerts.some(a => a.id === 'low-sleep-deficit');
+
+    // Case A: Stale sleep (>2 days old) even on explicit cut must NOT trigger low-sleep-deficit
+    vm.runInContext(`
+      userProfile = { height: 178, weight: 76, age: 27, gender: 'male', activity: 'moderate' };
+      userGoals = { goalType: 'cut', calTarget: 2000, proteinTarget: 160, carbTarget: 200, fatTarget: 60, waterTarget: 3000 };
+      calorieLog = { '${today}': [{ name: 'Breakfast', calories: 500, protein: 40, carbs: 50, fat: 15 }] };
+      sleepHistory = [{ date: '${staleKey}', hours: 4.5, quality: 2 }];
+    `, ctx);
+    assert.equal(hasSleepDeficitAlert(JSON.parse(JSON.stringify(ctx._swarmCollectLiveSignals()))), false, 'Stale sleep entry (>2 days old) must not trigger low-sleep-deficit');
+
+    // Case B: Recent low sleep during midday recomp (calTarget >= tdee - 50, remainingKcal > 0) must NOT misfire deficit
+    vm.runInContext(`
+      userGoals = { goalType: 'recomp', calTarget: 2800, proteinTarget: 160, carbTarget: 280, fatTarget: 75, waterTarget: 3000 };
+      sleepHistory = [{ date: '${today}', hours: 5.0, quality: 2 }];
+    `, ctx);
+    assert.equal(hasSleepDeficitAlert(JSON.parse(JSON.stringify(ctx._swarmCollectLiveSignals()))), false, 'Midday recomp with remaining calories must not misfire isCalorieDeficit');
+
+    // Case C: Recent low sleep during explicit cut triggers low-sleep-deficit
+    vm.runInContext(`userGoals.goalType = 'cut';`, ctx);
+    assert.equal(hasSleepDeficitAlert(JSON.parse(JSON.stringify(ctx._swarmCollectLiveSignals()))), true, 'Recent low sleep during cut must trigger low-sleep-deficit');
+
+    // Case D: Recent low sleep during recomp when calTarget < tdee - 50 also triggers low-sleep-deficit
+    vm.runInContext(`
+      userGoals.goalType = 'recomp';
+      userGoals.calTarget = 1900;
+    `, ctx);
+    assert.equal(hasSleepDeficitAlert(JSON.parse(JSON.stringify(ctx._swarmCollectLiveSignals()))), true, 'Recent low sleep with calTarget < tdee - 50 must trigger low-sleep-deficit');
+
+    // 4. swapAIMealWithAI preserves 0g carbs/fat and allows concurrent unrelated slot swaps without false cancellation
+    const deferred = {};
+    ctx.callAI = async (messages) => {
+      const userMsg = Array.isArray(messages) ? messages.map(m => m.content || '').join('\n') : String(messages || '');
+      const slot = /Slot to replace:\s*lunch/i.test(userMsg) ? 'lunch' : 'breakfast';
+      return new Promise(resolve => { deferred[slot] = resolve; });
+    };
+    vm.runInContext(`
+      aiConfig = { provider: 'openai', model: 'gpt-4o-mini', apiKey: 'test-key' };
+      aiPlan = {
+        dailyCal: 900,
+        meals: {
+          breakfast: [{ name: 'Old Toast', kcal: 400, protein: 12, carbs: 60, fat: 12, emoji: '🍞', desc: '' }],
+          lunch: [{ name: 'Old Pasta', kcal: 500, protein: 20, carbs: 70, fat: 14, emoji: '🍝', desc: '' }],
+          dinner: [],
+          snacks: []
+        }
+      };
+    `, ctx);
+    const pB = ctx.swapAIMealWithAI('breakfast', 0);
+    const pL = ctx.swapAIMealWithAI('lunch', 0);
+    await new Promise(r => setTimeout(r, 10));
+    deferred.breakfast(JSON.stringify({
+      name: 'Egg White Omelette',
+      emoji: '🍳',
+      desc: 'Pure protein omelette',
+      kcal: 180,
+      protein: 36,
+      carbs: 0,
+      fat: 0,
+      ingredients: [{ name: 'Egg whites', grams: 300 }],
+      steps: ['Cook in nonstick pan.'],
+    }));
+    deferred.lunch(JSON.stringify({
+      name: 'Grilled Chicken Plate',
+      emoji: '🍗',
+      desc: 'Lean chicken',
+      kcal: 320,
+      protein: 52,
+      carbs: 0,
+      fat: 8,
+      ingredients: [{ name: 'Chicken breast', grams: 220 }],
+      steps: ['Grill until cooked.'],
+    }));
+    const [resB, resL] = await Promise.all([pB, pL]);
+    assert.ok(resB && resB.name === 'Egg White Omelette');
+    assert.equal(resB.carbs, 0, 'swapAIMealWithAI must preserve 0g carbs');
+    assert.equal(resB.fat, 0, 'swapAIMealWithAI must preserve 0g fat');
+    assert.ok(resL && resL.name === 'Grilled Chicken Plate', 'Concurrent swap on a different slot must not be falsely cancelled');
+    assert.equal(resL.carbs, 0);
+
+    // 5. openExerciseLibraryModal waits for pending IDB hydration before _maybeAutoSyncExerciseLibrary()
+    const events = [];
+    let resolveHydrate;
+    let rejectHydrate;
+    let isHydrated = false;
+    const modalEls = new Map();
+    const ctxLib = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      requestAnimationFrame: () => 1,
+      getExerciseDbStatus: () => ({ hydrated: isHydrated, count: 100, curatedCount: 100, onlineCount: 0, lastSyncAt: null }),
+      hydrateExerciseDbFromIDB: () => new Promise((res, rej) => { resolveHydrate = res; rejectHydrate = rej; }),
+      searchExerciseDb: () => [],
+      getExerciseDbFacets: () => ({ muscles: [], equipment: [], categories: [] }),
+    });
+    ctxLib.document.getElementById = (id) => modalEls.get(id) || null;
+    ctxLib.document.createElement = (tag) => {
+      const el = makeElementStub(tag);
+      return el;
+    };
+    ctxLib.document.body.appendChild = (el) => { if (el && el.id) modalEls.set(el.id, el); return el; };
+    for (const staticId of ['modal', 'preworkout-modal', 'postworkout-modal', 'recovery-modal', 'setup-weight', 'share-modal', 'custom-exercises-list']) {
+      modalEls.set(staticId, makeElementStub(staticId));
+    }
+    loadScripts(ctxLib, ['js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js']);
+    vm.runInContext(`
+      _maybeAutoSyncExerciseLibrary = function() { globalThis._syncEvents.push('autoSync'); };
+    `, Object.assign(ctxLib, { _syncEvents: events }));
+
+    // Case A: Not hydrated -> does NOT auto-sync before hydration resolves
+    ctxLib.openExerciseLibraryModal();
+    assert.deepEqual(events, [], 'openExerciseLibraryModal must wait for hydrateExerciseDbFromIDB() before auto-syncing');
+    isHydrated = true;
+    resolveHydrate();
+    await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(events, ['autoSync'], 'openExerciseLibraryModal must auto-sync after IDB hydration resolves');
+
+    // Case B: Hydration rejects -> still auto-syncs inside .catch() while modal is open
+    events.length = 0;
+    isHydrated = false;
+    ctxLib.openExerciseLibraryModal();
+    assert.deepEqual(events, []);
+    rejectHydrate(new Error('IDB unavailable'));
+    await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(events, ['autoSync'], 'openExerciseLibraryModal must fall back to auto-sync if IDB hydration rejects');
+
+    // Case C: Already hydrated -> calls auto-sync immediately
+    events.length = 0;
+    isHydrated = true;
+    ctxLib.openExerciseLibraryModal();
+    assert.deepEqual(events, ['autoSync'], 'openExerciseLibraryModal must auto-sync immediately when already hydrated');
   });
 });

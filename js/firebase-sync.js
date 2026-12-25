@@ -33,6 +33,14 @@ const NATIVE_AUTH_CALLBACK_HOST = 'auth';
 const NATIVE_AUTH_STATE_KEY = 'fitdash_native_auth_state';
 const NATIVE_AUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const NATIVE_BROWSER_FINISH_GRACE_MS = 1500;
+const LOCAL_WIPE_KEEP_KEYS = ['fitdash_firebase_config', 'fitdash_theme'];
+const LOCAL_WIPE_IDB_NAMES = [
+  'fitdash_ai_chats_v1',
+  'fitdash_theme_media',
+  'reprix_exercise_db',
+  'reprix_nutrition_db',
+];
+const LOCAL_WIPE_IDB_TIMEOUT_MS = 1000;
 
 let _nativeAuthStateMem = null;
 let _nativeReauthPending = null;
@@ -401,25 +409,43 @@ function _generateNativeAuthNonce() {
 
 function _clearNativeAuthState() {
   _nativeAuthStateMem = null;
+  try { localStorage.removeItem(NATIVE_AUTH_STATE_KEY); } catch(_) {}
   try { sessionStorage.removeItem(NATIVE_AUTH_STATE_KEY); } catch(_) {}
 }
 
 function _readNativeAuthState() {
-  try {
-    const raw = sessionStorage.getItem(NATIVE_AUTH_STATE_KEY);
-    if(raw) {
-      const parsed = JSON.parse(raw);
-      if(parsed && typeof parsed === 'object') return parsed;
-    }
-  } catch(_) {}
+  const stores = [
+    typeof localStorage !== 'undefined' ? localStorage : null,
+    typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+  ];
+  for(const store of stores) {
+    if(!store) continue;
+    try {
+      const raw = store.getItem(NATIVE_AUTH_STATE_KEY);
+      if(raw) {
+        const parsed = JSON.parse(raw);
+        if(parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      }
+    } catch(_) {}
+  }
   return _nativeAuthStateMem;
 }
 
 function _createNativeAuthState(mode = 'signin') {
   const cleanMode = mode === 'reauth' ? 'reauth' : 'signin';
   const record = { state: _generateNativeAuthNonce(), mode: cleanMode, createdAt: Date.now() };
+  const serialized = JSON.stringify(record);
   _nativeAuthStateMem = record;
-  try { sessionStorage.setItem(NATIVE_AUTH_STATE_KEY, JSON.stringify(record)); } catch(_) {}
+  let persisted = false;
+  try {
+    localStorage.setItem(NATIVE_AUTH_STATE_KEY, serialized);
+    persisted = true;
+  } catch(_) {}
+  if(!persisted) {
+    try { sessionStorage.setItem(NATIVE_AUTH_STATE_KEY, serialized); } catch(_) {}
+  } else if(typeof sessionStorage !== 'undefined' && typeof localStorage !== 'undefined' && sessionStorage !== localStorage) {
+    try { sessionStorage.removeItem(NATIVE_AUTH_STATE_KEY); } catch(_) {}
+  }
   return record;
 }
 
@@ -436,6 +462,98 @@ function _consumeNativeAuthState(expectedState) {
   }
   _clearNativeAuthState();
   return stored;
+}
+
+function _collectStorageKeys(storage) {
+  const keys = new Set();
+  if(!storage) return keys;
+  try {
+    if(typeof storage.length === 'number' && typeof storage.key === 'function') {
+      for(let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if(typeof k === 'string') keys.add(k);
+      }
+    }
+  } catch(_) {}
+  try {
+    Object.keys(storage).forEach(k => keys.add(k));
+  } catch(_) {}
+  return keys;
+}
+
+function _deleteIndexedDbSafe(name, timeoutMs = LOCAL_WIPE_IDB_TIMEOUT_MS) {
+  return new Promise(resolve => {
+    const idb = (typeof indexedDB !== 'undefined' && indexedDB) ||
+      (typeof window !== 'undefined' && window && window.indexedDB);
+    if(!idb || typeof idb.deleteDatabase !== 'function') {
+      resolve(false);
+      return;
+    }
+    let settled = false;
+    let timer = null;
+    const finish = ok => {
+      if(settled) return;
+      settled = true;
+      if(timer !== null) { clearTimeout(timer); timer = null; }
+      resolve(ok);
+    };
+    timer = setTimeout(() => finish(false), timeoutMs);
+    try {
+      const req = idb.deleteDatabase(name);
+      if(!req || typeof req !== 'object') {
+        finish(false);
+        return;
+      }
+      req.onsuccess = () => finish(true);
+      req.onerror = () => finish(false);
+      req.onblocked = () => {
+        if(timer !== null) clearTimeout(timer);
+        timer = setTimeout(() => finish(false), Math.min(timeoutMs, 250));
+      };
+    } catch(_) {
+      finish(false);
+    }
+  });
+}
+
+async function _wipeLocalCachesAndHealth({ keepKeys = LOCAL_WIPE_KEEP_KEYS } = {}) {
+  const keep = new Set(Array.isArray(keepKeys) ? keepKeys : []);
+  _clearNativeAuthState();
+
+  const ls = (typeof localStorage !== 'undefined' && localStorage) || null;
+  if(ls) {
+    _collectStorageKeys(ls).forEach(k => {
+      if(k.startsWith('fitdash_') && !keep.has(k)) {
+        try { ls.removeItem(k); } catch(_) {}
+      }
+    });
+    ['fitdash_health_meta', 'fitdash_health_daily', NATIVE_AUTH_STATE_KEY].forEach(k => {
+      if(!keep.has(k)) {
+        try { ls.removeItem(k); } catch(_) {}
+      }
+    });
+  }
+
+  const ss = (typeof sessionStorage !== 'undefined' && sessionStorage) || null;
+  if(ss) {
+    _collectStorageKeys(ss).forEach(k => {
+      if((k.startsWith('fitdash_') || k === NATIVE_AUTH_STATE_KEY) && !keep.has(k)) {
+        try { ss.removeItem(k); } catch(_) {}
+      }
+    });
+    try { ss.removeItem(NATIVE_AUTH_STATE_KEY); } catch(_) {}
+  }
+
+  try {
+    if(typeof healthDaily !== 'undefined' && healthDaily && typeof healthDaily === 'object') {
+      healthDaily = {};
+    }
+    if(typeof healthMeta !== 'undefined' && healthMeta && typeof healthMeta === 'object') {
+      healthMeta = { connected: false, lastSyncAt: null, lastCounts: null, authorized: [] };
+    }
+  } catch(_) {}
+
+  await Promise.all(LOCAL_WIPE_IDB_NAMES.map(name => _deleteIndexedDbSafe(name)));
 }
 
 function _parseNativeAuthCallbackUrl(rawUrl) {
@@ -647,14 +765,17 @@ async function cloudSignOut() {
   try { await cloud.sdk.auth.signOut(cloud.auth); } catch(err) { alert(friendlyAuthError(err)); return; }
   authModalView = 'signin';
   renderAuthModal();
+  if(!keepCopy) {
+    await _wipeLocalCachesAndHealth();
+    const loc = (typeof location !== 'undefined' && location) || (typeof window !== 'undefined' && window.location);
+    if(loc && typeof loc.reload === 'function') loc.reload();
+    return;
+  }
+  _clearNativeAuthState();
   const meta = loadSyncMeta();
   meta.uid = null; meta.lastSyncAt = 0; meta.cloudMod = {};
-  if(!keepCopy || synced) meta.tomb = {};
+  if(synced) meta.tomb = {};
   storeSyncMeta(meta);
-  if(!keepCopy) {
-    CLOUD_SYNC_KEYS.forEach(k => localStorage.removeItem(k));
-    location.reload();
-  }
 }
 
 async function cloudSyncNow() {
@@ -1018,10 +1139,10 @@ async function cloudDeleteAccount() {
       if(reauth === 'redirect') return;
       await cloud.sdk.auth.deleteUser(user);
     }
-    const keep = ['fitdash_firebase_config', 'fitdash_theme'];
-    Object.keys(localStorage).filter(k => k.startsWith('fitdash_') && !keep.includes(k)).forEach(k => localStorage.removeItem(k));
+    await _wipeLocalCachesAndHealth();
     alert('Your Reprix account and all of its data have been deleted.');
-    location.reload();
+    const loc = (typeof location !== 'undefined' && location) || (typeof window !== 'undefined' && window.location);
+    if(loc && typeof loc.reload === 'function') loc.reload();
   } catch(err) {
     // Keep pushes paused so a half-finished deletion can't re-upload data before the user retries.
     const msg = cloudDocDeleted
