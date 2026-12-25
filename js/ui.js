@@ -3949,3 +3949,218 @@ function closePrivacyModal() {
   document.getElementById('privacy-modal').classList.remove('open');
 }
 document.getElementById('privacy-modal').addEventListener('click', e => { if(e.target.id === 'privacy-modal') closePrivacyModal(); });
+
+// ══ REPRIX KINETIC INTRO SPLASH ════════════════════════════════
+const REPRIX_SPLASH_KEY = 'reprix_splash_seen';
+let _splashPctTimer = null;
+let _splashPctUsesInterval = false;
+let _splashAutoTimer = null;
+let _splashFailsafeTimer = null;
+let _splashRemoveTimer = null;
+let _splashClickEl = null;
+let _splashClickHandler = null;
+let _splashKeyHandler = null;
+
+function _markReprixSplashSeen() {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage && typeof sessionStorage.setItem === 'function') {
+      sessionStorage.setItem(REPRIX_SPLASH_KEY, '1');
+    }
+  } catch (_) { /* ignore storage restrictions */ }
+}
+
+function _hasSeenReprixSplash() {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage && typeof sessionStorage.getItem === 'function') {
+      return sessionStorage.getItem(REPRIX_SPLASH_KEY) === '1';
+    }
+  } catch (_) { /* ignore storage restrictions */ }
+  return false;
+}
+
+function _prefersReducedMotion() {
+  try {
+    return Boolean(
+      typeof window !== 'undefined' &&
+      window &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+function _clearReprixSplashResources(includeRemoveTimer = false) {
+  if (_splashPctTimer !== null) {
+    if (_splashPctUsesInterval) {
+      if (typeof clearInterval === 'function') clearInterval(_splashPctTimer);
+    } else if (typeof clearTimeout === 'function') {
+      clearTimeout(_splashPctTimer);
+    }
+    _splashPctTimer = null;
+    _splashPctUsesInterval = false;
+  }
+  if (_splashAutoTimer !== null) {
+    if (typeof clearTimeout === 'function') clearTimeout(_splashAutoTimer);
+    _splashAutoTimer = null;
+  }
+  if (_splashFailsafeTimer !== null) {
+    if (typeof clearTimeout === 'function') clearTimeout(_splashFailsafeTimer);
+    _splashFailsafeTimer = null;
+  }
+  if (includeRemoveTimer && _splashRemoveTimer !== null) {
+    if (typeof clearTimeout === 'function') clearTimeout(_splashRemoveTimer);
+    _splashRemoveTimer = null;
+  }
+  if (_splashClickEl && _splashClickHandler) {
+    if (typeof _splashClickEl.removeEventListener === 'function') {
+      _splashClickEl.removeEventListener('click', _splashClickHandler);
+    }
+    _splashClickEl = null;
+    _splashClickHandler = null;
+  }
+  if (_splashKeyHandler) {
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', _splashKeyHandler);
+    }
+    _splashKeyHandler = null;
+  }
+}
+
+function dismissReprixSplash(immediate = false) {
+  _markReprixSplashSeen();
+  _clearReprixSplashResources(true);
+
+  const splash = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+    ? document.getElementById('reprix-splash')
+    : null;
+  if (!splash) return;
+
+  if (splash.classList && typeof splash.classList.add === 'function') {
+    splash.classList.add('fade-out');
+  }
+  if (splash.dataset) {
+    splash.dataset.dismissed = '1';
+  }
+
+  const finalizeHide = () => {
+    _splashRemoveTimer = null;
+    splash.hidden = true;
+    if (splash.style) splash.style.display = 'none';
+    if (typeof splash.remove === 'function') {
+      try { splash.remove(); } catch (_) { /* ignore */ }
+    }
+  };
+
+  if (immediate || typeof setTimeout !== 'function') {
+    finalizeHide();
+  } else {
+    _splashRemoveTimer = setTimeout(finalizeHide, 400);
+  }
+}
+
+function initReprixSplash() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  const splash = document.getElementById('reprix-splash');
+  if (!splash) return;
+  if (
+    splash.hidden ||
+    (splash.style && splash.style.display === 'none') ||
+    (splash.dataset && splash.dataset.dismissed === '1')
+  ) {
+    return;
+  }
+
+  if (_hasSeenReprixSplash() || _prefersReducedMotion()) {
+    dismissReprixSplash(true);
+    return;
+  }
+
+  _clearReprixSplashResources(true);
+  _markReprixSplashSeen();
+
+  const pctEl = document.getElementById('splash-pct');
+  const DURATION_MS = 2200;
+  const FAILSAFE_MS = 3500;
+  const TICK_MS = 40;
+  const startTime = Date.now();
+  let tickCount = 0;
+  let lastPct = -1;
+
+  const updatePct = (val) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(val)));
+    if (clamped !== lastPct) {
+      lastPct = clamped;
+      if (pctEl) pctEl.textContent = `${clamped}%`;
+    }
+  };
+  updatePct(0);
+
+  const stepProgress = () => {
+    tickCount += 1;
+    const elapsed = Math.max(Date.now() - startTime, tickCount * TICK_MS);
+    const ratio = Math.min(1, elapsed / DURATION_MS);
+    const eased = 1 - Math.pow(1 - ratio, 2.2);
+    updatePct(eased * 100);
+    if (ratio >= 1) {
+      updatePct(100);
+      dismissReprixSplash(false);
+      return true;
+    }
+    return false;
+  };
+
+  if (typeof setInterval === 'function') {
+    _splashPctUsesInterval = true;
+    _splashPctTimer = setInterval(() => {
+      stepProgress();
+    }, TICK_MS);
+  } else if (typeof setTimeout === 'function') {
+    _splashPctUsesInterval = false;
+    const scheduleTick = () => {
+      if (stepProgress()) return;
+      _splashPctTimer = setTimeout(scheduleTick, TICK_MS);
+    };
+    _splashPctTimer = setTimeout(scheduleTick, TICK_MS);
+  }
+
+  if (typeof setTimeout === 'function') {
+    _splashAutoTimer = setTimeout(() => {
+      updatePct(100);
+      dismissReprixSplash(false);
+    }, DURATION_MS + 40);
+
+    _splashFailsafeTimer = setTimeout(() => {
+      updatePct(100);
+      dismissReprixSplash(true);
+    }, FAILSAFE_MS);
+  }
+
+  _splashClickHandler = () => {
+    dismissReprixSplash(true);
+  };
+  if (typeof splash.addEventListener === 'function') {
+    splash.addEventListener('click', _splashClickHandler);
+    _splashClickEl = splash;
+  }
+
+  _splashKeyHandler = (e) => {
+    if (e && e.key === 'Escape') {
+      dismissReprixSplash(true);
+    }
+  };
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', _splashKeyHandler);
+  }
+}
+
+if (typeof document !== 'undefined' && document.readyState) {
+  if (document.readyState === 'loading') {
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('DOMContentLoaded', initReprixSplash, { once: true });
+    }
+  } else {
+    initReprixSplash();
+  }
+}

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -845,7 +846,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(counts.reauthWithRedirect, 0);
   });
 
-  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v31, and /auth-bridge.html bypass', () => {
+  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v32, and /auth-bridge.html bypass', () => {
     const bridge = readFileSync(join(ROOT, 'auth-bridge.html'), 'utf8');
     assert.ok(bridge.includes('<script src="./js/firebase-config.js"></script>'), 'auth-bridge.html must reuse ./js/firebase-config.js');
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(bridge), false, 'auth-bridge.html must not hardcode duplicate Firebase API keys');
@@ -866,7 +867,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
 
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
     assert.match(
       sw,
       /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
@@ -3202,7 +3203,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4938,9 +4939,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v31 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v32 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -6192,7 +6193,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v31', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v32', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -6291,9 +6292,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v31
+    // 5. service-worker.js at fitdash-shell-v32
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
   });
 });
 
@@ -6749,7 +6750,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v31, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v32, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6835,13 +6836,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v31
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v32
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v31'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
   });
 });
 
@@ -8005,5 +8006,301 @@ describe('Nutrition & Dashboard Live UI Preferences Integration', () => {
     assert.match(css, /\[data-density="compact"\]\s+\.meal-card-body\s*\{[^}]*padding:\s*0 13px 10px/);
     assert.match(css, /\[data-density="compact"\]\s+\.block-header\s*\{[^}]*padding:\s*11px 14px/);
     assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?#micronutrient-values,\s*\r?\n\s*\.nut-micro-extra-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,/);
+  });
+});
+
+describe('Brand Identity, Kinetic Intro Splash & Swarm AI Orchestrator (SW v32)', () => {
+  it('generates square 512x512 Reprix brand icons with Cyber Cyan/Blue/Emerald/Obsidian palette, no <text> wordmark, and both standard + maskable variants', () => {
+    const logoSvg = readFileSync(join(ROOT, 'icons/logo.svg'), 'utf8');
+    const maskableSvg = readFileSync(join(ROOT, 'icons/logo-maskable.svg'), 'utf8');
+    assert.ok(logoSvg.includes('viewBox="0 0 512 512"'), 'icons/logo.svg must have square viewBox="0 0 512 512"');
+    for (const hex of ['#00F2FE', '#2979FF', '#00FF87', '#0A0E1A']) {
+      assert.ok(logoSvg.includes(hex), `icons/logo.svg must contain brand color ${hex}`);
+      assert.ok(maskableSvg.includes(hex), `icons/logo-maskable.svg must contain brand color ${hex}`);
+    }
+    assert.equal(/<text\b/i.test(logoSvg), false, 'icons/logo.svg must not contain <text> wordmark');
+    assert.equal(/<text\b/i.test(maskableSvg), false, 'icons/logo-maskable.svg must not contain <text> wordmark');
+    assert.equal(/feGaussianBlur/i.test(logoSvg), false, 'icons/logo.svg must avoid feGaussianBlur clipping');
+
+    const req = createRequire(import.meta.url);
+    const { buildIconSvg } = req(join(ROOT, 'dev-tools/generate-icons.js'));
+    assert.equal(typeof buildIconSvg, 'function');
+
+    const builtStd = buildIconSvg({ maskable: false });
+    const builtMask = buildIconSvg({ maskable: true });
+    assert.equal(builtStd, logoSvg, 'icons/logo.svg must match buildIconSvg({ maskable: false })');
+    assert.equal(builtMask, maskableSvg, 'icons/logo-maskable.svg must match buildIconSvg({ maskable: true })');
+    assert.ok(builtStd.includes('rx="112"'), 'Standard icon must use rounded rect rx="112"');
+    assert.equal(builtStd.includes('scale(0.72)'), false, 'Standard icon must not apply maskable 0.72 safe-zone scale');
+    assert.equal(builtMask.includes('rx="112"'), false, 'Maskable icon must be full-bleed square without rx="112"');
+    assert.ok(builtMask.includes('scale(0.72)'), 'Maskable icon must apply 0.72 safe-zone transform');
+    assert.ok(builtMask.includes('viewBox="0 0 512 512"'));
+  });
+
+  it('wires #reprix-splash, pre-paint no-flash guard, updated .nav-brand emblem, reduced-motion CSS, zero backdrop-filter, and clean dismissReprixSplash() lifecycle', () => {
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+
+    // Unique DOM IDs across index.html
+    const allIds = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    const idCounts = new Map();
+    for (const id of allIds) idCounts.set(id, (idCounts.get(id) || 0) + 1);
+    const duplicates = [...idCounts.entries()].filter(([, count]) => count > 1).map(([id]) => id);
+    assert.deepEqual(duplicates, [], `Duplicate DOM IDs found: ${duplicates.join(', ')}`);
+
+    // #reprix-splash immediately after #app-wallpaper-scrim + inline no-flash script
+    const scrimPos = html.indexOf('id="app-wallpaper-scrim"');
+    const splashPos = html.indexOf('<div id="reprix-splash" class="reprix-splash"');
+    const seenScriptPos = html.indexOf("sessionStorage.getItem('reprix_splash_seen') === '1'");
+    assert.ok(scrimPos > 0 && splashPos > scrimPos && seenScriptPos > splashPos);
+    assert.ok(html.includes('id="splash-pct"'));
+    assert.ok(html.includes('INITIALIZING AI COACH...'));
+    assert.ok(html.includes('prefers-reduced-motion: reduce'));
+
+    // Updated .nav-brand emblem + preserved REP<span>RIX</span> and #mobile-page-title
+    const navBrandMatch = html.match(/<div class="nav-brand">[\s\S]*?<\/div>/);
+    assert.ok(navBrandMatch, 'Expected .nav-brand block in index.html');
+    assert.ok(navBrandMatch[0].includes('class="nav-logo"'));
+    assert.ok(navBrandMatch[0].includes('viewBox="0 0 512 512"'));
+    for (const hex of ['#00F2FE', '#2979FF', '#00FF87', '#0A0E1A']) {
+      assert.ok(navBrandMatch[0].includes(hex), `.nav-brand SVG must contain ${hex}`);
+    }
+    assert.ok(navBrandMatch[0].includes('REP<span>RIX</span>'));
+    assert.ok(navBrandMatch[0].includes('id="mobile-page-title"'));
+
+    // CSS splash, reduced-motion, Dark/Light/Wallpaper parity, and zero backdrop-filter
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    assert.ok(css.includes('.reprix-splash'));
+    assert.ok(css.includes('.reprix-splash.fade-out'));
+    assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.reprix-splash/);
+    assert.match(css, /\[data-theme="light"\][\s\S]*?\.nav-brand/);
+    assert.match(css, /\[data-wallpaper="on"\][\s\S]*?\.nav-brand/);
+
+    // Runtime dismissReprixSplash() & initReprixSplash() lifecycle with deterministic fake timers
+    const timeouts = new Map();
+    const intervals = new Map();
+    let nextTimerId = 1;
+    const els = new Map();
+    const docListeners = new Map();
+    const makeSplashEl = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      const listeners = new Map();
+      el._removed = false;
+      el._listeners = listeners;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.addEventListener = (evt, fn) => { listeners.set(evt, fn); };
+      el.removeEventListener = (evt, fn) => { if (listeners.get(evt) === fn) listeners.delete(evt); };
+      el.remove = () => { el._removed = true; };
+      return el;
+    };
+    const getEl = (id) => {
+      if (!els.has(id)) els.set(id, makeSplashEl(id));
+      return els.get(id);
+    };
+    const sessMap = new Map();
+    const sessionStorage = {
+      getItem: (k) => (sessMap.has(k) ? sessMap.get(k) : null),
+      setItem: (k, v) => { sessMap.set(String(k), String(v)); },
+      removeItem: (k) => { sessMap.delete(String(k)); },
+      clear: () => { sessMap.clear(); },
+    };
+
+    const ctx = createFitDashSandbox({
+      sessionStorage,
+      setTimeout: (fn, ms) => { const id = nextTimerId++; timeouts.set(id, { fn, ms }); return id; },
+      clearTimeout: (id) => { timeouts.delete(id); },
+      setInterval: (fn, ms) => { const id = nextTimerId++; intervals.set(id, { fn, ms }); return id; },
+      clearInterval: (id) => { intervals.delete(id); },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+    });
+    ctx.document.getElementById = getEl;
+    ctx.document.addEventListener = (evt, fn) => { docListeners.set(evt, fn); };
+    ctx.document.removeEventListener = (evt, fn) => { if (docListeners.get(evt) === fn) docListeners.delete(evt); };
+    ctx.window.document = ctx.document;
+    ctx.window.matchMedia = () => ({ matches: false });
+
+    loadScripts(ctx, ['js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js', 'js/ui.js']);
+    // Boot in headless VM (document.readyState undefined) must leave zero dangling timers
+    assert.equal(timeouts.size, 0);
+    assert.equal(intervals.size, 0);
+
+    // initReprixSplash() starts sequence, marks reprix_splash_seen, and Escape / dismiss cleans up all timers & listeners
+    const splashEl = getEl('reprix-splash');
+    const pctEl = getEl('splash-pct');
+    ctx.initReprixSplash();
+    assert.equal(sessionStorage.getItem('reprix_splash_seen'), '1');
+    assert.equal(pctEl.textContent, '0%');
+    assert.ok(intervals.size > 0 && timeouts.size > 0);
+    assert.equal(typeof splashEl._listeners.get('click'), 'function');
+    assert.equal(typeof docListeners.get('keydown'), 'function');
+
+    ctx.dismissReprixSplash(true);
+    assert.equal(splashEl.classList.contains('fade-out'), true);
+    assert.equal(splashEl.dataset.dismissed, '1');
+    assert.equal(splashEl.hidden, true);
+    assert.equal(splashEl.style.display, 'none');
+    assert.equal(splashEl._removed, true);
+    assert.equal(intervals.size, 0, 'dismissReprixSplash must clear interval timer');
+    assert.equal(timeouts.size, 0, 'dismissReprixSplash must clear auto/failsafe timers');
+    assert.equal(splashEl._listeners.size, 0, 'dismissReprixSplash must detach click listener');
+    assert.equal(docListeners.has('keydown'), false, 'dismissReprixSplash must detach keydown listener');
+
+    // Non-immediate dismiss schedules 400ms fade removal cleanly
+    const splashEl2 = makeSplashEl('reprix-splash');
+    els.set('reprix-splash', splashEl2);
+    ctx.dismissReprixSplash(false);
+    assert.equal(splashEl2.classList.contains('fade-out'), true);
+    assert.equal(splashEl2._removed, false);
+    assert.equal(timeouts.size, 1);
+    const [pendingTimer] = [...timeouts.values()];
+    assert.equal(pendingTimer.ms, 400);
+    pendingTimer.fn();
+    assert.equal(splashEl2.hidden, true);
+    assert.equal(splashEl2._removed, true);
+    assert.equal(sessionStorage.getItem('reprix_splash_seen'), '1');
+  });
+
+  it('routes Swarm AI Orchestrator across nutrition/training/biometrics, injects fitdash_ui_prefs & cross-domain signals, preserves 0-arg buildSystemPrompt(), and enforces Privacy Mode', () => {
+    const els = new Map();
+    const getEl = (id) => {
+      if (!els.has(id)) els.set(id, makeElementStub(id));
+      return els.get(id);
+    };
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isFavoriteFood() { return false; },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+    });
+    ctx.document.getElementById = getEl;
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/nutrition-db.js',
+      'js/nutrition.js',
+      'js/ai.js',
+    ]);
+
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: {}, shareHealthData: true };
+      userProfile = { height: 175, weight: 80, age: 28, gender: 'male', activity: 'moderate', equipment: ['dumbbells'], limitations: '' };
+      userGoals = { goalType: 'recomp', calTarget: 2000, proteinTarget: 150, waterTarget: 3000 };
+      calorieLog = { '${today}': [{ name: 'Oats Bowl', calories: 1200, protein: 90, carbs: 140, fat: 25 }] };
+      sessions = [];
+      sleepHistory = [{ date: '${today}', hours: 7.5, quality: 'good' }];
+      waterLog = { date: '${today}', ml: 2200 };
+      weights = [{ date: '${today}', val: 79.5 }];
+      bodyComp = [{ date: '${today}', bf: 16.5, leanMass: 66.4, fatMass: 13.1, method: 'navy' }];
+    `, ctx);
+
+    // 1. Intent classification across nutrition, training, biometrics, combined, and context fallback
+    const nutRoute = JSON.parse(JSON.stringify(ctx.classifySwarmIntent('How many calories and protein do I need for dinner?', null)));
+    assert.equal(nutRoute.primary, 'nutrition');
+    assert.ok(nutRoute.agents.includes('nutrition'));
+
+    const trainRoute = JSON.parse(JSON.stringify(ctx.classifySwarmIntent('How should I progress my bench press sets and volume?', null)));
+    assert.equal(trainRoute.primary, 'training');
+    assert.ok(trainRoute.agents.includes('training'));
+
+    const bioRoute = JSON.parse(JSON.stringify(ctx.classifySwarmIntent('I feel fatigued and sore after poor sleep, any recovery tips?', null)));
+    assert.equal(bioRoute.primary, 'biometrics');
+    assert.ok(bioRoute.agents.includes('biometrics'));
+
+    const combinedRoute = JSON.parse(JSON.stringify(ctx.classifySwarmIntent('After my heavy squat workout, what high-protein meal helps sleep recovery?', null)));
+    assert.ok(combinedRoute.agents.includes('nutrition'));
+    assert.ok(combinedRoute.agents.includes('training'));
+    assert.ok(combinedRoute.agents.includes('biometrics'));
+
+    const ctxOnlyRoute = JSON.parse(JSON.stringify(ctx.classifySwarmIntent('', { module: 'training', view: 'training' })));
+    assert.equal(ctxOnlyRoute.primary, 'training');
+
+    // 2. buildSwarmBrief includes fitdash_ui_prefs (calorieDisplay, pinnedMicros, density) + cross-domain protein & sleep/deficit synergy alerts
+    ctx.saveUIPrefs({
+      calorieDisplay: 'percent',
+      density: 'compact',
+      pinnedMicros: ['iron_mg', 'vitamin_d_mcg'],
+    });
+    vm.runInContext(`
+      sessions = [{ date: '${today}', durationSecs: 2700, setsCompleted: 14, volumeKg: 6420, caloriesBurned: 380 }];
+      sleepHistory = [{ date: '${today}', hours: 5.2, quality: 'poor' }];
+      waterLog = { date: '${today}', ml: 900 };
+    `, ctx);
+
+    const brief = ctx.buildSwarmBrief('What should I eat tonight?', { module: 'nutrition', view: 'nutrition' });
+    assert.ok(brief.includes('[SWARM BRIEF]'));
+    assert.ok(brief.includes('calorieDisplay=percent'));
+    assert.ok(brief.includes('density=compact'));
+    assert.ok(brief.includes('Iron') && brief.includes('Vitamin D'));
+    assert.ok(brief.includes('Cross-Domain Synthesis:'));
+    assert.match(brief, /glycogen|protein/i);
+    assert.match(brief, /satiety|recovery/i);
+
+    const lastRoute = JSON.parse(JSON.stringify(ctx.getLastSwarmRoute()));
+    assert.equal(lastRoute.primary, 'nutrition');
+    assert.ok(lastRoute.agents.includes('training'), 'Workout today + protein gap should activate training specialist');
+    assert.ok(lastRoute.agents.includes('biometrics'), 'Low sleep + deficit should activate biometrics specialist');
+
+    // 3. 0-arg buildSystemPrompt() remains backward-compatible and includes [SWARM BRIEF]
+    const zeroArgPrompt = ctx.buildSystemPrompt();
+    assert.equal(typeof zeroArgPrompt, 'string');
+    assert.ok(zeroArgPrompt.includes('[SWARM BRIEF]'));
+    assert.ok(zeroArgPrompt.includes('INSTRUCTIONS:'));
+
+    // 4. Privacy Invariant: shareHealthData: false strictly excludes personal metrics from both buildSwarmBrief() and buildSystemPrompt()
+    vm.runInContext(`
+      aiConfig.shareHealthData = false;
+      userProfile.limitations = 'Left shoulder impingement';
+      userGoals = { goalType: 'cut', calTarget: 1850, proteinTarget: 155, waterTarget: 3000 };
+      calorieLog = { '${today}': [{ name: 'Secret Steak Bowl', calories: 910, protein: 42, carbs: 60, fat: 25 }] };
+      weights = [{ date: '${today}', val: 83.4 }];
+      bodyComp = [{ date: '${today}', bf: 19.2, leanMass: 67.4, fatMass: 16.0, method: 'navy' }];
+      sleepHistory = [{ date: '${today}', hours: 5.1, quality: 'poor' }];
+      waterLog = { date: '${today}', ml: 750 };
+      sessions = [{ date: '${today}', durationSecs: 2700, setsCompleted: 14, volumeKg: 6420, caloriesBurned: 380 }];
+    `, ctx);
+
+    const privateBrief = ctx.buildSwarmBrief('Review my calories, bench press, and sleep');
+    const privatePrompt = ctx.buildSystemPrompt({ userText: 'Review my calories, bench press, and sleep' });
+    for (const [label, text] of [['buildSwarmBrief', privateBrief], ['buildSystemPrompt', privatePrompt]]) {
+      assert.ok(text.includes('[SWARM BRIEF]'), `${label} must still include [SWARM BRIEF] routing`);
+      assert.ok(text.includes('calorieDisplay=percent'), `${label} must retain non-personal UI prefs`);
+      assert.ok(text.includes('Iron') && text.includes('Vitamin D'), `${label} must retain non-personal pinnedMicros prefs`);
+      for (const secret of ['1850', '910', '83.4', '19.2', '5.1', '750', '6420', 'Secret Steak Bowl', 'Left shoulder impingement']) {
+        assert.equal(text.includes(secret), false, `${label} in Privacy Mode must NOT leak personal data (${secret})`);
+      }
+    }
+
+    // 5. sendChatMessage passes { userText: text } to buildSystemPrompt and js/ai.js keeps single initAIChatHistory()
+    const aiSrc = readFileSync(join(ROOT, 'js/ai.js'), 'utf8');
+    assert.ok(aiSrc.includes('buildSystemPrompt({ userText: text })'), 'sendChatMessage must pass { userText: text } to buildSystemPrompt');
+    const initCalls = aiSrc.match(/(?<!function\s)initAIChatHistory\s*\(\s*\)/g) || [];
+    assert.equal(initCalls.length, 1, `Expected 1 top-level initAIChatHistory() call, found ${initCalls.length}`);
   });
 });

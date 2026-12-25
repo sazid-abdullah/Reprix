@@ -681,7 +681,568 @@ function formatAIResponse(text) {
   return html;
 }
 
-function buildSystemPrompt() {
+// ══ SWARM AI COACH ORCHESTRATOR ══════════════════════════════
+const SWARM_SPECIALISTS = ['nutrition', 'training', 'biometrics'];
+let _lastSwarmRoute = null;
+
+const _SWARM_MICRO_LABELS = {
+  fiber_g: 'Fiber',
+  sodium_mg: 'Sodium',
+  potassium_mg: 'Potassium',
+  calcium_mg: 'Calcium',
+  iron_mg: 'Iron',
+  magnesium_mg: 'Magnesium',
+  zinc_mg: 'Zinc',
+  phosphorus_mg: 'Phosphorus',
+  folate_mcg: 'Folate',
+  vitamin_a_mcg: 'Vitamin A',
+  vitamin_c_mg: 'Vitamin C',
+  vitamin_d_mcg: 'Vitamin D',
+  vitamin_e_mg: 'Vitamin E',
+  vitamin_k_mcg: 'Vitamin K',
+  vitamin_b12_mcg: 'Vitamin B12',
+};
+
+const _SWARM_DEFAULT_UI_PREFS = Object.freeze({
+  calorieDisplay: 'remaining',
+  density: 'comfortable',
+  pinnedMicros: Object.freeze(['fiber_g', 'sodium_mg', 'potassium_mg', 'iron_mg', 'vitamin_d_mcg']),
+});
+
+const _SWARM_KEYWORD_RULES = {
+  nutrition: [
+    { label: 'calories', re: /\bcalor(?:ie|ies)\b/i },
+    { label: 'kcal', re: /\bkcals?\b/i },
+    { label: 'cal', re: /\bcals?\b/i },
+    { label: 'macro', re: /\bmacros?\b/i },
+    { label: 'protein', re: /\bproteins?\b/i },
+    { label: 'carb', re: /\bcarbs?\b|\bcarbohydrates?\b/i },
+    { label: 'fat', re: /\bfats?\b/i, scrubBodyFat: true },
+    { label: 'meal', re: /\bmeals?\b|\bbreakfast\b|\blunch\b|\bdinner\b/i },
+    { label: 'food', re: /\bfoods?\b/i },
+    { label: 'eat', re: /\b(?:eat|eating|eaten|ate)\b/i },
+    { label: 'diet', re: /\bdiet(?:s|ing|ary)?\b/i },
+    { label: 'recipe', re: /\brecipes?\b/i },
+    { label: 'micro', re: /\bmicro(?:s|nutrients?)?\b/i },
+    { label: 'fiber', re: /\bfib(?:er|re)\b/i },
+    { label: 'sodium', re: /\bsodium\b/i },
+    { label: 'iron', re: /\biron\b/i },
+    { label: 'vitamin', re: /\bvitamins?\b/i },
+    { label: 'deficit', re: /\bdeficits?\b/i },
+    { label: 'surplus', re: /\bsurplus(?:es)?\b/i },
+    { label: 'satiety', re: /\bsatiet(?:y|ing)\b|\bsatiating\b/i },
+    { label: 'hunger', re: /\bhung(?:er|ry)\b/i },
+    { label: 'grocery', re: /\bgrocer(?:y|ies)\b/i },
+    { label: 'dish', re: /\bdish(?:es)?\b/i },
+    { label: 'snack', re: /\bsnack(?:s|ing)?\b/i },
+    { label: 'nutrition', re: /\bnutrition(?:al)?\b/i },
+  ],
+  training: [
+    { label: 'workout', re: /\bworkouts?\b/i },
+    { label: 'exercise', re: /\bexercises?\b/i },
+    { label: 'lift', re: /\blift(?:s|ing|ed)?\b/i },
+    { label: 'set', re: /\bsets?\b/i },
+    { label: 'rep', re: /\breps?\b/i },
+    { label: 'pr', re: /\bprs?\b/i },
+    { label: 'bench', re: /\bbench(?:ing|ed)?\b/i },
+    { label: 'squat', re: /\bsquat(?:s|ting|ted)?\b/i },
+    { label: 'deadlift', re: /\bdeadlift(?:s|ing|ed)?\b/i },
+    { label: 'press', re: /\bpress(?:es|ing|ed)?\b/i },
+    { label: 'row', re: /\brows?\b|\browing\b/i },
+    { label: 'cardio', re: /\bcardio\b/i },
+    { label: 'routine', re: /\broutines?\b/i },
+    { label: 'volume', re: /\bvolume\b/i, scrubHighVolume: true },
+    { label: 'overload', re: /\boverload(?:ing)?\b/i },
+    { label: 'split', re: /\bsplits?\b/i },
+    { label: 'gym', re: /\bgym\b/i },
+    { label: 'muscle', re: /\bmuscles?\b/i },
+    { label: 'deload', re: /\bdeload(?:s|ing)?\b/i },
+    { label: 'form', re: /\bform\b/i },
+    { label: 'warmup', re: /\bwarm[\s-]?ups?\b/i },
+    { label: 'training', re: /\btrain(?:ing|ed|s)?\b/i },
+  ],
+  biometrics: [
+    { label: 'sleep', re: /\bsleep(?:ing|y)?\b|\bslept\b/i },
+    { label: 'recovery', re: /\brecover(?:y|ing|ed)?\b/i },
+    { label: 'fatigue', re: /\bfatigu(?:e|ed|ing)\b/i },
+    { label: 'tired', re: /\btired(?:ness)?\b/i },
+    { label: 'sore', re: /\bsore(?:ness)?\b/i },
+    { label: 'water', re: /\bwater\b/i },
+    { label: 'hydration', re: /\b(?:re|de)?hydrat\w*\b/i },
+    { label: 'stress', re: /\bstress(?:ed|ful)?\b/i },
+    { label: 'rest', re: /\brest(?:ing|ed|s)?\b/i },
+    { label: 'weight', re: /\bweight(?:s)?\b|\bweigh(?:ing|ed|-in)?\b/i },
+    { label: 'body fat', re: /\bbody\s*fat\b/i },
+    { label: 'bf%', re: /\bbf\s*%/i },
+    { label: 'recomp', re: /\brecomp(?:osition)?\b/i },
+    { label: 'energy', re: /\benergy\b/i },
+    { label: 'steps', re: /\bsteps\b/i, scrubCookingSteps: true },
+    { label: 'readiness', re: /\breadiness\b/i },
+    { label: 'biometrics', re: /\bbiometrics?\b/i },
+  ],
+};
+
+function getLastSwarmRoute() {
+  if(!_lastSwarmRoute) return null;
+  return {
+    primary: _lastSwarmRoute.primary,
+    agents: _lastSwarmRoute.agents.slice(),
+    reasons: _lastSwarmRoute.reasons.slice(),
+  };
+}
+
+function _swarmCanShareHealth() {
+  return typeof aiConfig === 'undefined' || !aiConfig || aiConfig.shareHealthData !== false;
+}
+
+function _swarmTodayKey() {
+  if(typeof getLocalDateStr === 'function') return getLocalDateStr();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function _swarmReadUIPrefs() {
+  let raw = null;
+  if(typeof getUIPrefs === 'function') {
+    try { raw = getUIPrefs(); } catch(_) { raw = null; }
+  } else if(typeof safeLoad === 'function') {
+    try { raw = safeLoad('fitdash_ui_prefs', null); } catch(_) { raw = null; }
+  }
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const calorieDisplay = ['remaining', 'consumed', 'percent'].includes(src.calorieDisplay)
+    ? src.calorieDisplay
+    : _SWARM_DEFAULT_UI_PREFS.calorieDisplay;
+  const density = ['comfortable', 'compact'].includes(src.density)
+    ? src.density
+    : _SWARM_DEFAULT_UI_PREFS.density;
+  const pinnedMicros = Array.isArray(src.pinnedMicros)
+    ? src.pinnedMicros.filter(k => typeof k === 'string' && k.trim())
+    : [..._SWARM_DEFAULT_UI_PREFS.pinnedMicros];
+  return { calorieDisplay, density, pinnedMicros };
+}
+
+function _swarmFormatPinnedMicros(keys) {
+  if(!Array.isArray(keys) || !keys.length) return 'none';
+  const uiMap = new Map();
+  if(typeof UI_PREF_MICRO_OPTIONS !== 'undefined' && Array.isArray(UI_PREF_MICRO_OPTIONS)) {
+    for(const opt of UI_PREF_MICRO_OPTIONS) {
+      if(opt && opt.key && opt.label) uiMap.set(opt.key, opt.label);
+    }
+  }
+  return keys.map(k => {
+    const label = uiMap.get(k) || _SWARM_MICRO_LABELS[k];
+    return label ? `${label} (${k})` : k;
+  }).join(', ');
+}
+
+function _swarmAgentFromContext(activeCtx) {
+  if(!activeCtx) return null;
+  const tokens = [];
+  if(typeof activeCtx === 'string') {
+    const trimmed = activeCtx.trim().toLowerCase();
+    if(trimmed) tokens.push(trimmed);
+  } else if(typeof activeCtx === 'object') {
+    for(const field of ['view', 'module', 'page', 'activePage']) {
+      if(typeof activeCtx[field] === 'string' && activeCtx[field].trim()) {
+        tokens.push(activeCtx[field].trim().toLowerCase());
+      }
+    }
+  }
+  for(const t of tokens) {
+    if(['nutrition', 'food-search', 'recipe-detail', 'recipe-explorer', 'meal-plan', 'builder'].includes(t)) {
+      return { agent: 'nutrition', source: t };
+    }
+    if(['training', 'workout', 'active-workout', 'exercise-library', 'form-guide'].includes(t)) {
+      return { agent: 'training', source: t };
+    }
+    if(['progress', 'biometrics', 'recovery', 'body-comp'].includes(t)) {
+      return { agent: 'biometrics', source: t };
+    }
+  }
+  return null;
+}
+
+function _swarmCollectLiveSignals() {
+  const todayKey = _swarmTodayKey();
+  const profile = (typeof userProfile !== 'undefined' && userProfile && typeof userProfile === 'object') ? userProfile : {};
+  const goals = (typeof userGoals !== 'undefined' && userGoals && typeof userGoals === 'object') ? userGoals : {};
+  const weightList = (typeof weights !== 'undefined' && Array.isArray(weights))
+    ? weights.filter(w => w && Number.isFinite(Number(w.val)))
+    : [];
+  const sortedWeights = [...weightList].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const latestWeight = sortedWeights.length ? sortedWeights[sortedWeights.length - 1] : null;
+  const prevWeight = sortedWeights.length >= 2 ? sortedWeights[sortedWeights.length - 2] : null;
+
+  const bcList = (typeof bodyComp !== 'undefined' && Array.isArray(bodyComp))
+    ? bodyComp.filter(b => b && b.bf != null && Number.isFinite(Number(b.bf)))
+    : [];
+  const sortedBC = [...bcList].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const latestBC = sortedBC.length ? sortedBC[sortedBC.length - 1] : null;
+  const prevBC = sortedBC.length >= 2 ? sortedBC[sortedBC.length - 2] : null;
+
+  let tdee = null;
+  const weightVal = latestWeight
+    ? Number(latestWeight.val)
+    : (Number.isFinite(Number(profile.weight)) && Number(profile.weight) > 0 ? Number(profile.weight) : null);
+  if(Number(profile.height) > 0 && Number(profile.age) > 0 && weightVal) {
+    const bmr = (10 * weightVal) + (6.25 * Number(profile.height)) - (5 * Number(profile.age)) + (profile.gender === 'male' ? 5 : -161);
+    const actMap = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, veryActive: 1.9 };
+    tdee = Math.round(bmr * (actMap[profile.activity] || 1.55));
+  }
+
+  const calMap = (typeof calorieLog !== 'undefined' && calorieLog && typeof calorieLog === 'object') ? calorieLog : {};
+  const todayFoods = Array.isArray(calMap[todayKey]) ? calMap[todayKey] : [];
+  const eatenKcal = Math.round(todayFoods.reduce((sum, f) => sum + (Number(f && (f.calories ?? f.kcal)) || 0), 0));
+  const eatenProtein = Math.round(todayFoods.reduce((sum, f) => sum + (Number(f && f.protein) || 0), 0));
+
+  let calTarget = 2000;
+  if(typeof getTodayCalorieTarget === 'function') {
+    try {
+      const t = Number(getTodayCalorieTarget());
+      if(Number.isFinite(t) && t > 0) calTarget = Math.round(t);
+    } catch(_) {}
+  } else if(Number.isFinite(Number(goals.calTarget)) && Number(goals.calTarget) > 0) {
+    calTarget = Math.round(Number(goals.calTarget));
+  } else if(tdee && tdee > 0) {
+    calTarget = tdee;
+  }
+
+  const calDelta = Math.round(calTarget - eatenKcal);
+  const remainingKcal = Math.max(0, calDelta);
+  const overKcal = Math.max(0, -calDelta);
+  const calPct = calTarget > 0 ? Math.round((eatenKcal / calTarget) * 100) : 0;
+
+  const explicitProtein = Number(goals.proteinTarget);
+  const proteinTarget = (Number.isFinite(explicitProtein) && explicitProtein > 0)
+    ? Math.round(explicitProtein)
+    : (weightVal ? Math.round(weightVal * 1.6) : 120);
+  const proteinGap = Math.max(0, Math.round(proteinTarget - eatenProtein));
+  const goalType = String(goals.goalType || 'recomp').toLowerCase();
+
+  const sessionList = (typeof sessions !== 'undefined' && Array.isArray(sessions))
+    ? sessions.filter(s => s && typeof s === 'object')
+    : [];
+  const sortedSessions = [...sessionList].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const latestSession = sortedSessions.length ? sortedSessions[sortedSessions.length - 1] : null;
+  const workedOutToday = sessionList.some(s => s && s.date === todayKey);
+
+  let streak = 0;
+  if(typeof calcStreak === 'function') {
+    try {
+      const sVal = Number(calcStreak());
+      if(Number.isFinite(sVal) && sVal >= 0) streak = sVal;
+    } catch(_) {}
+  }
+
+  const wLog = (typeof waterLog !== 'undefined' && waterLog && typeof waterLog === 'object') ? waterLog : null;
+  const todayWaterMl = (wLog && wLog.date === todayKey) ? Math.max(0, Math.round(Number(wLog.ml) || 0)) : 0;
+  const waterTarget = (Number.isFinite(Number(goals.waterTarget)) && Number(goals.waterTarget) > 0)
+    ? Math.round(Number(goals.waterTarget))
+    : 3000;
+  const waterPct = waterTarget > 0 ? Math.round((todayWaterMl / waterTarget) * 100) : 0;
+
+  const sHist = (typeof sleepHistory !== 'undefined' && Array.isArray(sleepHistory))
+    ? sleepHistory.filter(s => s && Number.isFinite(Number(s.hours)) && Number(s.hours) > 0)
+    : [];
+  const sortedSleep = [...sHist].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const recentSleep = sortedSleep.slice(-3);
+  const latestSleep = recentSleep.length ? recentSleep[recentSleep.length - 1] : null;
+  const avgSleepHours = recentSleep.length
+    ? Math.round((recentSleep.reduce((sum, s) => sum + Number(s.hours), 0) / recentSleep.length) * 10) / 10
+    : null;
+
+  const workoutProteinSynergy = workedOutToday && proteinGap >= 10;
+  const lowSleep = latestSleep !== null && Number(latestSleep.hours) < 6.5;
+  const isCalorieDeficit = (
+    ['cut', 'lose', 'deficit', 'fat_loss'].includes(goalType)
+    || (tdee !== null && calTarget < tdee - 50)
+    || (goalType !== 'bulk' && todayFoods.length > 0 && remainingKcal > 0)
+  );
+  const sleepDeficitSynergy = lowSleep && isCalorieDeficit;
+  const lowHydrationSynergy = todayWaterMl > 0 && waterTarget > 0 && (todayWaterMl / waterTarget) < 0.5;
+
+  const synergyAlerts = [];
+  if(workoutProteinSynergy) {
+    synergyAlerts.push({
+      id: 'workout-protein-gap',
+      agents: ['nutrition', 'training'],
+      reason: 'live trigger: workout logged today with protein gap',
+      text: `Workout logged today with ${proteinGap}g protein gap (${eatenProtein}/${proteinTarget}g) - prioritize lean protein and glycogen replenishment.`,
+    });
+  }
+  if(sleepDeficitSynergy) {
+    synergyAlerts.push({
+      id: 'low-sleep-deficit',
+      agents: ['biometrics', 'nutrition'],
+      reason: 'live trigger: low sleep (<6.5h) during calorie deficit',
+      text: `Low sleep (${latestSleep.hours}h${latestSleep.quality ? `, ${latestSleep.quality}` : ''}) during calorie deficit - prioritize high-volume satiety, lean protein, and recovery.`,
+    });
+  }
+  if(lowHydrationSynergy) {
+    synergyAlerts.push({
+      id: 'low-hydration',
+      agents: ['biometrics'],
+      reason: 'live trigger: low hydration (<50% of target)',
+      text: `Low hydration (${todayWaterMl}/${waterTarget}ml, ${waterPct}% of target) - prioritize fluids and electrolytes around meals and training.`,
+    });
+  }
+
+  return {
+    todayKey,
+    profile,
+    goals,
+    goalType,
+    tdee,
+    latestWeight,
+    prevWeight,
+    latestBC,
+    prevBC,
+    todayEntryCount: todayFoods.length,
+    eatenKcal,
+    eatenProtein,
+    calTarget,
+    calDelta,
+    remainingKcal,
+    overKcal,
+    calPct,
+    proteinTarget,
+    proteinGap,
+    totalSessions: sessionList.length,
+    streak,
+    latestSession,
+    workedOutToday,
+    todayWaterMl,
+    waterTarget,
+    waterPct,
+    recentSleep,
+    latestSleep,
+    avgSleepHours,
+    synergyAlerts,
+  };
+}
+
+function classifySwarmIntent(userText, activeCtx) {
+  const rawText = typeof userText === 'string' ? userText.trim() : '';
+  const scores = { nutrition: 0, training: 0, biometrics: 0 };
+  const firstPos = { nutrition: Infinity, training: Infinity, biometrics: Infinity };
+  const orderAdded = [];
+  const reasons = [];
+
+  const touchAgent = (agent, delta, pos = Infinity) => {
+    if(!SWARM_SPECIALISTS.includes(agent)) return;
+    if(scores[agent] === 0) orderAdded.push(agent);
+    scores[agent] += delta;
+    if(pos < firstPos[agent]) firstPos[agent] = pos;
+  };
+
+  if(rawText) {
+    const textNoBodyFat = rawText.replace(/\bbody\s*fat\b/gi, ' ');
+    const textNoHighVol = rawText.replace(/\bhigh[\s-]+volume\b/gi, ' ');
+    const textNoCookSteps = rawText.replace(/\bcooking\s+steps\b/gi, ' ');
+
+    for(const agent of SWARM_SPECIALISTS) {
+      const matchedLabels = [];
+      for(const rule of _SWARM_KEYWORD_RULES[agent]) {
+        const target = rule.scrubBodyFat
+          ? textNoBodyFat
+          : (rule.scrubHighVolume ? textNoHighVol : (rule.scrubCookingSteps ? textNoCookSteps : rawText));
+        const m = rule.re.exec(target);
+        if(m) {
+          matchedLabels.push(rule.label);
+          touchAgent(agent, 2, m.index);
+        }
+      }
+      if(matchedLabels.length) {
+        reasons.push(`${agent} keywords (${matchedLabels.slice(0, 4).join(', ')})`);
+      }
+    }
+  }
+
+  const ctxHit = _swarmAgentFromContext(activeCtx);
+  if(ctxHit) {
+    touchAgent(ctxHit.agent, 1.5);
+    reasons.push(`active view: ${ctxHit.source}`);
+  }
+
+  if(_swarmCanShareHealth()) {
+    const signals = _swarmCollectLiveSignals();
+    for(const alert of signals.synergyAlerts) {
+      for(const agent of alert.agents) {
+        touchAgent(agent, 1);
+      }
+      reasons.push(alert.reason);
+    }
+  }
+
+  const agents = SWARM_SPECIALISTS
+    .filter(agent => scores[agent] > 0)
+    .sort((a, b) => {
+      if(scores[b] !== scores[a]) return scores[b] - scores[a];
+      if(firstPos[a] !== firstPos[b]) return firstPos[a] - firstPos[b];
+      return orderAdded.indexOf(a) - orderAdded.indexOf(b);
+    });
+
+  if(!agents.length) {
+    agents.push('nutrition');
+    reasons.push('default general coaching fallback');
+  }
+
+  return {
+    primary: agents[0],
+    agents,
+    reasons,
+  };
+}
+
+function buildNutritionAgentBrief() {
+  const prefs = _swarmReadUIPrefs();
+  const pinnedLabel = _swarmFormatPinnedMicros(prefs.pinnedMicros);
+  if(!_swarmCanShareHealth()) {
+    return `Nutrition: Privacy Mode active (personal calorie/macro logs withheld); UI prefs(calorieDisplay=${prefs.calorieDisplay}, pinnedMicros=${pinnedLabel}).`;
+  }
+  const s = _swarmCollectLiveSignals();
+  const calText = s.overKcal > 0
+    ? `${s.eatenKcal}/${s.calTarget} kcal (${s.overKcal} kcal over target, ${s.calPct}%)`
+    : `${s.eatenKcal}/${s.calTarget} kcal (${s.remainingKcal} kcal remaining, ${s.calPct}%)`;
+  const proteinText = s.proteinGap > 0
+    ? `${s.eatenProtein}/${s.proteinTarget}g (${s.proteinGap}g gap)`
+    : `${s.eatenProtein}/${s.proteinTarget}g (target met)`;
+  const entryText = `${s.todayEntryCount} ${s.todayEntryCount === 1 ? 'entry' : 'entries'} logged today`;
+  return `Nutrition: Today ${calText}; protein ${proteinText}; ${entryText}; goal=${s.goalType}; prefs(calorieDisplay=${prefs.calorieDisplay}, pinnedMicros=${pinnedLabel}).`;
+}
+
+function buildTrainingAgentBrief() {
+  if(!_swarmCanShareHealth()) {
+    return 'Training: Privacy Mode active (personal training history, equipment, and limitations withheld); provide general form and programming guidance.';
+  }
+  const s = _swarmCollectLiveSignals();
+  let latestText = 'none logged yet';
+  if(s.latestSession) {
+    const ls = s.latestSession;
+    const dateStr = ls.date || 'unknown date';
+    const parts = [];
+    if(Number(ls.durationSecs) > 0) parts.push(`${Math.floor(Number(ls.durationSecs) / 60)}min`);
+    if(Number(ls.setsCompleted) > 0) parts.push(`${Math.round(Number(ls.setsCompleted))} sets`);
+    if(Number(ls.volumeKg) > 0) parts.push(`${Math.round(Number(ls.volumeKg))}kg vol`);
+    if(Number(ls.caloriesBurned) > 0) parts.push(`${Math.round(Number(ls.caloriesBurned))} kcal`);
+    latestText = parts.length ? `${dateStr} (${parts.join(', ')})` : `${dateStr} (logged)`;
+  }
+  let routine = null;
+  if(typeof getActiveRoutine === 'function') {
+    try { routine = getActiveRoutine(); } catch(_) { routine = null; }
+  }
+  const cat = (typeof trainingCategory !== 'undefined' && trainingCategory)
+    ? String(trainingCategory)
+    : (routine && routine.category ? String(routine.category) : 'home');
+  const routineName = (routine && routine.name) ? String(routine.name) : (cat === 'gym' ? 'Gym' : 'Home');
+  const level = (typeof trainingLevel !== 'undefined' && trainingLevel) ? String(trainingLevel) : 'amateur';
+  const equip = (Array.isArray(s.profile.equipment) && s.profile.equipment.length)
+    ? s.profile.equipment.filter(Boolean).join(', ')
+    : 'none specified';
+  const limitations = (typeof s.profile.limitations === 'string' && s.profile.limitations.trim())
+    ? s.profile.limitations.trim()
+    : 'none';
+  return `Training: ${s.totalSessions} session(s), streak ${s.streak}d; latest=${latestText}; routine=${routineName} (${cat}, level=${level}); equipment=${equip}; limitations=${limitations}.`;
+}
+
+function buildBiometricsAgentBrief() {
+  if(!_swarmCanShareHealth()) {
+    return 'Biometrics: Privacy Mode active (personal sleep, hydration, weight, body fat, and synergy alerts withheld); provide general recovery guidance.';
+  }
+  const s = _swarmCollectLiveSignals();
+  let sleepText = 'no sleep logged';
+  if(s.latestSleep) {
+    const latestStr = `${s.latestSleep.hours}h${s.latestSleep.quality ? ` (${s.latestSleep.quality})` : ''}`;
+    sleepText = (s.recentSleep.length > 1 && s.avgSleepHours !== null)
+      ? `${latestStr}, ${s.recentSleep.length}d avg ${s.avgSleepHours}h`
+      : latestStr;
+  }
+  const waterText = `${s.todayWaterMl}/${s.waterTarget}ml (${s.waterPct}%)`;
+  let weightText = 'no weight logged';
+  if(s.latestWeight) {
+    if(s.prevWeight) {
+      const diff = Math.round((Number(s.latestWeight.val) - Number(s.prevWeight.val)) * 10) / 10;
+      const sign = diff > 0 ? '+' : '';
+      weightText = `${s.latestWeight.val}kg (${sign}${diff}kg vs ${s.prevWeight.date || 'prev'})`;
+    } else {
+      weightText = `${s.latestWeight.val}kg (${s.latestWeight.date || 'latest'})`;
+    }
+  }
+  let bfText = 'BF% n/a';
+  if(s.latestBC) {
+    if(s.prevBC) {
+      const bfDiff = Math.round((Number(s.latestBC.bf) - Number(s.prevBC.bf)) * 10) / 10;
+      const bfSign = bfDiff > 0 ? '+' : '';
+      bfText = `BF% ${s.latestBC.bf}% (${bfSign}${bfDiff}%)`;
+    } else {
+      bfText = `BF% ${s.latestBC.bf}%`;
+    }
+  }
+  const alertsText = s.synergyAlerts.length
+    ? s.synergyAlerts.map(a => a.text).join(' | ')
+    : 'none';
+  return `Biometrics: Sleep ${sleepText}; water ${waterText}; weight ${weightText}; ${bfText}; synergy alerts: ${alertsText}.`;
+}
+
+function buildSwarmBrief(userText = '', activeCtx) {
+  let resolvedCtx = activeCtx;
+  if(resolvedCtx === undefined) {
+    if(aiContextEnabled && typeof getActiveAppContext === 'function') {
+      try { resolvedCtx = getActiveAppContext(); } catch(_) { resolvedCtx = null; }
+    } else {
+      resolvedCtx = null;
+    }
+  }
+
+  const route = classifySwarmIntent(userText, resolvedCtx);
+  _lastSwarmRoute = {
+    primary: route.primary,
+    agents: route.agents.slice(),
+    reasons: route.reasons.slice(),
+  };
+
+  const prefs = _swarmReadUIPrefs();
+  const pinnedLabel = _swarmFormatPinnedMicros(prefs.pinnedMicros);
+  const calPrefGuide = prefs.calorieDisplay === 'consumed'
+    ? 'calorieDisplay=consumed (lead with consumed kcal)'
+    : (prefs.calorieDisplay === 'percent'
+      ? 'calorieDisplay=percent (lead with % of daily calorie target)'
+      : 'calorieDisplay=remaining (lead with remaining kcal)');
+  const densityGuide = prefs.density === 'compact'
+    ? 'density=compact (keep replies extra-brief and scannable)'
+    : 'density=comfortable (clear, concise structure)';
+
+  const lines = [
+    '[SWARM BRIEF]',
+    `- Route: primary=${route.primary} | active=${route.agents.join(', ')}${route.reasons.length ? ` | reasons=${route.reasons.join('; ')}` : ''}`,
+  ];
+
+  if(!_swarmCanShareHealth()) {
+    lines.push('- Privacy: Privacy Mode active (personal health, nutrition, training, equipment, limitations, and biometric metrics omitted).');
+    lines.push(`- UI Preferences: ${calPrefGuide}; ${densityGuide}; pinnedMicros=${pinnedLabel}.`);
+    return lines.join('\n');
+  }
+
+  for(const agent of route.agents) {
+    if(agent === 'nutrition') lines.push(`- ${buildNutritionAgentBrief()}`);
+    else if(agent === 'training') lines.push(`- ${buildTrainingAgentBrief()}`);
+    else if(agent === 'biometrics') lines.push(`- ${buildBiometricsAgentBrief()}`);
+  }
+
+  const signals = _swarmCollectLiveSignals();
+  if(signals.synergyAlerts.length) {
+    lines.push(`- Cross-Domain Synthesis: ${signals.synergyAlerts.map(a => a.text).join(' | ')}`);
+  } else if(route.agents.length > 1) {
+    lines.push(`- Cross-Domain Synthesis: Coordinate ${route.agents.join(' + ')} advice around primary focus (${route.primary}).`);
+  }
+
+  lines.push(`- UI Preferences: ${calPrefGuide}; ${densityGuide}; pinnedMicros=${pinnedLabel}.`);
+  return lines.join('\n');
+}
+
+function buildSystemPrompt(opts = {}) {
+  const safeOpts = (opts && typeof opts === 'object') ? opts : {};
+  const userText = typeof safeOpts.userText === 'string' ? safeOpts.userText : '';
   const p = userProfile;
   const g = userGoals;
   const latestW = weights.length ? weights.reduce((b,w) => (!b||w.date>b.date)?w:b, null) : null;
@@ -728,10 +1289,11 @@ function buildSystemPrompt() {
   const recentSleep = [...sleepHistory].sort((a,b) => a.date.localeCompare(b.date)).slice(-3)
     .map(s => `${s.date}: ${s.hours}h (${s.quality})`).join(', ') || 'No sleep data';
 
+  let activeCtx = null;
   let screenContextBlock = '';
   if(aiContextEnabled && typeof getActiveAppContext === 'function') {
     try {
-      const activeCtx = getActiveAppContext();
+      activeCtx = getActiveAppContext();
       if(activeCtx && typeof activeCtx === 'object') {
         const lines = [];
         if(activeCtx.module) lines.push(`- Module: ${String(activeCtx.module)}`);
@@ -756,12 +1318,16 @@ function buildSystemPrompt() {
     } catch(_) {}
   }
 
+  const swarmCtx = safeOpts.activeCtx !== undefined ? safeOpts.activeCtx : activeCtx;
+  const swarmBriefBlock = buildSwarmBrief(userText, swarmCtx);
+  const equipAndLimitsBlock = aiConfig.shareHealthData === false
+    ? ''
+    : `\n- Equipment available: ${(p.equipment || []).join(', ') || 'not specified'}\n- Movement limitations: ${p.limitations || 'none specified'}`;
+
   return `You are Reprix Coach, a concise fitness and nutrition advisor embedded in a tracking app.
 
 SELECTED TRAINING CATEGORY:
-- ${trainingCategory === 'gym' ? 'Gym: use the supplied full-body gym plan. Prefer machines, use the Legs & Calves superset, Back-Chest-Back giant set, and Finishing Circuit. Beginners should start with 2 sessions weekly; experienced users can use 2–3 sessions with at least one rest day between sessions. Aim for 150–300 weekly minutes of moderate steady-state cardio, and progress by training harder than last time without treating example weights as prescriptions.' : 'Home: use the existing Reprix home workout plan and its available-equipment exercise substitutions.'}
-- Equipment available: ${(p.equipment || []).join(', ') || 'not specified'}
-- Movement limitations: ${p.limitations || 'none specified'}
+- ${trainingCategory === 'gym' ? 'Gym: use the supplied full-body gym plan. Prefer machines, use the Legs & Calves superset, Back-Chest-Back giant set, and Finishing Circuit. Beginners should start with 2 sessions weekly; experienced users can use 2–3 sessions with at least one rest day between sessions. Aim for 150–300 weekly minutes of moderate steady-state cardio, and progress by training harder than last time without treating example weights as prescriptions.' : 'Home: use the existing Reprix home workout plan and its available-equipment exercise substitutions.'}${equipAndLimitsBlock}
 
 ${aiConfig.shareHealthData === false ? `PRIVACY MODE:
 - Personal health, body, nutrition, sleep, and progress data are not shared with the AI provider.
@@ -787,6 +1353,8 @@ PROGRESS & HISTORY:
   ${sessionSummary}
 - Branded labels logged today (${labelCountry}): ${labelSummary}`}
 ${screenContextBlock}
+${swarmBriefBlock}
+
 INSTRUCTIONS:
 - Use evidence-based nutrition and training guidance.
 - Keep answers short, clear, and practical.
@@ -865,7 +1433,7 @@ async function sendChatMessage(opts = {}) {
   document.getElementById('chat-send-btn').disabled = true;
 
   try {
-    const sysPrompt = buildSystemPrompt();
+    const sysPrompt = buildSystemPrompt({ userText: text });
     const cleanHistory = chatHistory
       .filter(m => !m.isError && !isUIErrorMessage(m.content))
       .slice(-18);

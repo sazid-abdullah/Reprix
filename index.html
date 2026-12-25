@@ -17,6 +17,47 @@
 <body>
 <div id="app-wallpaper" aria-hidden="true"></div>
 <div id="app-wallpaper-scrim" aria-hidden="true"></div>
+<div id="reprix-splash" class="reprix-splash" role="presentation" aria-hidden="true">
+  <div class="splash-stage">
+    <div class="spark-core"></div>
+    <div class="orbit-rings"></div>
+    <svg class="splash-logo-svg" viewBox="0 0 100 100" aria-hidden="true">
+      <defs>
+        <linearGradient id="splashGrad" x1="14%" y1="12%" x2="88%" y2="88%">
+          <stop offset="0%" stop-color="#00F2FE"/>
+          <stop offset="52%" stop-color="#2979FF"/>
+          <stop offset="100%" stop-color="#00FF87"/>
+        </linearGradient>
+      </defs>
+      <path class="logo-path" d="M18 80 V22 H43 C56 22 63 29.5 63 40.5 C63 51.5 56 59 43 59 H18 M40 59 L61 80"/>
+      <path class="arrow-path" d="M68 60 L84 22 M72 28 L84 22 L87 35"/>
+      <path class="spark-star" d="M40.5 31 L43.3 37.7 L50 40.5 L43.3 43.3 L40.5 50 L37.7 43.3 L31 40.5 L37.7 37.7 Z"/>
+    </svg>
+  </div>
+  <h1 class="splash-title">REPRIX</h1>
+  <p class="splash-subtitle">AI FITNESS &amp; NUTRITION COACH</p>
+  <div class="splash-loader-wrap">
+    <div class="loader-status">INITIALIZING AI COACH... <span id="splash-pct">0%</span></div>
+    <div class="loader-bar"><div class="loader-fill"></div></div>
+    <div class="splash-skip-hint">Tap anywhere to skip</div>
+  </div>
+</div>
+<script>
+try {
+  if (
+    sessionStorage.getItem('reprix_splash_seen') === '1' ||
+    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  ) {
+    var _rs = document.getElementById('reprix-splash');
+    if (_rs) {
+      if (_rs.dataset) _rs.dataset.dismissed = '1';
+      _rs.hidden = true;
+      _rs.style.display = 'none';
+      if (typeof _rs.remove === 'function') _rs.remove();
+    }
+  }
+} catch (_) {}
+</script>
   <a href="#page-dashboard" class="sr-only-focusable">Skip to main content</a>
 <noscript><div style="background:#6366f1;color:#fff;text-align:center;padding:20px;font-family:sans-serif;font-weight:700">Reprix requires JavaScript to run. Please enable it in your browser settings.</div></noscript>
 
@@ -67,7 +108,7 @@
 <!-- ══ NAV ════════════════════════════════════════════════════ -->
 <nav id="nav" role="navigation" aria-label="Main navigation">
   <button id="sidebar-toggle-btn" aria-label="Open Navigation Menu" onclick="openLeftDrawer()">☰</button>
-  <div class="nav-brand"><svg class="nav-logo" viewBox="0 0 512 512" width="24" height="24" aria-hidden="true"><defs><linearGradient id="nav-rx-grad" x1="128" y1="108" x2="384" y2="404" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="var(--accent)"/><stop offset="100%" stop-color="var(--accent2)"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="var(--card2)"/><path fill="url(#nav-rx-grad)" fill-rule="evenodd" d="M140 112 H278 A84 84 0 0 1 278 280 L378 400 H300 L216 284 H204 V400 H140 Z M204 166 H274 A30 30 0 0 1 274 226 H204 Z"/><path fill="var(--accent2)" opacity="0.9" d="M278 280 L378 400 H352 L256 280 Z"/></svg>REP<span>RIX</span><span id="mobile-page-title" class="mobile-page-title">Dashboard</span></div>
+  <div class="nav-brand"><svg class="nav-logo" viewBox="0 0 512 512" width="26" height="26" aria-hidden="true"><defs><radialGradient id="navReprixBg" cx="30%" cy="24%" r="78%"><stop offset="0%" stop-color="#162340"/><stop offset="65%" stop-color="#0A0E1A"/><stop offset="100%" stop-color="#0A0E1A"/></radialGradient><linearGradient id="navReprixGrad" x1="98" y1="112" x2="348" y2="400" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#00F2FE"/><stop offset="52%" stop-color="#2979FF"/><stop offset="100%" stop-color="#00FF87"/></linearGradient><linearGradient id="navReprixPeak" x1="316" y1="305" x2="422" y2="112" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#00F2FE"/><stop offset="100%" stop-color="#00FF87"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="url(#navReprixBg)"/><rect x="14" y="14" width="484" height="484" rx="100" fill="none" stroke="url(#navReprixGrad)" stroke-opacity="0.28" stroke-width="8"/><path fill="url(#navReprixGrad)" fill-rule="evenodd" d="M98 112 H242 C304 112 338 148 338 202 C338 244 314 276 276 286 L348 400 H274 L208 292 H164 V400 H98 Z M164 164 H234 C262 164 278 178 278 202 C278 226 262 242 234 242 H164 Z"/><path fill="url(#navReprixPeak)" d="M422 112 L342 159 L371 172 L316 287 L352 305 L407 190 L436 203 Z"/><path fill="#F8FAFC" d="M220 175 L228 195 L248 203 L228 211 L220 231 L212 211 L192 203 L212 195 Z"/></svg>REP<span>RIX</span><span id="mobile-page-title" class="mobile-page-title">Dashboard</span></div>
   <div class="nav-tabs" role="tablist">
     <button class="nav-tab active" role="tab" aria-selected="true" onclick="showPage('dashboard')">Dashboard</button>
     <button class="nav-tab" role="tab" aria-selected="false" onclick="showPage('training')">Training</button>
