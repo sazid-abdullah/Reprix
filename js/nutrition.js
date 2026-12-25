@@ -450,15 +450,298 @@ function parseGramsFromText(text) {
   return match ? Math.round(parseFloat(match[1])) : null;
 }
 
-function addFoodEntry(name, grams, calories, protein, carbs, fat, source, country, extra) {
+// ── DATE STEPPER, MEAL SLOTS & INLINE PORTION SCALING ────────
+let activeNutritionDate = null;
+const MEAL_SLOTS = [
+  { key: 'breakfast', label: 'Breakfast', emoji: '🌅' },
+  { key: 'lunch',     label: 'Lunch',     emoji: '☀️' },
+  { key: 'dinner',    label: 'Dinner',    emoji: '🌙' },
+  { key: 'snacks',    label: 'Snacks',    emoji: '🍎' },
+];
+const _MEAL_SLOT_BY_KEY = new Map(MEAL_SLOTS.map(s => [s.key, s]));
+let _activeMealSlot = null;
+let _inlinePortionEdit = null;
+
+function _formatLocalDateKey(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getActiveNutritionDate() {
   const today = getLocalDateStr();
-  if(!Array.isArray(calorieLog[today])) calorieLog[today] = [];
+  if (!activeNutritionDate || typeof activeNutritionDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(activeNutritionDate)) {
+    return today;
+  }
+  if (activeNutritionDate >= today) {
+    activeNutritionDate = null;
+    return today;
+  }
+  return activeNutritionDate;
+}
+
+function shiftNutritionDate(deltaDays) {
+  const delta = Number.isFinite(Number(deltaDays)) ? Math.trunc(Number(deltaDays)) : 0;
+  const today = getLocalDateStr();
+  const base = parseLocalDate(getActiveNutritionDate());
+  base.setDate(base.getDate() + delta);
+  const nextKey = _formatLocalDateKey(base);
+  activeNutritionDate = nextKey >= today ? null : nextKey;
+  _inlinePortionEdit = null;
+  renderCalorieTracker();
+  return getActiveNutritionDate();
+}
+
+function resetNutritionDateToToday() {
+  activeNutritionDate = null;
+  _inlinePortionEdit = null;
+  renderCalorieTracker();
+  return getActiveNutritionDate();
+}
+
+function _formatNutritionDateLabel(dateKey) {
+  const today = getLocalDateStr();
+  if (dateKey === today) return 'Today';
+  const yest = parseLocalDate(today);
+  yest.setDate(yest.getDate() - 1);
+  if (dateKey === _formatLocalDateKey(yest)) return 'Yesterday';
+  return parseLocalDate(dateKey).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function _getCalorieTargetForDate(dateKey) {
+  if (typeof userGoals !== 'undefined' && userGoals && userGoals.recompCycling === true) {
+    const trainCal = Number(userGoals.trainingCalTarget);
+    const restCal = Number(userGoals.restCalTarget);
+    if (Number.isFinite(trainCal) && trainCal > 0 && Number.isFinite(restCal) && restCal > 0) {
+      const dayIdx = parseLocalDate(dateKey).getDay();
+      const isTrain = typeof _isTodayTrainingDayForCycling === 'function'
+        ? _isTodayTrainingDayForCycling(dayIdx)
+        : true;
+      return {
+        target: isTrain ? Math.round(trainCal) : Math.round(restCal),
+        cyclingMode: isTrain ? 'training' : 'rest',
+      };
+    }
+  }
+  const rawTarget = typeof getTodayCalorieTarget === 'function' ? Number(getTodayCalorieTarget()) : 2000;
+  return {
+    target: (Number.isFinite(rawTarget) && rawTarget > 0) ? Math.round(rawTarget) : 2000,
+    cyclingMode: null,
+  };
+}
+
+function _normalizeMealSlot(slot) {
+  if (typeof slot !== 'string') return null;
+  const key = slot.trim().toLowerCase();
+  if (key === 'snack') return 'snacks';
+  return _MEAL_SLOT_BY_KEY.has(key) ? key : null;
+}
+
+function _inferMealSlotFromTime(timeStr) {
+  let hour = NaN;
+  if (typeof timeStr === 'string' && timeStr.trim()) {
+    const m = timeStr.trim().match(/^(\d{1,2})(?::(\d{2}))?(?::\d{2})?\s*(am|pm)?/i);
+    if (m) {
+      let h = parseInt(m[1], 10);
+      const mer = (m[3] || '').toLowerCase();
+      if (mer === 'pm' && h < 12) h += 12;
+      else if (mer === 'am' && h === 12) h = 0;
+      if (Number.isFinite(h) && h >= 0 && h <= 23) hour = h;
+    }
+  }
+  if (!Number.isFinite(hour)) hour = new Date().getHours();
+  if (hour >= 5 && hour < 11) return 'breakfast';
+  if (hour >= 11 && hour < 15) return 'lunch';
+  if (hour >= 15 && hour < 18) return 'snacks';
+  if (hour >= 18 && hour < 22) return 'dinner';
+  return 'snacks';
+}
+
+function getActiveMealSlot() {
+  return _activeMealSlot || _inferMealSlotFromTime();
+}
+
+function _syncMealSlotPickerUI() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  const picker = document.getElementById('nut-meal-slot-picker');
+  if (!picker || typeof picker.querySelectorAll !== 'function') return;
+  const current = getActiveMealSlot();
+  const btns = picker.querySelectorAll('[data-meal-slot]');
+  if (btns && typeof btns.forEach === 'function') {
+    btns.forEach(btn => {
+      const active = btn.dataset && btn.dataset.mealSlot === current;
+      if (btn.classList && typeof btn.classList.toggle === 'function') {
+        btn.classList.toggle('active', active);
+      }
+      if (typeof btn.setAttribute === 'function') {
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+    });
+  }
+}
+
+function _syncFoodSearchSlotPill() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
+  const pill = document.getElementById('ndb-food-slot-pill');
+  if (!pill) return;
+  if (_foodSearchMode !== 'log') {
+    pill.hidden = true;
+    pill.textContent = '';
+    return;
+  }
+  const slot = _MEAL_SLOT_BY_KEY.get(getActiveMealSlot()) || MEAL_SLOTS[0];
+  const viewDate = getActiveNutritionDate();
+  const dateSuffix = viewDate === getLocalDateStr() ? '' : ` · ${_formatNutritionDateLabel(viewDate)}`;
+  pill.hidden = false;
+  pill.textContent = `${slot.emoji} Logging to ${slot.label}${dateSuffix}`;
+}
+
+function setActiveMealSlot(slot) {
+  if (slot === null) {
+    _activeMealSlot = null;
+  } else {
+    const normalized = _normalizeMealSlot(slot);
+    if (normalized) _activeMealSlot = normalized;
+  }
+  _syncMealSlotPickerUI();
+  _syncFoodSearchSlotPill();
+  return getActiveMealSlot();
+}
+
+function openMealSlotAdd(slot) {
+  setActiveMealSlot(slot);
+  openFoodSearchModal('log');
+}
+
+function openQuickDockLabel() {
+  const form = document.getElementById('label-form');
+  if (!form) return;
+  const willOpen = !(form.classList && typeof form.classList.contains === 'function' && form.classList.contains('open'));
+  toggleLabelForm();
+  if (willOpen && typeof form.scrollIntoView === 'function') {
+    form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function openInlinePortionEdit(idx, dateKey) {
+  const targetDate = (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey))
+    ? dateKey
+    : getActiveNutritionDate();
+  const list = calorieLog[targetDate];
+  const index = Number(idx);
+  if (!Array.isArray(list) || !Number.isInteger(index) || !list[index]) return false;
+  _inlinePortionEdit = { idx: index, dateKey: targetDate };
+  renderCalorieTracker();
+  const input = document.getElementById('nut-inline-grams-input');
+  if (input && typeof input.focus === 'function') {
+    try { input.focus({ preventScroll: true }); } catch (_) {}
+    if (typeof input.select === 'function') {
+      try { input.select(); } catch (_) {}
+    }
+  }
+  return true;
+}
+
+function cancelInlinePortionEdit() {
+  _inlinePortionEdit = null;
+  renderCalorieTracker();
+}
+
+function saveInlinePortionEdit(idx, dateKey, explicitGrams) {
+  const targetDate = (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey))
+    ? dateKey
+    : getActiveNutritionDate();
+  const list = calorieLog[targetDate];
+  const index = Number(idx);
+  if (!Array.isArray(list) || !Number.isInteger(index) || !list[index]) return false;
+  const entry = list[index];
+
+  const inputEl = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+    ? document.getElementById('nut-inline-grams-input')
+    : null;
+  const rawVal = (explicitGrams !== undefined && explicitGrams !== null)
+    ? Number(explicitGrams)
+    : Number(inputEl ? inputEl.value : NaN);
+  if (!Number.isFinite(rawVal) || rawVal <= 0) {
+    if (inputEl && typeof inputEl.focus === 'function') {
+      try { inputEl.focus(); } catch (_) {}
+    }
+    return false;
+  }
+
+  const newGrams = Math.max(1, Math.round(rawVal));
+  const oldGrams = Number(entry.grams);
+  if (Number.isFinite(oldGrams) && oldGrams > 0) {
+    const factor = newGrams / oldGrams;
+    entry.calories = Math.max(0, Math.round((Number(entry.calories) || 0) * factor));
+    entry.protein  = Math.max(0, Math.round((Number(entry.protein)  || 0) * factor));
+    entry.carbs    = Math.max(0, Math.round((Number(entry.carbs)    || 0) * factor));
+    entry.fat      = Math.max(0, Math.round((Number(entry.fat)      || 0) * factor));
+    if (entry.micros && typeof entry.micros === 'object' && !Array.isArray(entry.micros)) {
+      entry.micros = _scaleMicros(entry.micros, factor);
+    }
+  }
+  entry.grams = newGrams;
+  if (entry.gramsEstimated) delete entry.gramsEstimated;
+
+  _inlinePortionEdit = null;
+  save('fitdash_calorie_log', calorieLog);
+  renderCalorieTracker();
+  return true;
+}
+
+function toggleFavoriteFoodAtDate(idx, dateKey) {
+  const targetDate = (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey))
+    ? dateKey
+    : getActiveNutritionDate();
+  const index = Number(idx);
+  if (targetDate === getLocalDateStr() && typeof toggleFavoriteFoodFromEntry === 'function') {
+    toggleFavoriteFoodFromEntry(index);
+    return;
+  }
+  const entry = (calorieLog[targetDate] || [])[index];
+  if (!entry || !entry.name || typeof favoriteFoods === 'undefined' || !Array.isArray(favoriteFoods)) return;
+  const pinned = typeof isFavoriteFood === 'function'
+    ? isFavoriteFood(entry.name)
+    : favoriteFoods.some(f => f.name === entry.name);
+  if (pinned) {
+    favoriteFoods = favoriteFoods.filter(f => f.name !== entry.name);
+  } else {
+    favoriteFoods.push({
+      name: entry.name,
+      kcal: entry.calories,
+      protein: entry.protein,
+      carbs: entry.carbs,
+      fat: entry.fat,
+      grams: entry.grams,
+      country: entry.country || 'INT',
+    });
+  }
+  save('fitdash_fav_foods', favoriteFoods);
+  renderCalorieTracker();
+}
+
+function addFoodEntry(name, grams, calories, protein, carbs, fat, source, country, extra) {
+  const extraObj = (extra && typeof extra === 'object') ? extra : {};
+  const rawExtraDate = (typeof extraObj.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(extraObj.date))
+    ? extraObj.date
+    : '';
+  const dateKey = rawExtraDate || getActiveNutritionDate();
+  if(!Array.isArray(calorieLog[dateKey])) calorieLog[dateKey] = [];
 
   const gramsNum = Number(grams);
   const caloriesNum = Number(calories);
   const proteinNum = Number(protein);
   const carbsNum = Number(carbs);
   const fatNum = Number(fat);
+
+  const timeStr = (typeof extraObj.time === 'string' && extraObj.time.trim())
+    ? extraObj.time.trim()
+    : new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+  const mealSlot = _normalizeMealSlot(extraObj.meal) || _activeMealSlot || _inferMealSlotFromTime(timeStr);
+  const { date: _ignoredDate, meal: _ignoredMeal, time: _ignoredTime, ...restExtra } = extraObj;
 
   const entry = {
     name,
@@ -469,11 +752,12 @@ function addFoodEntry(name, grams, calories, protein, carbs, fat, source, countr
     fat: Number.isFinite(fatNum) ? Math.max(0, Math.round(fatNum)) : 0,
     source: source||'manual',
     country: country || '',
-    time: new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'}),
-    ...(extra && typeof extra === 'object' ? extra : {})
+    time: timeStr,
+    meal: mealSlot,
+    ...restExtra,
   };
 
-  calorieLog[today].push(entry);
+  calorieLog[dateKey].push(entry);
   save('fitdash_calorie_log', calorieLog);
 
   if(name) {
@@ -489,19 +773,24 @@ function addFoodEntry(name, grams, calories, protein, carbs, fat, source, countr
   }
 
   renderCalorieTracker();
-  return { date: today, entry };
+  return { date: dateKey, entry };
 }
 
-function deleteFoodEntry(idx) {
-  const today = getLocalDateStr();
-  if(!Array.isArray(calorieLog[today])) return;
-  const deletedItem = calorieLog[today].splice(idx, 1)[0];
+function deleteFoodEntry(idx, dateKey) {
+  const targetDate = (typeof dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateKey))
+    ? dateKey
+    : getActiveNutritionDate();
+  if(!Array.isArray(calorieLog[targetDate])) return;
+  const deletedItem = calorieLog[targetDate].splice(idx, 1)[0];
   if (!deletedItem) return;
+  if (_inlinePortionEdit && _inlinePortionEdit.dateKey === targetDate) {
+    _inlinePortionEdit = null;
+  }
   save('fitdash_calorie_log', calorieLog);
   renderCalorieTracker();
   showUndoToast('Food entry deleted', () => {
-    if(!Array.isArray(calorieLog[today])) calorieLog[today] = [];
-    calorieLog[today].splice(idx, 0, deletedItem);
+    if(!Array.isArray(calorieLog[targetDate])) calorieLog[targetDate] = [];
+    calorieLog[targetDate].splice(idx, 0, deletedItem);
     save('fitdash_calorie_log', calorieLog);
     renderCalorieTracker();
   });
@@ -964,6 +1253,43 @@ function renderDashboardNutritionSummary() {
     </div>`;
 }
 
+function _renderHeroMacroCard(kind, label, eaten, target, opts = {}) {
+  const hasTarget = Number.isFinite(target) && target > 0;
+  let badgeHtml = '';
+  let targetHtml = '';
+  let fillPct = 0;
+
+  if (hasTarget) {
+    const diff = target - eaten;
+    const isOver = diff < 0;
+    badgeHtml = isOver
+      ? `<span class="nut-macro-rem is-over">${escapeHtml(String(Math.abs(diff)))}g over</span>`
+      : `<span class="nut-macro-rem">${escapeHtml(String(diff))}g left</span>`;
+    targetHtml = `/ ${escapeHtml(String(target))}g${opts.isAuto ? ' auto' : ''}`;
+    fillPct = Math.min(100, Math.max(0, Math.round((eaten / target) * 100)));
+  } else {
+    badgeHtml = `<button type="button" class="nut-macro-set-hint" onclick="if(typeof openSettingsTab==='function'){openSettingsTab('profile');}else if(typeof showPage==='function'){showPage('settings');}">Set goal</button>`;
+    const share = Number.isFinite(opts.sharePct) && opts.sharePct > 0 ? Math.min(100, Math.round(opts.sharePct)) : 0;
+    targetHtml = share > 0 ? `${escapeHtml(String(share))}% kcal` : 'No target';
+    fillPct = share;
+  }
+
+  return `
+    <div class="nut-macro-card is-${escapeHtml(kind)}">
+      <div class="nut-macro-head">
+        <span class="nut-macro-title">${escapeHtml(label)}</span>
+        ${badgeHtml}
+      </div>
+      <div class="nut-macro-nums">
+        <strong class="nut-macro-eaten">${escapeHtml(String(eaten))}g</strong>
+        <span class="nut-macro-target">${targetHtml}</span>
+      </div>
+      <div class="nut-macro-bar" role="progressbar" aria-valuenow="${escapeHtml(String(fillPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="${escapeHtml(label)} progress">
+        <div class="nut-macro-fill" style="width:${escapeHtml(String(fillPct))}%"></div>
+      </div>
+    </div>`;
+}
+
 function renderCalorieTracker() {
   renderNutritionSummary();
   renderDashboardNutritionSummary();
@@ -972,18 +1298,27 @@ function renderCalorieTracker() {
   if(!el) return;
 
   const today = getLocalDateStr();
-  const entries = calorieLog[today] || [];
-  const target = getTodayCalorieTarget();
-  const totalCals = entries.reduce((s,e) => s + (Number(e.calories) || 0), 0);
-  const totalP = entries.reduce((s,e) => s + (Number(e.protein) || 0), 0);
-  const totalC = entries.reduce((s,e) => s + (Number(e.carbs) || 0), 0);
-  const totalF = entries.reduce((s,e) => s + (Number(e.fat) || 0), 0);
+  const viewDate = getActiveNutritionDate();
+  const isToday = viewDate === today;
+  const entries = Array.isArray(calorieLog[viewDate]) ? calorieLog[viewDate] : [];
+  const { target, cyclingMode } = _getCalorieTargetForDate(viewDate);
+  const totalCals = Math.round(entries.reduce((s,e) => s + (Number(e && e.calories) || 0), 0));
+  const totalP = Math.round(entries.reduce((s,e) => s + (Number(e && e.protein) || 0), 0));
+  const totalC = Math.round(entries.reduce((s,e) => s + (Number(e && e.carbs) || 0), 0));
+  const totalF = Math.round(entries.reduce((s,e) => s + (Number(e && e.fat) || 0), 0));
   const latestWeight = weights.length ? weights.reduce((latest, entry) => (!latest || entry.date > latest.date) ? entry : latest, null) : null;
-  const proteinTarget = userGoals.proteinTarget || (latestWeight ? Math.round(latestWeight.val * 1.6) : null);
-  const carbTarget = userGoals.carbTarget;
-  const fatTarget = userGoals.fatTarget;
+  const explicitProtein = Number(userGoals.proteinTarget);
+  const proteinTarget = (Number.isFinite(explicitProtein) && explicitProtein > 0)
+    ? Math.round(explicitProtein)
+    : (latestWeight && Number(latestWeight.val) > 0 ? Math.round(Number(latestWeight.val) * 1.6) : null);
+  const proteinIsAuto = !(Number.isFinite(explicitProtein) && explicitProtein > 0) && Boolean(proteinTarget);
+  const rawCarbTarget = Number(userGoals.carbTarget);
+  const carbTarget = (Number.isFinite(rawCarbTarget) && rawCarbTarget > 0) ? Math.round(rawCarbTarget) : null;
+  const rawFatTarget = Number(userGoals.fatTarget);
+  const fatTarget = (Number.isFinite(rawFatTarget) && rawFatTarget > 0) ? Math.round(rawFatTarget) : null;
+
   const rawPct = target ? Math.round(totalCals / target * 100) : 0;
-  const barPct = Math.min(100, rawPct);
+  const barPct = Math.min(100, Math.max(0, rawPct));
   const barColor = rawPct > 100 ? 'var(--red)' : rawPct > 80 ? 'var(--yellow)' : 'var(--green)';
 
   const prefs = _getNutritionUIPrefs();
@@ -996,45 +1331,193 @@ function renderCalorieTracker() {
   const overCals = isOver ? Math.round(Math.abs(diff)) : 0;
   const pctStatusCls = isOver ? ' is-over' : '';
 
-  let progressHeadHtml;
+  const ringRadius = 60;
+  const ringCirc = Math.round((2 * Math.PI * ringRadius) * 100) / 100;
+  const ringOffset = Math.round((ringCirc * (1 - barPct / 100)) * 100) / 100;
+
+  let ringCenterHtml = '';
+  let heroSubHtml = '';
   if (calMode === 'consumed') {
-    progressHeadHtml = `
-      <span><strong style="color:var(--text)">${escapeHtml(String(totalCals))}</strong> <span style="color:var(--muted)">/ ${escapeHtml(String(target))} kcal eaten</span></span>
+    ringCenterHtml = `
+      <div class="nut-ring-val${pctStatusCls}">${escapeHtml(String(totalCals))}</div>
+      <div class="nut-ring-unit">kcal eaten</div>
+      <div class="nut-ring-pct${pctStatusCls}">${escapeHtml(String(rawPct))}%</div>`;
+    heroSubHtml = `
+      <span><strong class="nut-hero-eaten">${escapeHtml(String(totalCals))}</strong> / ${escapeHtml(String(target))} kcal eaten</span>
       <span class="nut-summary-pct${pctStatusCls}">${escapeHtml(String(rawPct))}% of goal</span>`;
   } else if (calMode === 'percent') {
-    progressHeadHtml = `
-      <span class="nut-summary-pct${pctStatusCls}"><strong>${escapeHtml(String(rawPct))}%</strong> <span style="color:var(--muted)">of daily target</span></span>
-      <span style="color:var(--muted)"><strong style="color:var(--text)">${escapeHtml(String(totalCals))}</strong> / ${escapeHtml(String(target))} kcal</span>`;
+    ringCenterHtml = `
+      <div class="nut-ring-val${pctStatusCls}"><strong>${escapeHtml(String(rawPct))}%</strong></div>
+      <div class="nut-ring-unit">of daily goal</div>
+      <div class="nut-ring-pct">${escapeHtml(String(totalCals))} kcal</div>`;
+    heroSubHtml = `
+      <span><strong class="nut-hero-eaten">${escapeHtml(String(totalCals))}</strong> / ${escapeHtml(String(target))} kcal</span>
+      <span class="nut-summary-rem${pctStatusCls}">${escapeHtml(isOver ? `${overCals} kcal over` : `${remainingCals} kcal left`)}</span>`;
   } else {
+    ringCenterHtml = `
+      <div class="nut-ring-val${pctStatusCls}">${escapeHtml(String(isOver ? overCals : remainingCals))}</div>
+      <div class="nut-ring-unit${pctStatusCls}">${isOver ? 'kcal over' : 'kcal left'}</div>
+      <div class="nut-ring-pct">${escapeHtml(String(rawPct))}%</div>`;
     const remainBadge = isOver
       ? `<span class="nut-summary-rem is-over">${escapeHtml(String(overCals))} kcal over</span>`
       : `<span class="nut-summary-rem">${escapeHtml(String(remainingCals))} kcal left</span>`;
-    progressHeadHtml = `
-      <span><strong style="color:var(--text)">${escapeHtml(String(totalCals))}</strong> <span style="color:var(--muted)">/ ${escapeHtml(String(target))} kcal</span></span>
-      <span>${remainBadge} <span style="color:var(--muted)">· ${escapeHtml(String(rawPct))}%</span></span>`;
+    heroSubHtml = `
+      <span><strong class="nut-hero-eaten">${escapeHtml(String(totalCals))}</strong> / ${escapeHtml(String(target))} kcal</span>
+      <span class="nut-hero-sub-right">${remainBadge} <span class="nut-hero-sub-sep">·</span> <span>${escapeHtml(String(rawPct))}%</span></span>`;
   }
+
+  const dateLabel = _formatNutritionDateLabel(viewDate);
+  const cyclingPillHtml = cyclingMode === 'training'
+    ? '<span class="nut-cycling-pill is-training">⚡ Training Day</span>'
+    : cyclingMode === 'rest'
+    ? '<span class="nut-cycling-pill is-rest">🌙 Rest Day</span>'
+    : '';
+
+  const totalMacroKcal = (totalP * 4) + (totalC * 4) + (totalF * 9);
+  const shareP = totalMacroKcal > 0 ? Math.round((totalP * 4 / totalMacroKcal) * 100) : 0;
+  const shareC = totalMacroKcal > 0 ? Math.round((totalC * 4 / totalMacroKcal) * 100) : 0;
+  const shareF = totalMacroKcal > 0 ? Math.round((totalF * 9 / totalMacroKcal) * 100) : 0;
 
   let html = '';
 
-  // Progress bar
-  html += `<div data-cal-mode="${escapeHtml(calMode)}" style="margin-bottom:16px">
-    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;margin-bottom:6px">${progressHeadHtml}
-    </div>
-    <div class="cardio-bar"><div class="cardio-fill" style="width:${barPct}%;background:${barColor}"></div></div>
-    <div class="cal-macro-pills" style="margin-top:8px;justify-content:center">
-      <span class="cal-macro-pill p">P ${totalP}g</span>
-      <span class="cal-macro-pill c">C ${totalC}g</span>
-      <span class="cal-macro-pill f">F ${totalF}g</span>
-    </div>
-    ${proteinTarget ? `<div style="margin-top:10px">
-      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:5px"><span>Protein target</span><span>${Math.round(totalP)} / ${proteinTarget}g</span></div>
-      <div class="cardio-bar"><div class="cardio-fill" style="width:${Math.min(100, Math.round(totalP / proteinTarget * 100))}%;background:var(--green)"></div></div>
-    </div>` : '<div style="font-size:11px;color:var(--muted);text-align:center;margin-top:8px">Add body weight or set a protein target in Settings.</div>'}
-    ${renderMacroTargetBar('Carbs', totalC, carbTarget, 'var(--blue)')}
-    ${renderMacroTargetBar('Fat', totalF, fatTarget, 'var(--yellow)')}
-  </div>`;
+  // 1. Hero Macro HUD
+  html += `
+    <div class="nut-hero-hud" data-cal-mode="${escapeHtml(calMode)}" data-view-date="${escapeHtml(viewDate)}">
+      <div class="nut-date-bar">
+        <button type="button" class="nut-date-btn" onclick="shiftNutritionDate(-1)" aria-label="Previous day" title="Previous day">‹</button>
+        <div class="nut-date-center">
+          <span class="nut-date-label">${escapeHtml(dateLabel)}</span>
+          ${!isToday ? '<button type="button" class="nut-today-pill" onclick="resetNutritionDateToToday()">Back to Today</button>' : ''}
+          ${cyclingPillHtml}
+        </div>
+        <button type="button" class="nut-date-btn" onclick="shiftNutritionDate(1)" ${isToday ? 'disabled ' : ''}aria-label="Next day" title="${isToday ? 'Viewing today' : 'Next day'}">›</button>
+      </div>
 
-  const micronutrients = micronutrientLog[today];
+      <div class="nut-hero-visual">
+        <div class="nut-ring-wrap">
+          <svg class="nut-ring-svg" viewBox="0 0 148 148" width="148" height="148" aria-hidden="true">
+            <circle class="nut-ring-track" cx="74" cy="74" r="${ringRadius}" />
+            <circle class="nut-ring-arc" cx="74" cy="74" r="${ringRadius}" transform="rotate(-90 74 74)" stroke="${barColor}" stroke-dasharray="${ringCirc}" stroke-dashoffset="${ringOffset}" />
+          </svg>
+          <div class="nut-ring-center">
+            ${ringCenterHtml}
+          </div>
+        </div>
+
+        <div class="nut-hero-sub">
+          ${heroSubHtml}
+        </div>
+        <div class="cardio-bar nut-hero-bar" role="progressbar" aria-valuenow="${escapeHtml(String(barPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Daily calorie progress">
+          <div class="cardio-fill" style="width:${barPct}%;background:${barColor}"></div>
+        </div>
+      </div>
+
+      <div class="nut-hero-actions">
+        <button type="button" class="btn-primary nut-hero-act-btn" onclick="openFoodSearchModal('log')">🔎 Search &amp; Barcode</button>
+        <button type="button" class="btn-ghost nut-hero-act-btn" onclick="startVoiceFoodInput()">🎙️ Voice</button>
+        <button type="button" class="btn-ghost nut-hero-act-btn" onclick="openQuickDockLabel()">🏷️ Label</button>
+        <button type="button" class="btn-ghost nut-hero-act-btn" onclick="if(typeof openAIWithContext==='function'){openAIWithContext();}else if(typeof toggleChat==='function'){toggleChat();}">✨ AI</button>
+      </div>
+
+      <div class="nut-macro-grid">
+        ${_renderHeroMacroCard('protein', 'Protein', totalP, proteinTarget, { isAuto: proteinIsAuto, sharePct: shareP })}
+        ${_renderHeroMacroCard('carbs', 'Carbs', totalC, carbTarget, { sharePct: shareC })}
+        ${_renderHeroMacroCard('fat', 'Fat', totalF, fatTarget, { sharePct: shareF })}
+      </div>
+    </div>`;
+
+  // 2. Meal-Slot Diary
+  const grouped = { breakfast: [], lunch: [], dinner: [], snacks: [] };
+  entries.forEach((entry, idx) => {
+    const slotKey = _normalizeMealSlot(entry && entry.meal) || _inferMealSlotFromTime(entry && entry.time);
+    grouped[slotKey].push({ entry, idx });
+  });
+
+  const isFavFn = typeof isFavoriteFood === 'function' ? isFavoriteFood : () => false;
+  const safeViewDate = escapeHtml(viewDate);
+
+  html += `<div class="nut-diary-slots">`;
+  for (const slot of MEAL_SLOTS) {
+    const slotItems = grouped[slot.key];
+    const slotCals = Math.round(slotItems.reduce((sum, item) => sum + (Number(item.entry && item.entry.calories) || 0), 0));
+    const slotP = Math.round(slotItems.reduce((sum, item) => sum + (Number(item.entry && item.entry.protein) || 0), 0));
+    const hasItems = slotItems.length > 0;
+    const subText = hasItems
+      ? `${slotCals} kcal · ${slotP}g P`
+      : 'No items';
+
+    let itemsHtml = '';
+    if (hasItems) {
+      itemsHtml = `<div class="nut-meal-slot-items">${slotItems.map(({ entry: e, idx }) => {
+        const isEditing = Boolean(
+          _inlinePortionEdit &&
+          _inlinePortionEdit.dateKey === viewDate &&
+          _inlinePortionEdit.idx === idx
+        );
+        const fav = isFavFn(e.name);
+        const safeName = escapeHtml(e.name);
+        const safeIdx = escapeHtml(String(idx));
+        const safeGramsVal = escapeHtml(String(e.grams || 100));
+        return `
+          <div class="cal-log-item${isEditing ? ' is-editing' : ''}">
+            <div class="cal-log-main">
+              <div class="cal-log-name">
+                ${safeName}${e.country ? `<span class="cal-log-country">(${escapeHtml(e.country)})</span>` : ''}
+              </div>
+              <div class="cal-log-meta">
+                ${e.grams ? `<span class="cal-log-amount"${e.gramsEstimated ? ' title="Estimated by AI"' : ''}>${e.gramsEstimated ? '~' : ''}${escapeHtml(String(e.grams))}g</span>` : ''}
+                ${e.time ? `<span class="cal-log-time">${escapeHtml(e.time)}</span>` : ''}
+              </div>
+            </div>
+            <div class="cal-macro-pills">
+              ${e.protein ? `<span class="cal-macro-pill p">${escapeHtml(String(e.protein))}p</span>` : ''}
+              ${e.carbs ? `<span class="cal-macro-pill c">${escapeHtml(String(e.carbs))}c</span>` : ''}
+              ${e.fat ? `<span class="cal-macro-pill f">${escapeHtml(String(e.fat))}f</span>` : ''}
+            </div>
+            <span class="cal-log-cals">${escapeHtml(String(e.calories))}</span>
+            <div class="nut-item-actions">
+              <button type="button" class="del-btn del-btn-sm nut-edit-btn" data-entry-idx="${safeIdx}" data-entry-date="${safeViewDate}" onclick="openInlinePortionEdit(Number(this.dataset.entryIdx), this.dataset.entryDate)" title="Scale portion (g)" aria-label="Edit portion for ${safeName}">✏️</button>
+              <button type="button" class="del-btn del-btn-sm" data-entry-idx="${safeIdx}" data-entry-date="${safeViewDate}" onclick="toggleFavoriteFoodAtDate(Number(this.dataset.entryIdx), this.dataset.entryDate)" style="color:${fav ? 'var(--yellow)' : 'var(--muted)'}" title="${fav ? 'Unpin from' : 'Pin to'} Quick Log" aria-label="${fav ? 'Unpin' : 'Pin'} ${safeName}">${fav ? '★' : '☆'}</button>
+              <button type="button" class="del-btn del-btn-sm" data-entry-idx="${safeIdx}" data-entry-date="${safeViewDate}" onclick="deleteFoodEntry(Number(this.dataset.entryIdx), this.dataset.entryDate)" title="Delete ${safeName}" aria-label="Delete ${safeName}">×</button>
+            </div>
+            ${isEditing ? `
+            <div class="nut-inline-edit">
+              <label class="nut-inline-edit-label" for="nut-inline-grams-input">Grams</label>
+              <input type="number" id="nut-inline-grams-input" class="nut-inline-grams-input" min="1" step="1" value="${safeGramsVal}" data-entry-idx="${safeIdx}" data-entry-date="${safeViewDate}" onkeydown="if(event.key==='Enter'){event.preventDefault();saveInlinePortionEdit(Number(this.dataset.entryIdx),this.dataset.entryDate);}else if(event.key==='Escape'){event.preventDefault();cancelInlinePortionEdit();}" aria-label="Portion in grams">
+              <button type="button" class="btn-primary nut-inline-save-btn" data-entry-idx="${safeIdx}" data-entry-date="${safeViewDate}" onclick="saveInlinePortionEdit(Number(this.dataset.entryIdx), this.dataset.entryDate)">Save</button>
+              <button type="button" class="btn-ghost nut-inline-cancel-btn" onclick="cancelInlinePortionEdit()">Cancel</button>
+            </div>` : ''}
+          </div>`;
+      }).join('')}</div>`;
+    }
+
+    html += `
+      <div class="nut-meal-slot${hasItems ? ' has-items' : ''}" data-meal-slot="${escapeHtml(slot.key)}">
+        <div class="nut-meal-slot-head">
+          <span class="nut-meal-slot-icon" aria-hidden="true">${slot.emoji}</span>
+          <div class="nut-meal-slot-info">
+            <span class="nut-meal-slot-title">${escapeHtml(slot.label)}</span>
+            <span class="nut-meal-slot-sub">${escapeHtml(subText)}</span>
+          </div>
+          <button type="button" class="nut-meal-add-btn" data-meal-slot="${escapeHtml(slot.key)}" onclick="openMealSlotAdd(this.dataset.mealSlot)" aria-label="Add food to ${escapeHtml(slot.label)}" title="Add food to ${escapeHtml(slot.label)}">+</button>
+        </div>
+        ${itemsHtml}
+      </div>`;
+  }
+  if (!entries.length) {
+    html += `
+      <div class="nut-empty-day">
+        <div class="nut-empty-day-text">${isToday ? 'No food logged yet today — tap any meal <strong>+</strong> or quick-log below.' : `No food logged on ${escapeHtml(dateLabel)}. Tap any meal <strong>+</strong> to add an entry.`}</div>
+        <div class="nut-empty-day-actions">
+          <button type="button" class="btn-red" onclick="if(typeof qlScrollTo==='function'){qlScrollTo('food-name-input')}else{document.getElementById('food-name-input')?.focus()}">Add Quick Food</button>
+          <button type="button" class="btn-ghost" onclick="toggleChat()">Ask AI Coach</button>
+        </div>
+      </div>`;
+  }
+  html += `</div>`;
+
+  // 3. Pinned Micronutrients Card
+  const micronutrients = micronutrientLog[viewDate];
   const loggedMicros = !micronutrients ? _sumLoggedEntryMicros(entries) : { micros: null, count: 0 };
   const activeMicros = micronutrients || (loggedMicros.count > 0 && loggedMicros.micros ? loggedMicros.micros : null);
   let microBodyHtml = '';
@@ -1068,42 +1551,44 @@ function renderCalorieTracker() {
   } else {
     microBodyHtml = '<div style="grid-column:1/-1;font-size:12px;color:var(--muted);padding:8px 0">Add food first, then estimate fiber, sodium, potassium, calcium, iron, and vitamins.</div>';
   }
-  html += `<div style="border-top:1px solid var(--border);padding-top:14px;margin-bottom:16px">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-      <div>
-        <div style="font-size:13px;font-weight:700">Micronutrients</div>
-        <div style="font-size:11px;color:var(--muted)">AI estimates from today's logged foods</div>
+  html += `
+    <div class="card nut-micro-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:13px;font-weight:700">Micronutrients</div>
+          <div style="font-size:11px;color:var(--muted)">${isToday ? 'AI estimates from today\'s logged foods' : `Estimates for ${escapeHtml(dateLabel)}`}</div>
+        </div>
+        <div class="nut-micro-actions">
+          <button type="button" class="btn-ghost nut-pin-micros-btn" id="nut-pin-micros-btn" onclick="openSettingsTab('personalize',{anchor:'s-personalize'})" title="Choose pinned micronutrients" aria-label="Pin micronutrients">⚙️ Pin</button>
+          <button type="button" class="btn-ghost" id="micronutrient-btn" onclick="estimateDailyMicronutrients()" style="font-size:11px">🤖 Estimate micros</button>
+        </div>
       </div>
-      <div class="nut-micro-actions">
-        <button type="button" class="btn-ghost nut-pin-micros-btn" id="nut-pin-micros-btn" onclick="openSettingsTab('personalize',{anchor:'s-personalize'})" title="Choose pinned micronutrients" aria-label="Pin micronutrients">⚙️ Pin</button>
-        <button type="button" class="btn-ghost" id="micronutrient-btn" onclick="estimateDailyMicronutrients()" style="font-size:11px">🤖 Estimate micros</button>
+      <div id="micronutrient-status" style="font-size:11px;color:var(--muted);margin-top:8px"></div>
+      <div id="micronutrient-values">
+        ${microBodyHtml}
       </div>
-    </div>
-    <div id="micronutrient-status" style="font-size:11px;color:var(--muted);margin-top:8px"></div>
-    <div id="micronutrient-values">
-      ${microBodyHtml}
-    </div>
-    ${microExtraCollapseHtml}
-  </div>`;
+      ${microExtraCollapseHtml}
+    </div>`;
 
-  // Quick food picker
+  // 4. Quick Foods Card (Recent foods + collapsed quick picker, gated by showQuickPicker)
   const cuisinePref = (userGoals.cuisinePref || 'both').toLowerCase();
   let quickOptions = [];
   if(cuisinePref === 'bangladeshi' || cuisinePref === 'bd') quickOptions = COMMON_FOODS.BD;
   else if(cuisinePref === 'international' || cuisinePref === 'intl' || cuisinePref === 'int') quickOptions = COMMON_FOODS.INT;
   else quickOptions = [...COMMON_FOODS.BD, ...COMMON_FOODS.INT];
 
-  if(prefs.showQuickPicker !== false) {
+  if(prefs.showQuickPicker !== false && (recentFoods.length || quickOptions.length)) {
+    html += `<div class="card nut-quick-foods-card">`;
     if(recentFoods.length) {
-      html += `<div style="margin-bottom:12px">
+      html += `<div style="margin-bottom:${quickOptions.length ? '12px' : '0'}">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
           <span style="font-size:13px;font-weight:700">Recent foods</span>
-          <button class="btn-ghost" style="font-size:11px;padding:6px 10px;color:var(--muted)" onclick="clearRecentFoods()">Clear recent</button>
+          <button type="button" class="btn-ghost" style="font-size:11px;padding:6px 10px;color:var(--muted)" onclick="clearRecentFoods()">Clear recent</button>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">${recentFoods.map(item => `
           <div class="recent-food-pill" style="display:inline-flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--border);border-radius:999px;padding:8px 10px;">
-            <button class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
-            <button class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" data-name="${escapeHtml(item.name)}" onclick="removeRecentFood(this.dataset.name);event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood(this.dataset.name); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
+            <button type="button" class="pill-btn" tabindex="0" aria-label="Add ${escapeHtml(item.name)} — ${item.kcal} kcal, ${item.protein}g protein, ${item.carbs}g carbs, ${item.fat}g fat" onclick="addQuickFoodEntryFromButton(this)" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){addQuickFoodEntryFromButton(this);event.preventDefault();}" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}" style="border-radius:999px;">${escapeHtml(item.name)} · ${item.kcal} cal [${item.protein}g P | ${item.carbs}g C | ${item.fat}g F]</button>
+            <button type="button" class="del-btn del-btn-sm" tabindex="0" aria-label="Remove ${escapeHtml(item.name)}" data-name="${escapeHtml(item.name)}" onclick="removeRecentFood(this.dataset.name);event.stopPropagation();" onkeydown="if(event.key==='Enter'||event.key===' '||event.code==='Space'){ removeRecentFood(this.dataset.name); event.stopPropagation(); event.preventDefault(); }" title="Remove this recent food">×</button>
           </div>`).join('')}</div>
       </div>`;
     }
@@ -1113,37 +1598,13 @@ function renderCalorieTracker() {
         : cuisinePref.startsWith('int')
         ? 'International quick foods'
         : 'Quick food picker';
-      html += `<details id="nut-quick-foods-collapse" class="nut-collapse nut-quick-collapse"><summary>⚡ ${escapeHtml(quickLabel)} (${quickOptions.length}) · Tap to log</summary><div class="nut-collapse-body"><div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div></div></details>`;
+      html += `<details id="nut-quick-foods-collapse" class="nut-collapse nut-quick-collapse"><summary>⚡ ${escapeHtml(quickLabel)} (${quickOptions.length}) · Tap to log</summary><div class="nut-collapse-body"><div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button type="button" class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div></div></details>`;
     }
-  }
-
-  // Entry list
-  if(entries.length) {
-    html += entries.map((e, i) => `
-      <div class="cal-log-item">
-        <div style="flex:1;min-width:0">
-          <div class="cal-log-name">
-            ${escapeHtml(e.name)}${e.country ? `<span style="margin-left:8px;font-size:10px;color:var(--muted)">(${escapeHtml(e.country)})</span>` : ''}
-          </div>
-          <div style="display:flex;gap:6px;margin-top:2px">
-            ${e.grams ? `<span class="cal-log-amount"${e.gramsEstimated ? ' title="Estimated by AI"' : ''}>${e.gramsEstimated ? '~' : ''}${e.grams}g</span>` : ''}
-            <span style="font-size:10px;color:var(--muted)">${escapeHtml(e.time || '')}</span>
-          </div>
-        </div>
-        <div class="cal-macro-pills">
-          ${e.protein?`<span class="cal-macro-pill p">${e.protein}p</span>`:''}
-          ${e.carbs?`<span class="cal-macro-pill c">${e.carbs}c</span>`:''}
-          ${e.fat?`<span class="cal-macro-pill f">${e.fat}f</span>`:''}
-        </div>
-        <span class="cal-log-cals">${e.calories}</span>
-        <button onclick="toggleFavoriteFoodFromEntry(${i})" class="del-btn del-btn-sm" style="color:${isFavoriteFood(e.name) ? 'var(--yellow)' : 'var(--muted)'}" title="${isFavoriteFood(e.name) ? 'Unpin from' : 'Pin to'} Quick Log" aria-label="${isFavoriteFood(e.name) ? 'Unpin' : 'Pin'} ${escapeHtml(e.name)}">${isFavoriteFood(e.name) ? '★' : '☆'}</button>
-        <button onclick="deleteFoodEntry(${i})" class="del-btn del-btn-sm">×</button>
-      </div>`).join('');
-  } else {
-    html += '<div style="text-align:center;padding:16px;color:var(--muted);font-size:13px">No food logged today. Use the inputs above or ask the AI Coach!<div style="margin-top:10px;display:flex;gap:8px;justify-content:center"><button class="btn-red" onclick="if(typeof qlScrollTo===\'function\'){qlScrollTo(\'food-name-input\')}else{document.getElementById(\'food-name-input\')?.focus()}">Add Quick Food</button><button class="btn-ghost" onclick="toggleChat()">Ask AI Coach</button></div></div>';
+    html += `</div>`;
   }
 
   el.innerHTML = html;
+  _syncMealSlotPickerUI();
   if(typeof renderQuickLog === 'function') renderQuickLog();
 }
 
@@ -1175,21 +1636,23 @@ function renderMicronutrientValues(values, keysFilter) {
     const rawNum = Number(safeValues[key]);
     const num = (Number.isFinite(rawNum) && rawNum >= 0) ? rawNum : 0;
     const pct = target ? Math.round(num / target * 100) : 0;
+    const barW = Math.min(100, Math.max(0, pct));
     const color = key === 'sodium_mg'
       ? (pct > 100 ? 'var(--red)' : pct > 80 ? 'var(--yellow)' : 'var(--green)')
       : (pct >= 80 ? 'var(--green)' : 'var(--orange)');
     return `
-    <div style="background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;text-align:center">
-      <div style="font-size:11px;color:var(--muted)">${label}</div>
-      <div style="font-size:14px;font-weight:700;color:var(--text);margin-top:3px">${num.toFixed(1)}${unit}</div>
-      <div style="font-size:10px;color:${color};margin-top:3px">${pct}% of daily reference</div>
+    <div class="nut-micro-tile">
+      <div class="nut-micro-label">${label}</div>
+      <div class="nut-micro-val">${num.toFixed(1)}${unit}</div>
+      <div class="nut-micro-bar"><div class="nut-micro-fill" style="width:${barW}%;background:${color}"></div></div>
+      <div class="nut-micro-pct" style="color:${color}">${pct}% of daily reference</div>
     </div>`;
   }).join('');
 }
 
 async function estimateDailyMicronutrients() {
-  const today = getLocalDateStr();
-  const entries = calorieLog[today] || [];
+  const viewDate = getActiveNutritionDate();
+  const entries = calorieLog[viewDate] || [];
   const button = document.getElementById('micronutrient-btn');
   const status = document.getElementById('micronutrient-status');
   const values = document.getElementById('micronutrient-values');
@@ -1234,16 +1697,16 @@ async function estimateDailyMicronutrients() {
       }
     });
     if(validCount < 8) throw new Error('Incomplete micronutrient data returned.');
-    micronutrientLog[today] = normalized;
+    micronutrientLog[viewDate] = normalized;
     save('fitdash_micronutrient_log', micronutrientLog);
     if (document.getElementById('cal-tracker-content')) {
       renderCalorieTracker();
     } else if (values) {
-      values.innerHTML = renderMicronutrientValues(micronutrientLog[today]);
+      values.innerHTML = renderMicronutrientValues(micronutrientLog[viewDate]);
     }
     const freshStatus = document.getElementById('micronutrient-status') || status;
     if (freshStatus) {
-      freshStatus.textContent = 'Estimated from today\'s logged foods. Values are approximate.';
+      freshStatus.textContent = 'Estimated from logged foods. Values are approximate.';
       if (freshStatus.style) freshStatus.style.color = 'var(--green)';
     }
   } catch(err) {
@@ -1834,7 +2297,10 @@ function openFoodSearchModal(mode = 'log') {
         <button type="button" class="swap-close" onclick="closeFoodSearchModal()" aria-label="Close">×</button>
         <div class="ndb-head">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-right:36px">
-            <h3 id="ndb-food-title" style="margin:0">🔎 Food Search &amp; Barcode</h3>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0">
+              <h3 id="ndb-food-title" style="margin:0">🔎 Food Search &amp; Barcode</h3>
+              <span id="ndb-food-slot-pill" class="ndb-slot-pill" hidden></span>
+            </div>
             <button type="button" class="module-ai-btn" onclick="openAIWithContext()" aria-label="Ask AI Coach about foods">✨ Ask AI</button>
           </div>
           <div id="ndb-food-db-meta" class="exlib-count-meta"></div>
@@ -1879,6 +2345,7 @@ function openFoodSearchModal(mode = 'log') {
   _foodSearchLastOnlineCountry = '';
   _foodSearchLastOnlineItems = null;
   _refreshFoodSearchMeta();
+  _syncFoodSearchSlotPill();
   const statusEl = document.getElementById('ndb-food-status');
   if (statusEl) {
     statusEl.textContent = _foodSearchMode === 'ingredient'

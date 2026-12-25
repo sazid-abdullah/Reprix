@@ -8991,3 +8991,307 @@ describe('Goals Applied Fix, Auto-Recomp Engine, AI Recomp Strategist & Online A
     }
   });
 });
+
+describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scaling', () => {
+  function setupNutritionOverhaulSandbox() {
+    const els = new Map();
+    const toasts = [];
+    const makeRichEl = (id = '') => {
+      const el = makeElementStub(id);
+      const classes = new Set();
+      const attrs = new Map();
+      el.checked = false;
+      el.classList = {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, force) {
+          if (force === undefined) {
+            if (classes.has(c)) { classes.delete(c); return false; }
+            classes.add(c); return true;
+          }
+          if (force) classes.add(c); else classes.delete(c);
+          return !!force;
+        },
+        contains(c) { return classes.has(c); },
+      };
+      el.setAttribute = (k, v) => { attrs.set(String(k), String(v)); };
+      el.getAttribute = (k) => (attrs.has(String(k)) ? attrs.get(String(k)) : null);
+      el.querySelector = () => null;
+      el.querySelectorAll = () => [];
+      return el;
+    };
+
+    const getEl = (id) => {
+      if (!els.has(id)) els.set(id, makeRichEl(id));
+      return els.get(id);
+    };
+
+    // Wire realistic #nut-meal-slot-picker buttons so _syncMealSlotPickerUI() can toggle active/aria-pressed
+    const slotBtns = ['breakfast', 'lunch', 'dinner', 'snacks'].map(slot => {
+      const btn = makeRichEl(`slot-btn-${slot}`);
+      btn.dataset.mealSlot = slot;
+      return btn;
+    });
+    const pickerEl = getEl('nut-meal-slot-picker');
+    pickerEl.querySelectorAll = (sel) => (sel === '[data-meal-slot]' ? slotBtns : []);
+
+    const ctx = createFitDashSandbox({
+      setTimeout: () => 1,
+      clearTimeout() {},
+      setInterval: () => 1,
+      clearInterval() {},
+      isFavoriteFood() { return false; },
+      showUndoToast(msg, undo) { toasts.push({ msg, undo }); },
+      history: { state: null, pushState() {}, replaceState() {}, back() {} },
+      location: { protocol: 'https:', search: '', pathname: '/', hash: '' },
+      URLSearchParams,
+    });
+    ctx.document.getElementById = getEl;
+    ctx.document.createElement = (tag) => makeRichEl(tag);
+    ctx.document.querySelector = () => makeRichEl();
+    ctx.document.querySelectorAll = () => [];
+    ctx.window.document = ctx.document;
+    ctx.window.scrollTo = () => {};
+
+    loadScripts(ctx, [
+      'js/data.js',
+      'js/state.js',
+      'js/progression.js',
+      'js/routines.js',
+      'js/workout.js',
+      'js/ui.js',
+      'js/nutrition-db.js',
+      'js/nutrition.js',
+    ]);
+    ctx.showUndoToast = (msg, undo) => { toasts.push({ msg, undo }); };
+    return { ctx, getEl, slotBtns, toasts };
+  }
+
+  it('renders Hero Macro HUD (SVG ring, 3 Macro Cards, date stepper, cycling pill), respects calorieDisplay, clamps date stepping to today, and keeps Today summary bars accurate while browsing past days', () => {
+    const { ctx, getEl } = setupNutritionOverhaulSandbox();
+    const today = ctx.getLocalDateStr();
+    const yestDate = ctx.parseLocalDate(today);
+    yestDate.setDate(yestDate.getDate() - 1);
+    const yesterday = `${yestDate.getFullYear()}-${String(yestDate.getMonth() + 1).padStart(2, '0')}-${String(yestDate.getDate()).padStart(2, '0')}`;
+
+    vm.runInContext(`
+      userGoals = {
+        calTarget: 2000,
+        proteinTarget: 150,
+        carbTarget: 220,
+        fatTarget: 65,
+        recompCycling: true,
+        trainingCalTarget: 2200,
+        restCalTarget: 1800,
+      };
+      calorieLog = {
+        '${today}': [{ name: 'Today Chicken Bowl', grams: 250, calories: 1100, protein: 80, carbs: 100, fat: 25, meal: 'lunch', time: '01:00 PM' }],
+        '${yesterday}': [{ name: 'Yesterday Oats', grams: 100, calories: 420, protein: 18, carbs: 64, fat: 9, meal: 'breakfast', time: '08:15 AM' }],
+      };
+      renderCalorieTracker();
+    `, ctx);
+
+    // 1. Hero HUD renders SVG ring + 3 Macro Cards + Date Stepper + cycling pill on today
+    assert.equal(ctx.getActiveNutritionDate(), today);
+    let html = getEl('cal-tracker-content').innerHTML;
+    assert.ok(html.includes('class="nut-hero-hud"'));
+    assert.ok(html.includes('data-cal-mode="remaining"'));
+    assert.ok(html.includes('<svg class="nut-ring-svg"'));
+    assert.ok(html.includes('class="nut-ring-arc"'));
+    assert.ok(html.includes('stroke-dasharray='));
+    assert.ok(html.includes('stroke-dashoffset='));
+    assert.ok(html.includes('class="nut-macro-grid"'));
+    assert.ok(html.includes('nut-macro-card is-protein'));
+    assert.ok(html.includes('nut-macro-card is-carbs'));
+    assert.ok(html.includes('nut-macro-card is-fat'));
+    assert.ok(html.includes('class="nut-date-bar"'));
+    assert.ok(html.includes('>Today<'));
+    assert.ok(html.includes('onclick="shiftNutritionDate(1)" disabled'));
+    assert.ok(html.includes('⚡ Training Day') || html.includes('🌙 Rest Day'));
+
+    // 2. calorieDisplay switching updates Hero HUD cleanly (consumed & percent)
+    ctx.saveUIPrefs({ calorieDisplay: 'consumed' });
+    html = getEl('cal-tracker-content').innerHTML;
+    assert.ok(html.includes('data-cal-mode="consumed"'));
+    assert.ok(html.includes('kcal eaten'));
+    assert.ok(html.includes('% of goal'));
+
+    ctx.saveUIPrefs({ calorieDisplay: 'percent' });
+    html = getEl('cal-tracker-content').innerHTML;
+    assert.ok(html.includes('data-cal-mode="percent"'));
+    assert.ok(html.includes('of daily goal'));
+    ctx.resetUIPrefs();
+
+    // 3. shiftNutritionDate(-1) moves to yesterday, shows Back to Today, renders yesterday's log, while top/dashboard summary bars still report Today
+    const shifted = ctx.shiftNutritionDate(-1);
+    assert.equal(shifted, yesterday);
+    assert.equal(ctx.getActiveNutritionDate(), yesterday);
+    html = getEl('cal-tracker-content').innerHTML;
+    assert.ok(html.includes('>Yesterday<'));
+    assert.ok(html.includes('Back to Today'));
+    assert.ok(html.includes('Yesterday Oats'));
+    assert.equal(html.includes('Today Chicken Bowl'), false);
+    assert.equal(html.includes('onclick="shiftNutritionDate(1)" disabled'), false, 'Next day button must be enabled when viewing past day');
+    assert.ok(getEl('nut-summary-text').innerHTML.includes('<strong>1100</strong>'), 'Top summary bar must keep showing Today calories');
+    assert.ok(getEl('dash-nutrition-summary').innerHTML.includes('<strong class="dash-nut-eaten">1100</strong>'), 'Dashboard summary must keep showing Today calories');
+
+    // 4. Attempting to shift into future clamps to today; resetNutritionDateToToday() returns to today
+    const clamped = ctx.shiftNutritionDate(5);
+    assert.equal(clamped, today);
+    assert.equal(ctx.getActiveNutritionDate(), today);
+    assert.equal(vm.runInContext('activeNutritionDate', ctx), null);
+
+    ctx.shiftNutritionDate(-2);
+    assert.notEqual(ctx.getActiveNutritionDate(), today);
+    assert.equal(ctx.resetNutritionDateToToday(), today);
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('Today Chicken Bowl'));
+  });
+
+  it('groups Meal-Slot Diary across breakfast/lunch/dinner/snacks (including legacy time-inferred items), logs to active date & slot, shows modal slot pill, and scales portions + micros inline', () => {
+    const { ctx, getEl, slotBtns, toasts } = setupNutritionOverhaulSandbox();
+    const today = ctx.getLocalDateStr();
+    const yestDate = ctx.parseLocalDate(today);
+    yestDate.setDate(yestDate.getDate() - 1);
+    const yesterday = `${yestDate.getFullYear()}-${String(yestDate.getMonth() + 1).padStart(2, '0')}-${String(yestDate.getDate()).padStart(2, '0')}`;
+
+    // 1. Time inference covers 12h & 24h formats
+    assert.equal(ctx._inferMealSlotFromTime('08:15 AM'), 'breakfast');
+    assert.equal(ctx._inferMealSlotFromTime('12:30 PM'), 'lunch');
+    assert.equal(ctx._inferMealSlotFromTime('16:20'), 'snacks');
+    assert.equal(ctx._inferMealSlotFromTime('07:45 PM'), 'dinner');
+    assert.equal(ctx._inferMealSlotFromTime('11:30 PM'), 'snacks');
+
+    // 2. Legacy entries without .meal are grouped by time alongside explicit .meal entries
+    vm.runInContext(`
+      calorieLog = {
+        '${today}': [
+          { name: 'Legacy Egg Bhuna', grams: 100, calories: 180, protein: 14, carbs: 2, fat: 12, time: '08:30 AM' },
+          { name: 'Legacy Rice & Dal', grams: 200, calories: 320, protein: 12, carbs: 60, fat: 3, time: '01:15 PM' },
+          { name: 'Grilled Fish Dinner', grams: 150, calories: 280, protein: 32, carbs: 4, fat: 14, meal: 'dinner', time: '08:00 PM' },
+          { name: 'Afternoon Banana', grams: 100, calories: 105, protein: 1, carbs: 27, fat: 0, time: '04:00 PM' },
+        ]
+      };
+      renderCalorieTracker();
+    `, ctx);
+
+    const html = getEl('cal-tracker-content').innerHTML;
+    const bPos = html.indexOf('data-meal-slot="breakfast"');
+    const lPos = html.indexOf('data-meal-slot="lunch"');
+    const dPos = html.indexOf('data-meal-slot="dinner"');
+    const sPos = html.indexOf('data-meal-slot="snacks"');
+    assert.ok(bPos > 0 && lPos > bPos && dPos > lPos && sPos > dPos, 'Expected Breakfast -> Lunch -> Dinner -> Snacks slot order');
+    assert.ok(html.slice(bPos, lPos).includes('Legacy Egg Bhuna'));
+    assert.ok(html.slice(lPos, dPos).includes('Legacy Rice &amp; Dal'));
+    assert.ok(html.slice(dPos, sPos).includes('Grilled Fish Dinner'));
+    assert.ok(html.slice(sPos).includes('Afternoon Banana'));
+
+    // 3. openMealSlotAdd syncs #nut-meal-slot-picker and shows "Logging to <Slot>" pill in Food Search modal
+    ctx.openMealSlotAdd('dinner');
+    assert.equal(ctx.getActiveMealSlot(), 'dinner');
+    assert.equal(slotBtns.find(b => b.dataset.mealSlot === 'dinner').classList.contains('active'), true);
+    assert.equal(slotBtns.find(b => b.dataset.mealSlot === 'dinner').getAttribute('aria-pressed'), 'true');
+    assert.equal(slotBtns.find(b => b.dataset.mealSlot === 'breakfast').classList.contains('active'), false);
+    assert.equal(getEl('ndb-food-slot-pill').hidden, false);
+    assert.ok(getEl('ndb-food-slot-pill').textContent.includes('Logging to Dinner'));
+
+    // 4. addFoodEntry logs to active date (yesterday) & active slot (dinner)
+    ctx.shiftNutritionDate(-1);
+    const added = JSON.parse(JSON.stringify(ctx.addFoodEntry(
+      'Spinach Chicken Bowl',
+      100,
+      200,
+      30,
+      10,
+      4,
+      'offline-db',
+      'INT',
+      { micros: { fiber_g: 4, sodium_mg: 300, potassium_mg: 500, iron_mg: 3, vitamin_c_mg: 20 } }
+    )));
+    assert.equal(added.date, yesterday);
+    assert.equal(added.entry.meal, 'dinner');
+    assert.equal(vm.runInContext(`calorieLog['${yesterday}'].length`, ctx), 1);
+
+    // 5. Inline portion edit opens without window.prompt() and proportionally scales calories, macros, and micros
+    let promptCalled = false;
+    ctx.prompt = () => { promptCalled = true; return '999'; };
+    assert.equal(ctx.openInlinePortionEdit(0, yesterday), true);
+    assert.equal(promptCalled, false, 'Inline portion edit must never call window.prompt()');
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('id="nut-inline-grams-input"'));
+    assert.ok(getEl('cal-tracker-content').innerHTML.includes('class="nut-inline-edit"'));
+
+    getEl('nut-inline-grams-input').value = '250';
+    assert.equal(ctx.saveInlinePortionEdit(0, yesterday), true);
+    const scaled = JSON.parse(JSON.stringify(vm.runInContext(`calorieLog['${yesterday}'][0]`, ctx)));
+    assert.equal(scaled.grams, 250);
+    assert.equal(scaled.calories, 500);
+    assert.equal(scaled.protein, 75);
+    assert.equal(scaled.carbs, 25);
+    assert.equal(scaled.fat, 10);
+    assert.equal(scaled.micros.fiber_g, 10);
+    assert.equal(scaled.micros.sodium_mg, 750);
+    assert.equal(scaled.micros.iron_mg, 7.5);
+    assert.equal(scaled.micros.vitamin_c_mg, 50);
+    const persisted = JSON.parse(ctx.localStorage.getItem('fitdash_calorie_log'));
+    assert.equal(persisted[yesterday][0].grams, 250);
+    assert.equal(persisted[yesterday][0].calories, 500);
+
+    // 6. Zero-gram entry updates grams cleanly without NaN/Infinity
+    ctx.addFoodEntry('Mystery Snack', 0, 140, 4, 20, 5, 'manual', 'INT', { meal: 'snacks' });
+    assert.equal(ctx.openInlinePortionEdit(1, yesterday), true);
+    getEl('nut-inline-grams-input').value = '80';
+    assert.equal(ctx.saveInlinePortionEdit(1, yesterday), true);
+    const zeroScaled = JSON.parse(JSON.stringify(vm.runInContext(`calorieLog['${yesterday}'][1]`, ctx)));
+    assert.equal(zeroScaled.grams, 80);
+    assert.equal(zeroScaled.calories, 140);
+    assert.equal(Number.isFinite(zeroScaled.protein), true);
+
+    // 7. deleteFoodEntry(idx, dateKey) deletes on target date and undo restores it cleanly
+    const toastCountBefore = toasts.length;
+    ctx.deleteFoodEntry(1, yesterday);
+    assert.equal(vm.runInContext(`calorieLog['${yesterday}'].length`, ctx), 1);
+    assert.equal(toasts.length, toastCountBefore + 1);
+    toasts[toasts.length - 1].undo();
+    assert.equal(vm.runInContext(`calorieLog['${yesterday}'].length`, ctx), 2);
+  });
+
+  it('orders #cal-tracker-content before #nut-quick-dock in index.html, preserves all required Nutrition IDs, and enforces zero backdrop-filter & full theme CSS parity', () => {
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    const tabLogStart = html.indexOf('<div id="nut-tab-log"');
+    const tabRecipesStart = html.indexOf('<div id="nut-tab-recipes"');
+    assert.ok(tabLogStart > 0 && tabRecipesStart > tabLogStart);
+    const tabLog = html.slice(tabLogStart, tabRecipesStart);
+
+    const primaryPos = tabLog.indexOf('class="nut-log-primary"');
+    const trackerPos = tabLog.indexOf('id="cal-tracker-content"');
+    const dockPos = tabLog.indexOf('id="nut-quick-dock"');
+    const slotPickerPos = tabLog.indexOf('id="nut-meal-slot-picker"');
+    assert.ok(primaryPos > 0 && trackerPos > primaryPos && dockPos > trackerPos, '#cal-tracker-content (.nut-log-primary) must render above #nut-quick-dock');
+    assert.ok(slotPickerPos > dockPos, '#nut-meal-slot-picker must live inside #nut-quick-dock');
+    assert.equal(tabLog.includes("Today's Summary &amp; Log"), false, 'Redundant outer "Today\'s Summary & Log" heading should be removed');
+
+    const requiredIds = [
+      'nut-summary-bar', 'nut-summary-text', 'nut-ai-status-pill', 'nut-customize-btn',
+      'cal-tracker-content', 'nut-quick-dock', 'nut-meal-slot-picker',
+      'open-food-search-btn', 'food-name-input', 'food-grams-input', 'food-log-btn',
+      'quick-food-picker', 'nut-log-ai-hint', 'label-form',
+    ];
+    for (const id of requiredIds) {
+      assert.ok(html.includes(`id="${id}"`), `index.html must preserve id="${id}"`);
+    }
+
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    for (const sel of [
+      '.nut-hero-hud', '.nut-date-bar', '.nut-date-btn', '.nut-ring-wrap', '.nut-ring-svg',
+      '.nut-ring-center', '.nut-hero-actions', '.nut-macro-grid', '.nut-macro-card',
+      '.nut-macro-card.is-protein', '.nut-macro-card.is-carbs', '.nut-macro-card.is-fat',
+      '.nut-diary-slots', '.nut-meal-slot', '.nut-meal-slot-head', '.nut-meal-add-btn',
+      '.nut-inline-edit', '.nut-slot-picker', '.nut-quick-dock',
+      '[data-pref-quick-picker="off"]', '[data-pref-more-tools="off"]',
+      '[data-theme="light"] .nut-hero-hud', '[data-wallpaper="on"] .nut-hero-hud',
+      '[data-density="compact"] .nut-hero-hud',
+    ]) {
+      assert.ok(css.includes(sel), `css/style.css must contain ${sel}`);
+    }
+  });
+});

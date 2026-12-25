@@ -971,7 +971,10 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
 .chat-context-toggle:focus-visible, .chat-send-btn:focus-visible,
 .modal-close-x:focus-visible, .swap-close:focus-visible,
 .nut-tab-btn:focus-visible, .nut-ai-pill:focus-visible,
-.nut-collapse > summary:focus-visible {
+.nut-collapse > summary:focus-visible,
+.nut-date-btn:focus-visible, .nut-today-pill:focus-visible,
+.nut-meal-add-btn:focus-visible, .nut-slot-pill:focus-visible,
+.nut-macro-set-hint:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-dim);
 }
 #food-name-input:focus, #food-grams-input:focus, #pr-exercise:focus, #pr-weight:focus {
@@ -3730,7 +3733,685 @@ ol.recomp-adjustments {
   min-height: 42px;
 }
 
+/* ── NUTRITION HERO MACRO HUD, MEAL DIARY & QUICK DOCK ───── */
+.nut-log-primary {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.nut-hero-hud {
+  background: linear-gradient(155deg, var(--hero-start), var(--hero-end));
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  padding: 16px 18px 18px;
+  margin-bottom: 14px;
+  box-shadow: inset 0 1px 0 var(--card-hairline), 0 8px 26px rgba(0, 0, 0, 0.24);
+}
+
+.nut-date-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.nut-date-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  border: 1px solid var(--border2);
+  background: var(--card2);
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color .15s, background .15s, color .15s, transform .12s;
+}
+.nut-date-btn:hover:not(:disabled) {
+  border-color: var(--accent-border-hi);
+  background: var(--card);
+  color: var(--accent);
+}
+.nut-date-btn:active:not(:disabled) { transform: scale(0.94); }
+.nut-date-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.nut-date-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+.nut-date-label {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.nut-today-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 10px;
+  min-height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border-mid);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.nut-today-pill:hover {
+  background: var(--accent-grad);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.nut-cycling-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--border2);
+  white-space: nowrap;
+}
+.nut-cycling-pill.is-training {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.34);
+  color: var(--green);
+}
+.nut-cycling-pill.is-rest {
+  background: rgba(96, 165, 250, 0.14);
+  border-color: rgba(96, 165, 250, 0.34);
+  color: var(--blue);
+}
+
+.nut-hero-visual {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.nut-ring-wrap {
+  position: relative;
+  width: 154px;
+  height: 154px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 2px auto 12px;
+}
+.nut-ring-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+.nut-ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 11;
+  opacity: 0.72;
+}
+.nut-ring-arc {
+  fill: none;
+  stroke-width: 11;
+  stroke-linecap: round;
+  transition: stroke-dashoffset .45s cubic-bezier(.22, 1, .36, 1), stroke .25s ease;
+}
+.nut-ring-center {
+  position: absolute;
+  inset: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.nut-ring-val {
+  font-size: 29px;
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.nut-ring-val.is-over,
+.nut-ring-val.is-over strong {
+  color: var(--red);
+}
+.nut-ring-unit {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-top: 3px;
+}
+.nut-ring-unit.is-over {
+  color: var(--red);
+}
+.nut-ring-pct {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.nut-ring-pct.is-over {
+  color: var(--red);
+}
+
+.nut-hero-sub {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted2);
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.nut-hero-eaten {
+  color: var(--text);
+  font-weight: 800;
+}
+.nut-hero-sub-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nut-hero-sub-sep {
+  color: var(--muted);
+  opacity: 0.75;
+}
+.nut-hero-bar {
+  width: 100%;
+  height: 6px;
+  margin-bottom: 0;
+}
+
+.nut-hero-actions {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 14px;
+}
+.nut-hero-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  width: 100%;
+  min-width: 0;
+}
+
+.nut-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.nut-macro-card {
+  background: var(--card2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.nut-macro-card.is-protein {
+  border-color: rgba(74, 222, 128, 0.30);
+  background: linear-gradient(180deg, rgba(74, 222, 128, 0.09), var(--card2) 68%);
+}
+.nut-macro-card.is-carbs {
+  border-color: rgba(96, 165, 250, 0.30);
+  background: linear-gradient(180deg, rgba(96, 165, 250, 0.09), var(--card2) 68%);
+}
+.nut-macro-card.is-fat {
+  border-color: rgba(251, 191, 36, 0.30);
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.09), var(--card2) 68%);
+}
+.nut-macro-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.nut-macro-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.nut-macro-card.is-protein .nut-macro-title { color: var(--green); }
+.nut-macro-card.is-carbs .nut-macro-title { color: var(--blue); }
+.nut-macro-card.is-fat .nut-macro-title { color: var(--yellow); }
+
+.nut-macro-rem {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--muted2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.nut-macro-rem.is-over {
+  color: var(--red);
+  border-color: var(--red-border-mid);
+  background: rgba(230, 57, 70, 0.12);
+}
+.nut-macro-set-hint {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1px solid var(--border2);
+  color: var(--muted2);
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .15s, border-color .15s;
+}
+.nut-macro-set-hint:hover {
+  color: var(--accent);
+  border-color: var(--accent-border-mid);
+}
+.nut-macro-nums {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.nut-macro-eaten {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.nut-macro-target {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.nut-macro-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.nut-macro-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width .35s cubic-bezier(.22, 1, .36, 1);
+}
+.nut-macro-card.is-protein .nut-macro-fill { background: var(--green); }
+.nut-macro-card.is-carbs .nut-macro-fill { background: var(--blue); }
+.nut-macro-card.is-fat .nut-macro-fill { background: var(--yellow); }
+
+.nut-diary-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.nut-meal-slot {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 var(--card-hairline), 0 3px 12px rgba(0, 0, 0, 0.14);
+  transition: border-color .15s;
+}
+.nut-meal-slot.has-items {
+  border-color: var(--card-border);
+}
+.nut-meal-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+}
+.nut-meal-slot.has-items .nut-meal-slot-head {
+  border-bottom: 1px solid var(--border);
+}
+.nut-meal-slot-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--card2);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  flex-shrink: 0;
+}
+.nut-meal-slot-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.nut-meal-slot-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+}
+.nut-meal-slot-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.nut-meal-slot.has-items .nut-meal-slot-sub {
+  color: var(--muted2);
+}
+.nut-meal-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-border-mid);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 19px;
+  font-weight: 800;
+  font-family: inherit;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .15s, color .15s, border-color .15s, transform .12s;
+}
+.nut-meal-add-btn:hover {
+  background: var(--accent-grad);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.nut-meal-add-btn:active { transform: scale(0.94); }
+
+.nut-meal-slot-items {
+  padding: 2px 14px 4px;
+}
+.nut-meal-slot-items .cal-log-item {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cal-log-main {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.cal-log-country {
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cal-log-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.cal-log-time {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.nut-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.nut-edit-btn {
+  font-size: 12px;
+}
+
+.nut-inline-edit {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 10px;
+  margin-top: 4px;
+  background: var(--card2);
+  border: 1px solid var(--accent-border-mid);
+  border-radius: var(--radius-sm);
+}
+.nut-inline-edit-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted2);
+}
+.nut-inline-grams-input {
+  width: 92px;
+  min-height: 36px;
+  background: var(--card);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.nut-inline-grams-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-dim);
+}
+.nut-inline-save-btn,
+.nut-inline-cancel-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12px;
+}
+
+.nut-empty-day {
+  background: var(--card);
+  border: 1px dashed var(--border2);
+  border-radius: var(--radius);
+  padding: 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.nut-empty-day-text {
+  font-size: 12.5px;
+  color: var(--muted2);
+  line-height: 1.45;
+}
+.nut-empty-day-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.nut-micro-card {
+  margin-bottom: 14px;
+}
+.nut-micro-tile {
+  background: var(--card2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 8px 9px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.nut-micro-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.nut-micro-val {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.nut-micro-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+  margin: 2px 0 1px;
+}
+.nut-micro-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width .35s ease;
+}
+.nut-micro-pct {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.nut-quick-foods-card {
+  margin-bottom: 14px;
+}
+.nut-quick-foods-card .nut-quick-collapse {
+  margin-bottom: 0;
+}
+
+.nut-quick-dock {
+  margin-bottom: 14px;
+}
+.nut-slot-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.nut-slot-picker-label {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.nut-slot-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card2);
+  color: var(--muted2);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background .15s, color .15s, border-color .15s, transform .12s;
+}
+.nut-slot-pill:hover:not(.active) {
+  color: var(--text);
+  border-color: var(--accent-border-mid);
+}
+.nut-slot-pill:active { transform: scale(0.97); }
+.nut-slot-pill.active {
+  background: var(--accent-grad);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.ndb-slot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-border-mid);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ndb-slot-pill[hidden] {
+  display: none;
+}
+
 /* Light theme parity */
+[data-theme="light"] .nut-hero-hud,
+[data-theme="light"] .nut-meal-slot,
+[data-theme="light"] .nut-empty-day {
+  box-shadow: inset 0 1px 0 var(--card-hairline), 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+[data-theme="light"] .nut-macro-card.is-protein {
+  border-color: rgba(21, 128, 61, 0.28);
+  background: linear-gradient(180deg, rgba(21, 128, 61, 0.08), var(--card2) 68%);
+}
+[data-theme="light"] .nut-macro-card.is-carbs {
+  border-color: rgba(37, 99, 235, 0.26);
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.08), var(--card2) 68%);
+}
+[data-theme="light"] .nut-macro-card.is-fat {
+  border-color: rgba(180, 83, 9, 0.26);
+  background: linear-gradient(180deg, rgba(180, 83, 9, 0.08), var(--card2) 68%);
+}
+[data-theme="light"] .nut-cycling-pill.is-training {
+  background: rgba(21, 128, 61, 0.11);
+  border-color: rgba(21, 128, 61, 0.30);
+}
+[data-theme="light"] .nut-cycling-pill.is-rest {
+  background: rgba(37, 99, 235, 0.10);
+  border-color: rgba(37, 99, 235, 0.28);
+}
+[data-theme="light"] .nut-ring-track {
+  opacity: 0.9;
+}
+[data-theme="light"] .nut-macro-bar,
+[data-theme="light"] .nut-micro-bar {
+  background: var(--border);
+}
 [data-theme="light"] .nut-summary-bar,
 [data-theme="light"] .nut-subtabs,
 [data-theme="light"] .nut-collapse {
@@ -3773,7 +4454,10 @@ ol.recomp-adjustments {
 [data-wallpaper="on"] #nut-summary-bar,
 [data-wallpaper="on"] .nut-summary-bar,
 [data-wallpaper="on"] .nut-subtabs,
-[data-wallpaper="on"] .nut-collapse {
+[data-wallpaper="on"] .nut-collapse,
+[data-wallpaper="on"] .nut-hero-hud,
+[data-wallpaper="on"] .nut-meal-slot,
+[data-wallpaper="on"] .nut-empty-day {
   background: var(--card);
   border-color: var(--card-border);
   box-shadow: inset 0 1px 0 var(--card-hairline), 0 2px 6px rgba(0, 0, 0, 0.26), 0 10px 28px rgba(0, 0, 0, 0.36);
@@ -3796,10 +4480,32 @@ ol.recomp-adjustments {
 [data-theme="light"][data-wallpaper="on"] #nut-summary-bar,
 [data-theme="light"][data-wallpaper="on"] .nut-summary-bar,
 [data-theme="light"][data-wallpaper="on"] .nut-subtabs,
-[data-theme="light"][data-wallpaper="on"] .nut-collapse {
+[data-theme="light"][data-wallpaper="on"] .nut-collapse,
+[data-theme="light"][data-wallpaper="on"] .nut-hero-hud,
+[data-theme="light"][data-wallpaper="on"] .nut-meal-slot,
+[data-theme="light"][data-wallpaper="on"] .nut-empty-day {
   background: var(--card);
   border-color: var(--card-border);
   box-shadow: inset 0 1px 0 var(--card-hairline), 0 2px 6px rgba(15, 23, 42, 0.08), 0 10px 26px rgba(15, 23, 42, 0.15);
+}
+[data-wallpaper="on"] .nut-macro-card,
+[data-wallpaper="on"] .nut-date-btn,
+[data-wallpaper="on"] .nut-slot-pill,
+[data-wallpaper="on"] .nut-micro-tile,
+[data-wallpaper="on"] .nut-inline-edit,
+[data-theme="light"][data-wallpaper="on"] .nut-macro-card,
+[data-theme="light"][data-wallpaper="on"] .nut-date-btn,
+[data-theme="light"][data-wallpaper="on"] .nut-slot-pill,
+[data-theme="light"][data-wallpaper="on"] .nut-micro-tile,
+[data-theme="light"][data-wallpaper="on"] .nut-inline-edit {
+  background: var(--card2);
+  border-color: var(--card-border);
+}
+[data-wallpaper="on"] .nut-slot-pill.active,
+[data-theme="light"][data-wallpaper="on"] .nut-slot-pill.active {
+  background: var(--accent-grad);
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }
 [data-wallpaper="on"] .card .nut-collapse,
 [data-theme="light"][data-wallpaper="on"] .card .nut-collapse,
@@ -4205,6 +4911,37 @@ ol.recomp-adjustments {
 [data-density="compact"] .settings-subtabs {
   margin-bottom: 12px;
 }
+[data-density="compact"] .nut-hero-hud {
+  padding: 12px 14px 14px;
+  margin-bottom: 10px;
+}
+[data-density="compact"] .nut-ring-wrap {
+  width: 136px;
+  height: 136px;
+  margin-bottom: 8px;
+}
+[data-density="compact"] .nut-ring-val {
+  font-size: 25px;
+}
+[data-density="compact"] .nut-macro-grid {
+  gap: 7px;
+}
+[data-density="compact"] .nut-macro-card {
+  padding: 8px 9px;
+  gap: 4px;
+}
+[data-density="compact"] .nut-diary-slots {
+  gap: 8px;
+  margin-bottom: 10px;
+}
+[data-density="compact"] .nut-meal-slot-head {
+  padding: 8px 12px;
+}
+[data-density="compact"] .nut-micro-card,
+[data-density="compact"] .nut-quick-foods-card,
+[data-density="compact"] .nut-quick-dock {
+  margin-bottom: 10px;
+}
 
 /* Light & Photo Wallpaper parity for Settings sub-tabs & Personalize (solid surfaces, no blur) */
 [data-theme="light"] .settings-subtabs {
@@ -4303,8 +5040,55 @@ ol.recomp-adjustments {
   .meal-card-body .ai-meal-micros > summary {
     min-height: 44px;
   }
+  .nut-date-btn,
+  .nut-meal-add-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .nut-hero-act-btn,
+  .nut-slot-pill,
+  .nut-inline-save-btn,
+  .nut-inline-cancel-btn,
+  .nut-inline-grams-input,
+  .nut-empty-day-actions > button {
+    min-height: 44px;
+  }
+  .nut-hero-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nut-macro-card {
+    padding: 9px 8px;
+  }
+  .nut-macro-eaten {
+    font-size: 16px;
+  }
+  .nut-item-actions > button {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 @media (max-width: 480px) {
+  .nut-hero-hud {
+    padding: 14px 13px 15px;
+  }
+  .nut-meal-slot-head {
+    padding: 10px 12px;
+  }
+  .nut-meal-slot-items {
+    padding: 2px 12px 4px;
+  }
+  .nut-macro-grid {
+    gap: 6px;
+  }
+  .nut-macro-target {
+    font-size: 10px;
+  }
+  .nut-slot-pill {
+    padding: 6px 10px;
+    font-size: 11.5px;
+  }
   .dash-nut-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

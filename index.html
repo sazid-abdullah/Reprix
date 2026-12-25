@@ -358,10 +358,17 @@ try {
 
   <!-- Sub-Tab 1: Log Today -->
   <div id="nut-tab-log" class="nut-panel" role="tabpanel" aria-labelledby="nut-tab-btn-log">
-    <div class="card">
-      <div class="nut-card-head">
-        <div class="section-title" style="margin-bottom:4px">Add Food</div>
-        <div class="nut-card-sub">Search offline foods, scan a barcode, or quick-log what you ate.</div>
+    <div class="nut-log-primary">
+      <div id="cal-tracker-content"></div>
+    </div>
+
+    <div id="nut-quick-dock" class="card nut-quick-dock">
+      <div id="nut-meal-slot-picker" class="nut-slot-picker" role="group" aria-label="Log food to meal slot">
+        <span class="nut-slot-picker-label">Log to</span>
+        <button type="button" class="nut-slot-pill" data-meal-slot="breakfast" onclick="setActiveMealSlot('breakfast')" aria-pressed="false">🌅 Breakfast</button>
+        <button type="button" class="nut-slot-pill" data-meal-slot="lunch" onclick="setActiveMealSlot('lunch')" aria-pressed="false">☀️ Lunch</button>
+        <button type="button" class="nut-slot-pill" data-meal-slot="dinner" onclick="setActiveMealSlot('dinner')" aria-pressed="false">🌙 Dinner</button>
+        <button type="button" class="nut-slot-pill" data-meal-slot="snacks" onclick="setActiveMealSlot('snacks')" aria-pressed="false">🍎 Snacks</button>
       </div>
       <div class="food-db-bar">
         <button type="button" class="btn-primary" id="open-food-search-btn" onclick="openFoodSearchModal()">🔎 Search Foods &amp; Barcode</button>
@@ -407,13 +414,6 @@ try {
           <button type="button" class="btn-ghost" onclick="toggleLabelForm()" style="color:var(--muted)">Cancel</button>
         </div>
       </div>
-    </div>
-
-    <div class="card">
-      <div class="nut-card-head">
-        <div class="section-title" style="margin-bottom:0">Today's Summary &amp; Log</div>
-      </div>
-      <div id="cal-tracker-content"></div>
     </div>
   </div>
 
