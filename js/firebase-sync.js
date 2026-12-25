@@ -27,6 +27,17 @@ const CLOUD_MERGE_RULES = {
   fitdash_routines: 'byId', fitdash_calorie_log: 'byDateArray', fitdash_micronutrient_log: 'byKey', fitdash_prs: 'maxPR',
 };
 const CLOUD_PUSH_DELAY_MS = 1500;
+const NATIVE_AUTH_BRIDGE_URL = 'https://sazid-abdullah.github.io/Reprix/auth-bridge.html';
+const NATIVE_AUTH_CALLBACK_SCHEME = 'com.sazid.reprix';
+const NATIVE_AUTH_CALLBACK_HOST = 'auth';
+const NATIVE_AUTH_STATE_KEY = 'fitdash_native_auth_state';
+const NATIVE_AUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const NATIVE_BROWSER_FINISH_GRACE_MS = 1500;
+
+let _nativeAuthStateMem = null;
+let _nativeReauthPending = null;
+let _nativeAuthListenerReady = false;
+let _nativeBrowserFinishTimer = null;
 
 const cloud = {
   configured: false, ready: false, sdk: null, auth: null, db: null, user: null,
@@ -373,15 +384,236 @@ function isNativeAppShell() {
   return !!(window.Capacitor && (typeof window.Capacitor.isNativePlatform !== 'function' || window.Capacitor.isNativePlatform()));
 }
 
+function _generateNativeAuthNonce() {
+  const cryptoObj = (typeof crypto !== 'undefined' && crypto) || (typeof window !== 'undefined' && window.crypto);
+  if(cryptoObj && typeof cryptoObj.getRandomValues === 'function' && typeof Uint8Array === 'function') {
+    const bytes = new Uint8Array(24);
+    cryptoObj.getRandomValues(bytes);
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  }
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = Date.now().toString(36) + '_';
+  while(out.length < 48) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out.slice(0, 48);
+}
+
+function _clearNativeAuthState() {
+  _nativeAuthStateMem = null;
+  try { sessionStorage.removeItem(NATIVE_AUTH_STATE_KEY); } catch(_) {}
+}
+
+function _readNativeAuthState() {
+  try {
+    const raw = sessionStorage.getItem(NATIVE_AUTH_STATE_KEY);
+    if(raw) {
+      const parsed = JSON.parse(raw);
+      if(parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch(_) {}
+  return _nativeAuthStateMem;
+}
+
+function _createNativeAuthState(mode = 'signin') {
+  const cleanMode = mode === 'reauth' ? 'reauth' : 'signin';
+  const record = { state: _generateNativeAuthNonce(), mode: cleanMode, createdAt: Date.now() };
+  _nativeAuthStateMem = record;
+  try { sessionStorage.setItem(NATIVE_AUTH_STATE_KEY, JSON.stringify(record)); } catch(_) {}
+  return record;
+}
+
+function _consumeNativeAuthState(expectedState) {
+  const stored = _readNativeAuthState();
+  if(!stored || typeof stored.state !== 'string' || !stored.state) return null;
+  const age = Date.now() - Number(stored.createdAt || 0);
+  if(!Number.isFinite(age) || age < 0 || age > NATIVE_AUTH_STATE_TTL_MS) {
+    _clearNativeAuthState();
+    return null;
+  }
+  if(typeof expectedState !== 'string' || !expectedState || expectedState !== stored.state) {
+    return null;
+  }
+  _clearNativeAuthState();
+  return stored;
+}
+
+function _parseNativeAuthCallbackUrl(rawUrl) {
+  if(typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  const match = trimmed.match(/^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)(?:\/[^?#]*)?(?:\?([^#]*))?(?:#(.*))?$/i);
+  if(!match) return null;
+  if(match[1].toLowerCase() !== NATIVE_AUTH_CALLBACK_SCHEME || match[2].toLowerCase() !== NATIVE_AUTH_CALLBACK_HOST) {
+    return null;
+  }
+  const paramStr = match[4] ? match[4] : (match[3] || '');
+  const params = new Map();
+  if(paramStr) {
+    paramStr.split('&').forEach(pair => {
+      if(!pair) return;
+      const eq = pair.indexOf('=');
+      const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
+      const rawVal = eq >= 0 ? pair.slice(eq + 1) : '';
+      try {
+        params.set(
+          decodeURIComponent(rawKey.replace(/\+/g, ' ')),
+          decodeURIComponent(rawVal.replace(/\+/g, ' '))
+        );
+      } catch(_) {}
+    });
+  }
+  return params;
+}
+
+function _settleNativeReauth(outcome, value) {
+  clearTimeout(_nativeBrowserFinishTimer);
+  _nativeBrowserFinishTimer = null;
+  const pending = _nativeReauthPending;
+  _nativeReauthPending = null;
+  if(!pending) return;
+  if(outcome === 'resolve') pending.resolve(value);
+  else pending.reject(value);
+}
+
+async function _openNativeAuthBridge(mode = 'signin') {
+  initNativeAuthListener();
+  const { state, mode: cleanMode } = _createNativeAuthState(mode);
+  const url = `${NATIVE_AUTH_BRIDGE_URL}?state=${encodeURIComponent(state)}&mode=${encodeURIComponent(cleanMode)}`;
+  const browserPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
+  if(browserPlugin && typeof browserPlugin.open === 'function') {
+    await browserPlugin.open({ url });
+  } else if(typeof window.open === 'function') {
+    window.open(url, '_blank');
+  }
+  return { state, url };
+}
+
+async function handleNativeAuthCallbackUrl(rawUrl) {
+  const params = _parseNativeAuthCallbackUrl(rawUrl);
+  if(!params) return false;
+  const consumed = _consumeNativeAuthState(params.get('state'));
+  if(!consumed) return false;
+
+  clearTimeout(_nativeBrowserFinishTimer);
+  _nativeBrowserFinishTimer = null;
+
+  const browserPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
+  if(browserPlugin && typeof browserPlugin.close === 'function') {
+    Promise.resolve(browserPlugin.close()).catch(() => {});
+  }
+
+  const mode = consumed.mode || (params.get('mode') === 'reauth' ? 'reauth' : 'signin');
+  const errParam = (params.get('error') || '').trim();
+  if(errParam) {
+    const isCancelled = errParam === 'cancelled';
+    const msg = isCancelled
+      ? 'Google sign-in was cancelled.'
+      : friendlyAuthError({ code: errParam, message: errParam });
+    const errObj = Object.assign(
+      new Error(msg),
+      { code: isCancelled ? 'auth/popup-closed-by-user' : errParam }
+    );
+    if(mode === 'reauth' && _nativeReauthPending) {
+      _settleNativeReauth('reject', errObj);
+    } else {
+      openAuthModal('signin');
+      setAuthMessage(msg, 'error');
+    }
+    return true;
+  }
+
+  const idToken = (params.get('id_token') || '').trim();
+  const accessToken = (params.get('access_token') || '').trim();
+  if(!idToken && !accessToken) {
+    const missingErr = Object.assign(
+      new Error('Google sign-in did not return a credential. Please try again.'),
+      { code: 'auth/invalid-credential' }
+    );
+    if(mode === 'reauth' && _nativeReauthPending) {
+      _settleNativeReauth('reject', missingErr);
+    } else {
+      openAuthModal('signin');
+      setAuthMessage(missingErr.message, 'error');
+    }
+    return true;
+  }
+
+  if(mode === 'reauth') {
+    if(_nativeReauthPending) {
+      _settleNativeReauth('resolve', { idToken, accessToken });
+      return true;
+    }
+    try {
+      await ensureCloudReady();
+      if(cloud.user) {
+        const cred = cloud.sdk.auth.GoogleAuthProvider.credential(idToken || null, accessToken || null);
+        await cloud.sdk.auth.reauthenticateWithCredential(cloud.user, cred);
+      }
+    } catch(err) {
+      openAuthModal('signin');
+      setAuthMessage(friendlyAuthError(err), 'error');
+    }
+    return true;
+  }
+
+  try {
+    await ensureCloudReady();
+    const cred = cloud.sdk.auth.GoogleAuthProvider.credential(idToken || null, accessToken || null);
+    await cloud.sdk.auth.signInWithCredential(cloud.auth, cred);
+    setAuthMessage('Signed in. Syncing your data…', 'success');
+  } catch(err) {
+    openAuthModal('signin');
+    setAuthMessage(friendlyAuthError(err), 'error');
+  }
+  return true;
+}
+
+function initNativeAuthListener() {
+  if(_nativeAuthListenerReady || !isNativeAppShell()) return;
+  const plugins = window.Capacitor && window.Capacitor.Plugins;
+  const appPlugin = plugins && plugins.App;
+  const browserPlugin = plugins && plugins.Browser;
+  if(!appPlugin && !browserPlugin) return;
+  _nativeAuthListenerReady = true;
+  if(appPlugin && typeof appPlugin.addListener === 'function') {
+    Promise.resolve(appPlugin.addListener('appUrlOpen', event => {
+      if(event && event.url) handleNativeAuthCallbackUrl(event.url);
+    })).catch(() => {});
+  }
+  if(appPlugin && typeof appPlugin.getLaunchUrl === 'function') {
+    Promise.resolve(appPlugin.getLaunchUrl()).then(res => {
+      if(res && res.url) handleNativeAuthCallbackUrl(res.url);
+    }).catch(() => {});
+  }
+  if(browserPlugin && typeof browserPlugin.addListener === 'function') {
+    Promise.resolve(browserPlugin.addListener('browserFinished', () => {
+      if(!_nativeReauthPending) return;
+      clearTimeout(_nativeBrowserFinishTimer);
+      _nativeBrowserFinishTimer = setTimeout(() => {
+        _nativeBrowserFinishTimer = null;
+        if(_nativeReauthPending) {
+          _settleNativeReauth('reject', Object.assign(
+            new Error('Google verification was closed before finishing.'),
+            { code: 'auth/popup-closed-by-user' }
+          ));
+        }
+      }, NATIVE_BROWSER_FINISH_GRACE_MS);
+    })).catch(() => {});
+  }
+}
+
 async function authSignInGoogle() {
   await withAuthBusy(async () => {
     try {
       await ensureCloudReady();
+      if(isNativeAppShell()) {
+        await _openNativeAuthBridge('signin');
+        setAuthMessage('Finish Google sign-in in the browser, then tap Return to Reprix.', 'info');
+        return;
+      }
       const { GoogleAuthProvider, signInWithPopup, signInWithRedirect } = cloud.sdk.auth;
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      // Popups don't work inside Android WebViews/Capacitor; use the redirect flow there.
-      if(isNativeAppShell()) { await signInWithRedirect(cloud.auth, provider); return; }
       try {
         await signInWithPopup(cloud.auth, provider);
         setAuthMessage('Signed in. Syncing your data…', 'success');
@@ -712,12 +944,22 @@ async function reauthenticateForDeletion(user) {
   const a = cloud.sdk.auth;
   const providers = (user.providerData || []).map(p => p.providerId);
   if(providers.includes('google.com')) {
+    if(isNativeAppShell()) {
+      const tokens = await new Promise((resolve, reject) => {
+        if(_nativeReauthPending) {
+          _settleNativeReauth('reject', Object.assign(new Error('Google verification was restarted.'), { code: 'fitdash/cancelled' }));
+        }
+        _nativeReauthPending = { resolve, reject };
+        _openNativeAuthBridge('reauth').catch(err => {
+          _settleNativeReauth('reject', err);
+        });
+      });
+      const cred = a.GoogleAuthProvider.credential(tokens.idToken || null, tokens.accessToken || null);
+      await a.reauthenticateWithCredential(user, cred);
+      return 'done';
+    }
     const provider = new a.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    if(isNativeAppShell()) {
-      await a.reauthenticateWithRedirect(user, provider);
-      return 'redirect';
-    }
     try {
       await a.reauthenticateWithPopup(user, provider);
       return 'done';
@@ -887,3 +1129,4 @@ if(firebaseConfigEl) {
 
 renderCloudUI();
 initCloud();
+if(isNativeAppShell()) initNativeAuthListener();

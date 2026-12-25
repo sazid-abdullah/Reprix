@@ -18,6 +18,8 @@ const HEALTH_PERMISSIONS_CATEGORY = 'android.intent.category.HEALTH_PERMISSIONS'
 const MIN_SDK_VERSION = 26;
 export const HEALTH_CONNECT_PRIVACY_POLICY_URL =
   'https://sazid-abdullah.github.io/Reprix/privacy.html';
+export const AUTH_DEEP_LINK_SCHEME = 'com.sazid.reprix';
+export const AUTH_DEEP_LINK_HOST = 'auth';
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -99,7 +101,7 @@ export function patchManifestXml(xml) {
     result = result.replace(appOpenRegex, (match) => `${newQueriesBlock}${eol}${match}`);
   }
 
-  // 3. Rationale <intent-filter> inside the main <activity>
+  // 3. Rationale <intent-filter> and OAuth deep-link <intent-filter> inside the main <activity>
   const mainActivityRegex =
     /([ \t]*)<activity(?=\s)[^>]*android:name=["'][^"']*MainActivity["'][^>]*>[\s\S]*?<\/activity>/;
   const activityMatch = result.match(mainActivityRegex);
@@ -107,19 +109,41 @@ export function patchManifestXml(xml) {
     throw new Error('AndroidManifest.xml is missing MainActivity <activity> element');
   }
   const [activityBlock, activityIndent] = activityMatch;
+  let updatedActivity = activityBlock;
+  const filterIndent = `${activityIndent}    `;
+  const actionIndent = `${filterIndent}    `;
 
-  if (!rationaleActionRegex.test(activityBlock)) {
-    const filterIndent = `${activityIndent}    `;
-    const actionIndent = `${filterIndent}    `;
+  if (!rationaleActionRegex.test(updatedActivity)) {
     const intentFilterBlock = [
       `${filterIndent}<intent-filter>`,
       `${actionIndent}<action android:name="${SHOW_PERMISSIONS_RATIONALE_ACTION}" />`,
       `${filterIndent}</intent-filter>`,
     ].join(eol);
-    const updatedActivity = activityBlock.replace(
+    updatedActivity = updatedActivity.replace(
       /([ \t]*)<\/activity>/,
       (closeMatch) => `${intentFilterBlock}${eol}${closeMatch}`
     );
+  }
+
+  const authDeepLinkDataRegex = new RegExp(
+    `<data\\b(?=\\s)(?=[^>]*\\sandroid:scheme=["']${escapeRegExp(AUTH_DEEP_LINK_SCHEME)}["'])(?=[^>]*\\sandroid:host=["']${escapeRegExp(AUTH_DEEP_LINK_HOST)}["'])[^>]*\\/?>`
+  );
+  if (!authDeepLinkDataRegex.test(updatedActivity)) {
+    const authIntentFilterBlock = [
+      `${filterIndent}<intent-filter>`,
+      `${actionIndent}<action android:name="android.intent.action.VIEW" />`,
+      `${actionIndent}<category android:name="android.intent.category.DEFAULT" />`,
+      `${actionIndent}<category android:name="android.intent.category.BROWSABLE" />`,
+      `${actionIndent}<data android:scheme="${AUTH_DEEP_LINK_SCHEME}" android:host="${AUTH_DEEP_LINK_HOST}" />`,
+      `${filterIndent}</intent-filter>`,
+    ].join(eol);
+    updatedActivity = updatedActivity.replace(
+      /([ \t]*)<\/activity>/,
+      (closeMatch) => `${authIntentFilterBlock}${eol}${closeMatch}`
+    );
+  }
+
+  if (updatedActivity !== activityBlock) {
     result = result.replace(mainActivityRegex, () => updatedActivity);
   }
 

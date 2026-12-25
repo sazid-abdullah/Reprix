@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Reprix — Google Sign-In</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d13;
+      --card: #141824;
+      --card2: #1c2233;
+      --border: #262e42;
+      --text: #eef2fa;
+      --muted: #98a3ba;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --green-border: rgba(34, 197, 94, 0.35);
+      --red: #f87171;
+      --red-bg: rgba(248, 113, 113, 0.14);
+      --red-border: rgba(248, 113, 113, 0.35);
+      --info-bg: rgba(59, 130, 246, 0.14);
+      --info-border: rgba(59, 130, 246, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(20px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    }
+
+    .bridge-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 22px 24px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+      text-align: center;
+    }
+
+    .bridge-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: var(--card2);
+      border: 1px solid var(--border);
+      margin: 0 auto 14px;
+      font-weight: 800;
+      font-size: 22px;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .bridge-sub {
+      margin: 0 0 20px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    .bridge-status {
+      display: none;
+      margin: 0 0 18px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      line-height: 1.45;
+      text-align: left;
+      border: 1px solid var(--info-border);
+      background: var(--info-bg);
+      color: var(--text);
+    }
+
+    .bridge-status.visible {
+      display: block;
+    }
+
+    .bridge-status.error {
+      background: var(--red-bg);
+      border-color: var(--red-border);
+      color: #fecaca;
+    }
+
+    .bridge-status.success {
+      background: var(--green-bg);
+      border-color: var(--green-border);
+      color: #dcfce7;
+    }
+
+    .bridge-btn {
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      text-decoration: none;
+      transition: background-color 0.15s ease, opacity 0.15s ease;
+    }
+
+    .bridge-btn:focus-visible,
+    .bridge-cancel:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .bridge-google-btn {
+      background: #ffffff;
+      color: #1f2937;
+      border-color: #d1d5db;
+    }
+
+    .bridge-google-btn:hover:not(:disabled) {
+      background: #f3f4f6;
+    }
+
+    .bridge-google-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .bridge-return-btn {
+      display: none;
+      margin-top: 12px;
+      background: var(--accent);
+      color: #ffffff;
+      border-color: transparent;
+    }
+
+    .bridge-return-btn.visible {
+      display: inline-flex;
+    }
+
+    .bridge-return-btn:hover {
+      background: var(--accent-hover);
+    }
+
+    .bridge-cancel {
+      display: inline-block;
+      margin-top: 16px;
+      padding: 8px 12px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--muted);
+      text-decoration: none;
+      border-radius: 8px;
+    }
+
+    .bridge-cancel:hover {
+      color: var(--text);
+    }
+
+    .bridge-cancel[hidden] {
+      display: none;
+    }
+
+    .bridge-note {
+      margin: 18px 0 0;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="bridge-card">
+    <div class="bridge-badge" aria-hidden="true">R</div>
+    <h1 id="bridge-title">Sign in to Reprix</h1>
+    <p id="bridge-sub" class="bridge-sub">
+      Continue with your Google account to return securely to the Reprix app.
+    </p>
+
+    <div id="bridge-status" class="bridge-status" role="status" aria-live="polite"></div>
+
+    <button id="bridge-signin-btn" class="bridge-btn bridge-google-btn" type="button">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+        <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.71-1.57 2.68-3.88 2.68-6.62z"/>
+        <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.81.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"/>
+        <path fill="#FBBC05" d="M3.97 10.72A5.4 5.4 0 0 1 3.69 9c0-.6.1-1.18.28-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.82.96 4.05l3.01-2.33z"/>
+        <path fill="#EA4335" d="M9 3.58c1.32 0 2.51.45 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
+      </svg>
+      <span>Continue with Google</span>
+    </button>
+
+    <a id="bridge-return-link" class="bridge-btn bridge-return-btn" href="#">Return to Reprix</a>
+
+    <div>
+      <a id="bridge-cancel-link" class="bridge-cancel" href="#">Cancel &amp; Return to Reprix</a>
+    </div>
+
+    <p class="bridge-note">
+      Your browser session is signed out immediately after handing your token back to Reprix.
+    </p>
+  </main>
+
+  <script src="./js/firebase-config.js"></script>
+  <script>
+    (function () {
+      const FIREBASE_SDK_BASE = 'https://www.gstatic.com/firebasejs/10.12.2/';
+      const DEEP_LINK_BASE = 'com.sazid.reprix://auth';
+      const BRIDGE_PENDING_KEY = 'reprix_bridge_pending';
+      const STATE_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+      const REDIRECT_FALLBACK_CODES = [
+        'auth/popup-blocked',
+        'auth/operation-not-supported-in-this-environment',
+        'auth/web-storage-unsupported',
+      ];
+
+      const titleEl = document.getElementById('bridge-title');
+      const subEl = document.getElementById('bridge-sub');
+      const statusEl = document.getElementById('bridge-status');
+      const signinBtn = document.getElementById('bridge-signin-btn');
+      const returnLink = document.getElementById('bridge-return-link');
+      const cancelLink = document.getElementById('bridge-cancel-link');
+
+      function setStatus(message, kind) {
+        statusEl.textContent = message || '';
+        statusEl.className = 'bridge-status' + (message ? ' visible' : '') + (kind ? ' ' + kind : '');
+      }
+
+      function readPendingSession() {
+        try {
+          const parsed = JSON.parse(sessionStorage.getItem(BRIDGE_PENDING_KEY) || 'null');
+          if (parsed && typeof parsed === 'object') return parsed;
+        } catch (_) {}
+        return null;
+      }
+
+      function savePendingSession(payload) {
+        try {
+          sessionStorage.setItem(BRIDGE_PENDING_KEY, JSON.stringify(payload));
+        } catch (_) {}
+      }
+
+      function clearPendingSession() {
+        try {
+          sessionStorage.removeItem(BRIDGE_PENDING_KEY);
+        } catch (_) {}
+      }
+
+      function resolveBridgeParams() {
+        const query = new URLSearchParams(window.location.search);
+        const pending = readPendingSession();
+        const rawState = (query.get('state') || (pending && pending.state) || '').trim();
+        const rawMode = (query.get('mode') || (pending && pending.mode) || 'signin').trim().toLowerCase();
+        const mode = rawMode === 'reauth' ? 'reauth' : 'signin';
+        return { state: rawState, mode };
+      }
+
+      function buildDeepLink(fragmentParts) {
+        return DEEP_LINK_BASE + '#' + fragmentParts.join('&');
+      }
+
+      function friendlyError(err) {
+        const code = (err && err.code) || '';
+        const map = {
+          'auth/popup-closed-by-user': 'Google sign-in was closed before finishing. Tap Continue with Google to try again.',
+          'auth/cancelled-popup-request': 'Google sign-in was cancelled. Tap Continue with Google to try again.',
+          'auth/network-request-failed': 'No internet connection. Reconnect and try again.',
+          'auth/unauthorized-domain': 'This sign-in page is not authorized in Firebase Authentication yet.',
+          'auth/operation-not-allowed': 'Google sign-in is not enabled for this project.',
+          'auth/user-disabled': 'This account has been disabled.',
+        };
+        return map[code] || (err && err.message ? String(err.message).replace(/^Firebase:\s*/, '') : 'Google sign-in failed. Please try again.');
+      }
+
+      const { state, mode } = resolveBridgeParams();
+
+      if (mode === 'reauth') {
+        titleEl.textContent = 'Confirm your Google account';
+        subEl.textContent = 'Verify your Google account to continue deleting your Reprix account.';
+      }
+
+      if (!STATE_PATTERN.test(state)) {
+        signinBtn.disabled = true;
+        cancelLink.hidden = true;
+        setStatus('Open Google Sign-In from inside the Reprix app.', 'error');
+        return;
+      }
+
+      const cancelUrl = buildDeepLink([
+        'state=' + encodeURIComponent(state),
+        'mode=' + encodeURIComponent(mode),
+        'error=cancelled',
+      ]);
+      cancelLink.setAttribute('href', cancelUrl);
+
+      const firebaseConfig = window.FITDASH_FIREBASE_CONFIG;
+      if (!firebaseConfig || !firebaseConfig.apiKey || !firebaseConfig.authDomain || !firebaseConfig.projectId || !firebaseConfig.appId) {
+        signinBtn.disabled = true;
+        setStatus('Reprix Firebase configuration is missing. Open Google Sign-In from the latest Reprix app.', 'error');
+        return;
+      }
+
+      let firebaseRuntime = null;
+      let firebaseRuntimePromise = null;
+      let completed = false;
+
+      function initFirebaseRuntime() {
+        if (firebaseRuntime) return Promise.resolve(firebaseRuntime);
+        if (firebaseRuntimePromise) return firebaseRuntimePromise;
+        firebaseRuntimePromise = Promise.all([
+          import(FIREBASE_SDK_BASE + 'firebase-app.js'),
+          import(FIREBASE_SDK_BASE + 'firebase-auth.js'),
+        ]).then(([appMod, authMod]) => {
+          const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(firebaseConfig);
+          const auth = authMod.getAuth(app);
+          firebaseRuntime = { appMod, authMod, auth };
+          return firebaseRuntime;
+        }).catch((err) => {
+          firebaseRuntimePromise = null;
+          throw err;
+        });
+        return firebaseRuntimePromise;
+      }
+
+      async function completeWithAuthResult(rt, result) {
+        if (completed) return;
+        const cred = rt.authMod.GoogleAuthProvider.credentialFromResult(result);
+        const idToken = (cred && cred.idToken) || '';
+        const accessToken = (cred && cred.accessToken) || '';
+        if (!idToken && !accessToken) {
+          signinBtn.disabled = false;
+          setStatus('Google did not return a sign-in token. Please try again.', 'error');
+          return;
+        }
+        completed = true;
+        clearPendingSession();
+        await rt.authMod.signOut(rt.auth).catch(() => {});
+
+        const deepLink = buildDeepLink([
+          'state=' + encodeURIComponent(state),
+          'mode=' + encodeURIComponent(mode),
+          'id_token=' + encodeURIComponent(idToken),
+          'access_token=' + encodeURIComponent(accessToken),
+        ]);
+        returnLink.setAttribute('href', deepLink);
+        returnLink.classList.add('visible');
+        signinBtn.disabled = true;
+        setStatus('Sign-in complete! Returning to Reprix. If the app does not open automatically, tap Return to Reprix below.', 'success');
+        window.location.href = deepLink;
+      }
+
+      async function checkRedirectOnLoad() {
+        try {
+          const rt = await initFirebaseRuntime();
+          const result = await rt.authMod.getRedirectResult(rt.auth);
+          if (result) {
+            await completeWithAuthResult(rt, result);
+          } else {
+            clearPendingSession();
+          }
+        } catch (err) {
+          clearPendingSession();
+          if (err && err.code && err.code !== 'auth/no-auth-event') {
+            setStatus(friendlyError(err), 'error');
+          }
+        }
+      }
+
+      signinBtn.addEventListener('click', async () => {
+        if (completed) return;
+        signinBtn.disabled = true;
+        setStatus('Opening Google sign-in...', 'info');
+        try {
+          const rt = firebaseRuntime || await initFirebaseRuntime();
+          const provider = new rt.authMod.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          try {
+            const result = await rt.authMod.signInWithPopup(rt.auth, provider);
+            await completeWithAuthResult(rt, result);
+          } catch (err) {
+            if (REDIRECT_FALLBACK_CODES.includes(err && err.code)) {
+              savePendingSession({ state, mode });
+              setStatus('Continuing with Google redirect...', 'info');
+              await rt.authMod.signInWithRedirect(rt.auth, provider);
+              return;
+            }
+            throw err;
+          }
+        } catch (err) {
+          signinBtn.disabled = false;
+          setStatus(friendlyError(err), 'error');
+        }
+      });
+
+      checkRedirectOnLoad();
+    })();
+  </script>
+</body>
+</html>

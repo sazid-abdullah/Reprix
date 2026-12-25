@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fitdash-shell-v29';
+const CACHE_NAME = 'fitdash-shell-v30';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './icons/logo.svg', './icons/favicon.svg', './icons/favicon-32.png', './icons/icon-192.png',
@@ -28,6 +28,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if(req.method !== 'GET' || url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/.well-known/')) return;
+  if (url.pathname.endsWith('/auth-bridge.html')) return;
   const isNav = req.mode === 'navigate';
   const isAppPage = isNav && APP_PAGES.includes(url.pathname);
   event.respondWith((async () => {

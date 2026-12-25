@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import {
+  AUTH_DEEP_LINK_HOST,
+  AUTH_DEEP_LINK_SCHEME,
   patchManifestXml,
   patchVariablesGradle,
   patchStringsXml,
@@ -452,11 +454,22 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
       onAuthStateChanged: 0,
       popup: 0,
       redirect: 0,
+      signInWithCredential: 0,
+      reauthWithCredential: 0,
+      reauthWithRedirect: 0,
       customParams: [],
+      credentials: [],
+      signInCredArgs: [],
+      reauthCredArgs: [],
     };
     class MockGoogleAuthProvider {
       setCustomParameters(params) {
         counts.customParams.push(params);
+      }
+      static credential(idToken, accessToken) {
+        const cred = { _provider: 'google.com', idToken, accessToken };
+        counts.credentials.push({ idToken, accessToken });
+        return cred;
       }
     }
     const auth = {
@@ -466,6 +479,15 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
       onAuthStateChanged(_auth, _cb) { counts.onAuthStateChanged++; return () => {}; },
       async signInWithPopup() { counts.popup++; },
       async signInWithRedirect() { counts.redirect++; },
+      async signInWithCredential(_auth, cred) {
+        counts.signInWithCredential++;
+        counts.signInCredArgs.push(cred);
+      },
+      async reauthenticateWithCredential(user, cred) {
+        counts.reauthWithCredential++;
+        counts.reauthCredArgs.push({ user, cred });
+      },
+      async reauthenticateWithRedirect() { counts.reauthWithRedirect++; },
       ...overrides.auth,
     };
     const app = {
@@ -571,7 +593,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(countsB.onAuthStateChanged, 1);
   });
 
-  it('authSignInGoogle() uses signInWithPopup on web, falls back to signInWithRedirect on popup-blocked, and uses redirect on native Capacitor', async () => {
+  it('authSignInGoogle() uses signInWithPopup on web, falls back to signInWithRedirect on popup-blocked, and opens auth-bridge.html via Browser plugin on native Capacitor', async () => {
     // Sub-case A: Web popup succeeds
     {
       const { ctx, elements } = setupFirebaseSandbox();
@@ -626,18 +648,233 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
       assert.match(elements.get('auth-message').textContent, /closed/i);
     }
 
-    // Sub-case D: Capacitor native shell uses signInWithRedirect directly
+    // Sub-case D: Capacitor native shell opens auth-bridge.html via Browser plugin (never signInWithRedirect)
     {
-      const { ctx } = setupFirebaseSandbox();
+      const { ctx, elements } = setupFirebaseSandbox();
       const { sdk, counts } = createMockFirebaseSdk();
-      ctx.window.Capacitor = { isNativePlatform: () => true };
+      const openedUrls = [];
+      ctx.window.Capacitor = {
+        isNativePlatform: () => true,
+        Plugins: {
+          Browser: {
+            async open({ url }) { openedUrls.push(url); },
+            async close() {},
+            addListener() { return Promise.resolve({ remove() {} }); },
+          },
+          App: {
+            addListener() { return Promise.resolve({ remove() {} }); },
+            async getLaunchUrl() { return null; },
+          },
+        },
+      };
       ctx.loadFirebaseSdk = async () => sdk;
       await ctx.initCloud();
 
       await ctx.authSignInGoogle();
       assert.equal(counts.popup, 0);
-      assert.equal(counts.redirect, 1);
+      assert.equal(counts.redirect, 0);
+      assert.equal(openedUrls.length, 1);
+      const parsed = new URL(openedUrls[0]);
+      assert.equal(parsed.origin + parsed.pathname, 'https://sazid-abdullah.github.io/Reprix/auth-bridge.html');
+      assert.equal(parsed.searchParams.get('mode'), 'signin');
+      assert.match(parsed.searchParams.get('state') || '', /^[A-Za-z0-9_-]{32,128}$/);
+      assert.equal(elements.get('auth-message').dataset.kind, 'info');
+      assert.match(elements.get('auth-message').textContent, /Return to Reprix/);
     }
+  });
+
+  it('handleNativeAuthCallbackUrl() validates one-time state/TTL, signs in with credential, closes Browser, rejects replays/mismatches, and handles cancellation', async () => {
+    const { ctx, elements } = setupFirebaseSandbox();
+    const { sdk, counts } = createMockFirebaseSdk();
+    const openedUrls = [];
+    let browserCloseCount = 0;
+    let appUrlListeners = 0;
+    let launchUrlCalls = 0;
+    let browserFinishedListeners = 0;
+
+    ctx.window.Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: {
+        Browser: {
+          async open({ url }) { openedUrls.push(url); },
+          async close() { browserCloseCount++; },
+          addListener(evt) {
+            if (evt === 'browserFinished') browserFinishedListeners++;
+            return Promise.resolve({ remove() {} });
+          },
+        },
+        App: {
+          addListener(evt) {
+            if (evt === 'appUrlOpen') appUrlListeners++;
+            return Promise.resolve({ remove() {} });
+          },
+          async getLaunchUrl() { launchUrlCalls++; return null; },
+        },
+      },
+    };
+    ctx.loadFirebaseSdk = async () => sdk;
+    await ctx.initCloud();
+
+    // Idempotent native listener registration
+    ctx.initNativeAuthListener();
+    ctx.initNativeAuthListener();
+    assert.equal(appUrlListeners, 1);
+    assert.equal(launchUrlCalls, 1);
+    assert.equal(browserFinishedListeners, 1);
+
+    // Happy path: valid one-time state signs in via credential and closes Browser
+    await ctx.authSignInGoogle();
+    const firstState = new URL(openedUrls[0]).searchParams.get('state');
+    const validCallback = `com.sazid.reprix://auth#state=${encodeURIComponent(firstState)}&mode=signin&id_token=id_tok_123&access_token=acc_tok_456`;
+
+    const handled = await ctx.handleNativeAuthCallbackUrl(validCallback);
+    assert.equal(handled, true);
+    assert.equal(browserCloseCount, 1);
+    assert.equal(counts.signInWithCredential, 1);
+    assert.deepEqual(counts.credentials[0], { idToken: 'id_tok_123', accessToken: 'acc_tok_456' });
+    assert.equal(elements.get('auth-message').dataset.kind, 'success');
+
+    // Replay of identical state/callback must be rejected
+    const replayed = await ctx.handleNativeAuthCallbackUrl(validCallback);
+    assert.equal(replayed, false);
+    assert.equal(browserCloseCount, 1);
+    assert.equal(counts.signInWithCredential, 1);
+
+    // Unrelated URLs and mismatched state are rejected while keeping valid pending state intact
+    await ctx.authSignInGoogle();
+    const secondState = new URL(openedUrls[1]).searchParams.get('state');
+    assert.equal(await ctx.handleNativeAuthCallbackUrl('https://example.com/#state=' + secondState), false);
+    assert.equal(await ctx.handleNativeAuthCallbackUrl('com.sazid.reprix://other#state=' + secondState), false);
+    assert.equal(
+      await ctx.handleNativeAuthCallbackUrl('com.sazid.reprix://auth#state=mismatched_state_000000000000&mode=signin&id_token=evil'),
+      false
+    );
+    assert.equal(counts.signInWithCredential, 1);
+
+    // Cancellation callback closes Browser and shows friendly error without signing in
+    const cancelled = await ctx.handleNativeAuthCallbackUrl(
+      `com.sazid.reprix://auth#state=${encodeURIComponent(secondState)}&mode=signin&error=cancelled`
+    );
+    assert.equal(cancelled, true);
+    assert.equal(browserCloseCount, 2);
+    assert.equal(counts.signInWithCredential, 1);
+    assert.equal(elements.get('auth-message').dataset.kind, 'error');
+    assert.match(elements.get('auth-message').textContent, /cancelled/i);
+
+    // Expired state (>10 min TTL) is rejected
+    const expiredRec = ctx._createNativeAuthState('signin');
+    ctx.sessionStorage.setItem(
+      'fitdash_native_auth_state',
+      JSON.stringify({ state: expiredRec.state, mode: 'signin', createdAt: Date.now() - 11 * 60 * 1000 })
+    );
+    const expiredHandled = await ctx.handleNativeAuthCallbackUrl(
+      `com.sazid.reprix://auth#state=${encodeURIComponent(expiredRec.state)}&mode=signin&id_token=expired_tok`
+    );
+    assert.equal(expiredHandled, false);
+    assert.equal(counts.signInWithCredential, 1);
+  });
+
+  it('native reauthenticateForDeletion() opens mode=reauth bridge, completes via reauthenticateWithCredential, and never calls reauthenticateWithRedirect', async () => {
+    const { ctx } = setupFirebaseSandbox();
+    const { sdk, counts } = createMockFirebaseSdk();
+    const openedUrls = [];
+    let browserCloseCount = 0;
+    let onAppUrlOpen = null;
+
+    ctx.window.Capacitor = {
+      isNativePlatform: () => true,
+      Plugins: {
+        Browser: {
+          async open({ url }) { openedUrls.push(url); },
+          async close() { browserCloseCount++; },
+          addListener() { return Promise.resolve({ remove() {} }); },
+        },
+        App: {
+          addListener(evt, cb) {
+            if (evt === 'appUrlOpen') onAppUrlOpen = cb;
+            return Promise.resolve({ remove() {} });
+          },
+          async getLaunchUrl() { return null; },
+        },
+      },
+    };
+    ctx.loadFirebaseSdk = async () => sdk;
+    await ctx.initCloud();
+
+    const googleUser = {
+      uid: 'uid-native-1',
+      email: 'athlete@example.com',
+      providerData: [{ providerId: 'google.com' }],
+    };
+
+    // Happy path: mode=reauth resolves via appUrlOpen callback and calls reauthenticateWithCredential
+    const reauthPromise = ctx.reauthenticateForDeletion(googleUser);
+    assert.equal(openedUrls.length, 1);
+    const reauthUrl = new URL(openedUrls[0]);
+    assert.equal(reauthUrl.origin + reauthUrl.pathname, 'https://sazid-abdullah.github.io/Reprix/auth-bridge.html');
+    assert.equal(reauthUrl.searchParams.get('mode'), 'reauth');
+    const reauthState = reauthUrl.searchParams.get('state');
+    assert.match(reauthState || '', /^[A-Za-z0-9_-]{32,128}$/);
+    assert.equal(counts.reauthWithRedirect, 0);
+    assert.ok(typeof onAppUrlOpen === 'function', 'Expected appUrlOpen listener to be registered');
+
+    onAppUrlOpen({
+      url: `com.sazid.reprix://auth#state=${encodeURIComponent(reauthState)}&mode=reauth&id_token=reauth_id_99&access_token=reauth_acc_88`,
+    });
+
+    const outcome = await reauthPromise;
+    assert.equal(outcome, 'done');
+    assert.equal(browserCloseCount, 1);
+    assert.equal(counts.reauthWithRedirect, 0);
+    assert.equal(counts.reauthWithCredential, 1);
+    assert.equal(counts.reauthCredArgs[0].user, googleUser);
+    assert.deepEqual(counts.reauthCredArgs[0].cred, {
+      _provider: 'google.com',
+      idToken: 'reauth_id_99',
+      accessToken: 'reauth_acc_88',
+    });
+
+    // Cancellation path rejects cleanly without calling reauthenticateWithCredential
+    const cancelPromise = ctx.reauthenticateForDeletion(googleUser);
+    const cancelState = new URL(openedUrls[1]).searchParams.get('state');
+    onAppUrlOpen({
+      url: `com.sazid.reprix://auth#state=${encodeURIComponent(cancelState)}&mode=reauth&error=cancelled`,
+    });
+    await assert.rejects(cancelPromise, /cancelled/i);
+    assert.equal(counts.reauthWithCredential, 1);
+    assert.equal(counts.reauthWithRedirect, 0);
+  });
+
+  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v30, and /auth-bridge.html bypass', () => {
+    const bridge = readFileSync(join(ROOT, 'auth-bridge.html'), 'utf8');
+    assert.ok(bridge.includes('<script src="./js/firebase-config.js"></script>'), 'auth-bridge.html must reuse ./js/firebase-config.js');
+    assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(bridge), false, 'auth-bridge.html must not hardcode duplicate Firebase API keys');
+    assert.equal(/firebase-analytics\.js|\bgetAnalytics\b/.test(bridge), false, 'auth-bridge.html must not load Firebase Analytics');
+    assert.ok(bridge.includes('https://www.gstatic.com/firebasejs/10.12.2/'), 'auth-bridge.html must import Firebase v10.12.2');
+    assert.ok(bridge.includes('firebase-app.js') && bridge.includes('firebase-auth.js'));
+    assert.ok(bridge.includes('/^[A-Za-z0-9_-]{16,128}$/'), 'auth-bridge.html must strictly validate state');
+    assert.ok(bridge.includes('reprix_bridge_pending'), 'auth-bridge.html must use reprix_bridge_pending sessionStorage fallback');
+    assert.ok(bridge.includes('getRedirectResult'), 'auth-bridge.html must check getRedirectResult on page load');
+    assert.ok(bridge.includes('signOut'), 'auth-bridge.html must sign out browser session immediately');
+    assert.ok(bridge.includes('com.sazid.reprix://auth'), 'auth-bridge.html must target com.sazid.reprix://auth');
+    assert.ok(bridge.includes("DEEP_LINK_BASE + '#'"), 'auth-bridge.html must pass tokens in URL # fragment');
+    assert.equal(/\?[^"'`]*id_token=|\?[^"'`]*access_token=/.test(bridge), false, 'auth-bridge.html must never put tokens in query string');
+    assert.ok(bridge.includes('id="bridge-return-link"'), 'auth-bridge.html must render #bridge-return-link');
+    assert.ok(bridge.includes('Continue with Google'));
+    assert.ok(bridge.includes('error=cancelled'));
+    assert.equal(/backdrop-filter/i.test(bridge), false, 'auth-bridge.html must not use backdrop-filter');
+    assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
+
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
+    assert.match(
+      sw,
+      /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
+      'service-worker.js must bypass /auth-bridge.html right after /.well-known/'
+    );
+    const shellMatch = sw.match(/const\s+APP_SHELL\s*=\s*\[([\s\S]*?)\];/);
+    assert.ok(shellMatch, 'Expected APP_SHELL array in service-worker.js');
+    assert.equal(shellMatch[1].includes('auth-bridge.html'), false, 'APP_SHELL must not precache auth-bridge.html');
   });
 
   it('safePhotoUrl(), Google avatar rendering, friendlyAuthError(), and null-safe boot listeners behave safely', () => {
@@ -1730,6 +1967,101 @@ describe('Health Connect Patcher (scripts/patch-android-health.mjs)', () => {
     );
     assert.equal(patchStringsXml(once), once, 'patchStringsXml must be idempotent');
     assert.throws(() => patchStringsXml('<resources><string name="app_name">Reprix</string>'), /<\/resources>/);
+  });
+
+  it('patchManifestXml injects the OAuth deep-link intent-filter inside MainActivity idempotently', () => {
+    assert.equal(AUTH_DEEP_LINK_SCHEME, 'com.sazid.reprix');
+    assert.equal(AUTH_DEEP_LINK_HOST, 'auth');
+
+    const baseManifest = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+      '    <application android:label="Reprix">',
+      '        <activity android:name=".MainActivity" android:exported="true">',
+      '            <intent-filter>',
+      '                <action android:name="android.intent.action.MAIN" />',
+      '            </intent-filter>',
+      '        </activity>',
+      '    </application>',
+      '</manifest>',
+    ].join('\n');
+
+    const once = patchManifestXml(baseManifest);
+    const mainActivityMatch = once.match(
+      /<activity\b[^>]*android:name="\.MainActivity"[^>]*>([\s\S]*?)<\/activity>/
+    );
+    assert.ok(mainActivityMatch, 'Expected MainActivity element in patched manifest');
+    const mainActivityBody = mainActivityMatch[1];
+
+    const expectedDeepLinkBlock = [
+      '            <intent-filter>',
+      '                <action android:name="android.intent.action.VIEW" />',
+      '                <category android:name="android.intent.category.DEFAULT" />',
+      '                <category android:name="android.intent.category.BROWSABLE" />',
+      '                <data android:scheme="com.sazid.reprix" android:host="auth" />',
+      '            </intent-filter>',
+    ].join('\n');
+    assert.ok(
+      mainActivityBody.includes(expectedDeepLinkBlock),
+      'MainActivity must include VIEW/DEFAULT/BROWSABLE deep-link intent-filter for com.sazid.reprix://auth'
+    );
+
+    const twice = patchManifestXml(once);
+    assert.equal(twice, once, 'patchManifestXml must remain strictly idempotent on second pass');
+    assert.equal(
+      (twice.match(/android:scheme="com\.sazid\.reprix"\s+android:host="auth"/g) || []).length,
+      1,
+      'OAuth deep-link <data> element must appear exactly once'
+    );
+
+    // Pre-existing deep-link <data> with reversed attributes must not be duplicated
+    const prePatchedManifest = baseManifest.replace(
+      '        </activity>',
+      [
+        '            <intent-filter>',
+        '                <action android:name="android.intent.action.VIEW" />',
+        '                <category android:name="android.intent.category.DEFAULT" />',
+        '                <category android:name="android.intent.category.BROWSABLE" />',
+        '                <data android:host="auth" android:scheme="com.sazid.reprix" />',
+        '            </intent-filter>',
+        '        </activity>',
+      ].join('\n')
+    );
+    const afterPrePatched = patchManifestXml(prePatchedManifest);
+    const prePatchedMainMatch = afterPrePatched.match(
+      /<activity\b[^>]*android:name="\.MainActivity"[^>]*>([\s\S]*?)<\/activity>/
+    );
+    assert.ok(prePatchedMainMatch, 'Expected MainActivity in pre-patched manifest');
+    assert.equal(
+      (prePatchedMainMatch[1].match(/android\.intent\.action\.VIEW["']/g) || []).length,
+      1,
+      'Must not duplicate OAuth deep-link intent-filter when already present in MainActivity'
+    );
+    assert.equal(
+      (prePatchedMainMatch[1].match(/android:scheme="com\.sazid\.reprix"/g) || []).length,
+      1,
+      'Must not duplicate com.sazid.reprix scheme inside MainActivity'
+    );
+    assert.equal(
+      patchManifestXml(afterPrePatched),
+      afterPrePatched,
+      'Pre-patched manifest must remain idempotent'
+    );
+  });
+
+  it('package.json declares @capacitor/app and @capacitor/browser in dependencies', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    assert.ok(pkg.dependencies, 'package.json must have a dependencies object');
+    assert.match(
+      pkg.dependencies['@capacitor/app'] || '',
+      /^\^?8\./,
+      'package.json dependencies must declare @capacitor/app v8'
+    );
+    assert.match(
+      pkg.dependencies['@capacitor/browser'] || '',
+      /^\^?8\./,
+      'package.json dependencies must declare @capacitor/browser v8'
+    );
   });
 });
 
@@ -2870,7 +3202,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4606,9 +4938,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v29 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v30 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -5860,7 +6192,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v29', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v30', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -5959,9 +6291,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v29
+    // 5. service-worker.js at fitdash-shell-v30
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
   });
 });
 
@@ -6417,7 +6749,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v29, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v30, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6503,13 +6835,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v29
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v30
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v29'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v30'/);
   });
 });
 
