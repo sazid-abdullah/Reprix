@@ -545,6 +545,9 @@ function showPage(id) {
     t.setAttribute('tabindex', sel ? '0' : '-1');
   });
   activePageId = id;
+  if (id !== 'nutrition' && typeof resetNutritionDateSilent === 'function') {
+    resetNutritionDateSilent();
+  }
   if(id === 'progress') { renderProgress(); renderBodyComp(); }
   if(id === 'training') {
     if(typeof renderTrainingHistory === 'function') renderTrainingHistory();

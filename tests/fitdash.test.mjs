@@ -846,7 +846,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(counts.reauthWithRedirect, 0);
   });
 
-  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v32, and /auth-bridge.html bypass', () => {
+  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v34, and /auth-bridge.html bypass', () => {
     const bridge = readFileSync(join(ROOT, 'auth-bridge.html'), 'utf8');
     assert.ok(bridge.includes('<script src="./js/firebase-config.js"></script>'), 'auth-bridge.html must reuse ./js/firebase-config.js');
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(bridge), false, 'auth-bridge.html must not hardcode duplicate Firebase API keys');
@@ -867,7 +867,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
 
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
     assert.match(
       sw,
       /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
@@ -3203,7 +3203,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4939,9 +4939,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v32 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v34 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -6193,7 +6193,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v32', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v34', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -6292,9 +6292,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v33
+    // 5. service-worker.js at fitdash-shell-v34
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
   });
 });
 
@@ -6750,7 +6750,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v32, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v34, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6836,13 +6836,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v32
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v34
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
   });
 });
 
@@ -8974,9 +8974,9 @@ describe('Goals Applied Fix, Auto-Recomp Engine, AI Recomp Strategist & Online A
       assert.ok(getEl('ndb-recipe-results').innerHTML.includes('Chicken Handi'));
     }
 
-    // 4. Static integration verification: SW v33, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
+    // 4. Static integration verification: SW v34, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
     const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
     for (const id of [
       'id="s-goals"', 'id="s-auto-recomp"', 'id="s-recomp-cycling"', 'id="recomp-meta-line"',
@@ -9292,6 +9292,193 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
       '[data-density="compact"] .nut-hero-hud',
     ]) {
       assert.ok(css.includes(sel), `css/style.css must contain ${sel}`);
+    }
+  });
+
+  it('upgrades Dashboard Nutrition card with 54x54 SVG ring, calorieDisplay parity, and recompCycling badge', () => {
+    const { ctx, getEl } = setupNutritionOverhaulSandbox();
+    const today = ctx.getLocalDateStr();
+
+    vm.runInContext(`
+      userGoals = { calTarget: 2000, proteinTarget: 150, carbTarget: 200, fatTarget: 60, recompCycling: false };
+      calorieLog = { '${today}': [{ name: 'Chicken Bowl', grams: 250, calories: 1200, protein: 90, carbs: 110, fat: 30 }] };
+      renderDashboardNutritionSummary();
+    `, ctx);
+
+    const dashEl = getEl('dash-nutrition-summary');
+    assert.equal(dashEl.dataset.calMode, 'remaining');
+    assert.equal(dashEl.getAttribute('data-cal-mode'), 'remaining');
+    assert.ok(dashEl.innerHTML.includes('class="dash-nut-top"'));
+    assert.ok(dashEl.innerHTML.includes('class="dash-nut-ring-wrap"'));
+    assert.ok(dashEl.innerHTML.includes('<svg class="dash-nut-ring-svg" viewBox="0 0 54 54"'));
+    assert.ok(dashEl.innerHTML.includes('class="dash-nut-ring-track"'));
+    assert.ok(dashEl.innerHTML.includes('class="dash-nut-ring-arc"'));
+    assert.ok(dashEl.innerHTML.includes('class="dash-nut-ring-pct">60%<'));
+    assert.equal(dashEl.innerHTML.includes('dash-nut-cycling'), false, 'Cycling badge must be hidden when recompCycling is false');
+
+    // Switch through consumed and percent calorieDisplay modes
+    ctx.saveUIPrefs({ calorieDisplay: 'consumed' });
+    assert.equal(dashEl.getAttribute('data-cal-mode'), 'consumed');
+    assert.ok(dashEl.innerHTML.includes('<svg class="dash-nut-ring-svg"'));
+    assert.ok(dashEl.innerHTML.includes('60% of goal'));
+
+    ctx.saveUIPrefs({ calorieDisplay: 'percent' });
+    assert.equal(dashEl.getAttribute('data-cal-mode'), 'percent');
+    assert.ok(dashEl.innerHTML.includes('<strong class="dash-nut-eaten">60%</strong>'));
+    ctx.resetUIPrefs();
+
+    // Enable recompCycling with valid training/rest targets -> shows ⚡ Training or 🌙 Rest badge
+    vm.runInContext(`
+      userGoals.recompCycling = true;
+      userGoals.trainingCalTarget = 2300;
+      userGoals.restCalTarget = 1900;
+      renderDashboardNutritionSummary();
+    `, ctx);
+    assert.ok(dashEl.innerHTML.includes('dash-nut-cycling'));
+    assert.ok(dashEl.innerHTML.includes('⚡ Training') || dashEl.innerHTML.includes('🌙 Rest'));
+  });
+
+  it('renders #hv-slot-tabs with live counts and filters HV recipe sections via setHVSlotFilter()', () => {
+    const { ctx, getEl } = setupNutritionOverhaulSandbox();
+    vm.runInContext(`
+      userGoals.cuisinePref = 'both';
+      localStorage.removeItem('fitdash_nutrition_prefs');
+      setHVSlotFilter('all');
+    `, ctx);
+
+    const hvEl = getEl('hv-recipes');
+    assert.ok(hvEl.innerHTML.includes('id="hv-slot-tabs"'));
+    assert.ok(hvEl.innerHTML.includes('class="hv-recipe-grid"'));
+    for (const slot of ['all', 'breakfast', 'lunch', 'dinner', 'snacks']) {
+      assert.ok(hvEl.innerHTML.includes(`data-hv-slot="${slot}"`), `Expected slot tab for ${slot}`);
+    }
+    for (const sec of ['breakfast', 'lunch', 'dinner', 'snacks']) {
+      assert.ok(hvEl.innerHTML.includes(`data-hv-section="${sec}"`), `Expected section ${sec} when filter=all`);
+    }
+
+    // Filter to breakfast only
+    assert.equal(ctx.setHVSlotFilter('breakfast'), 'breakfast');
+    assert.ok(hvEl.innerHTML.includes('data-hv-section="breakfast"'));
+    assert.equal(hvEl.innerHTML.includes('data-hv-section="lunch"'), false);
+    assert.equal(hvEl.innerHTML.includes('data-hv-section="dinner"'), false);
+    assert.equal(hvEl.innerHTML.includes('data-hv-section="snacks"'), false);
+    assert.ok(hvEl.innerHTML.includes('hv-slot-tab active" data-hv-slot="breakfast"'));
+
+    // Filter to snacks (maps to HV_RECIPES slot='snack')
+    assert.equal(ctx.setHVSlotFilter('snacks'), 'snacks');
+    assert.ok(hvEl.innerHTML.includes('data-hv-section="snacks"'));
+    assert.equal(hvEl.innerHTML.includes('data-hv-section="breakfast"'), false);
+    assert.ok(hvEl.innerHTML.includes('hv-portion-sn-'));
+
+    // Reset back to all
+    assert.equal(ctx.setHVSlotFilter('all'), 'all');
+    assert.ok(hvEl.innerHTML.includes('data-hv-section="breakfast"'));
+    assert.ok(hvEl.innerHTML.includes('data-hv-section="lunch"'));
+    assert.ok(hvEl.innerHTML.includes('data-hv-section="dinner"'));
+    assert.ok(hvEl.innerHTML.includes('data-hv-section="snacks"'));
+  });
+
+  it('upgrades renderIngredientBuilder() with .ib-live-banner and collapsible #ib-custom-collapse while preserving all existing IDs, open state, and live totals', () => {
+    const { ctx, getEl } = setupNutritionOverhaulSandbox();
+    vm.runInContext(`
+      ingredientBuilder = { name: '', items: [], aiMicros: null };
+      savedRecipes = [{ name: 'Power Bowl', items: [{ name: 'Chicken breast', grams: 150, calories: 248, protein: 46, carbs: 0, fat: 5 }] }];
+      renderIngredientBuilder();
+    `, ctx);
+
+    const ibEl = getEl('ingredient-builder');
+    let html = ibEl.innerHTML;
+    assert.ok(html.includes('class="ib-studio"'));
+    assert.ok(html.includes('class="ib-live-banner"'));
+    assert.ok(html.includes('class="ib-pick-bar"'));
+    assert.ok(html.includes('id="ib-custom-collapse"'));
+    assert.ok(html.includes('class="ib-footer-bar"'));
+    assert.ok(html.includes('class="ib-saved-grid"'));
+    assert.ok(html.includes('class="ib-saved-card"'));
+    assert.equal(html.includes('id="ib-ai-eval-btn"'), false, 'Empty dish must hide #ib-ai-eval-btn');
+    assert.equal(/<details[^>]*id="ib-custom-collapse"[^>]*\bopen\b/.test(html), false, '#ib-custom-collapse must start collapsed');
+
+    for (const id of [
+      'ingredient-select', 'ingredient-grams', 'custom-ingredient-name',
+      'custom-ingredient-kcal', 'custom-ingredient-protein', 'custom-ingredient-carbs',
+      'custom-ingredient-fat', 'dish-name', 'ib-ai-status',
+    ]) {
+      assert.ok(html.includes(`id="${id}"`), `renderIngredientBuilder must preserve id="${id}"`);
+    }
+
+    // Open #ib-custom-collapse, add an item, and verify live banner totals + preserved open state + #ib-ai-eval-btn
+    getEl('ib-custom-collapse').open = true;
+    vm.runInContext(`
+      ingredientBuilder.items.push(
+        { name: 'Chicken breast', grams: 200, calories: 330, protein: 62, carbs: 0, fat: 7 },
+        { name: 'Basmati rice', grams: 150, calories: 195, protein: 4, carbs: 42, fat: 0.5 }
+      );
+      renderIngredientBuilder();
+    `, ctx);
+
+    html = ibEl.innerHTML;
+    assert.ok(html.includes('525 kcal'), 'Live banner must total calories');
+    assert.ok(html.includes('350g · 2 ingredients'), 'Live banner must total grams & ingredient count');
+    assert.ok(html.includes('P 66g') && html.includes('C 42g') && html.includes('F 8g'));
+    assert.ok(html.includes('class="ib-chips-grid"') && html.includes('class="ib-chip-card"'));
+    assert.ok(html.includes('id="ib-ai-eval-btn"'));
+    assert.equal(/<details[^>]*id="ib-custom-collapse"[^>]*\bopen\b/.test(html), true, '#ib-custom-collapse must stay open across re-renders when opened');
+  });
+
+  it('silently resets activeNutritionDate on showPage(dashboard), anchors Hero Set goal to s-goals, preserves collapse open states in renderCalorieTracker(), and bumps SW v34 + Step 2 CSS parity', () => {
+    const { ctx, getEl } = setupNutritionOverhaulSandbox();
+    const today = ctx.getLocalDateStr();
+
+    // 1. showPage('dashboard') resets activeNutritionDate silently while showPage('nutrition') keeps it
+    ctx.shiftNutritionDate(-1);
+    assert.notEqual(ctx.getActiveNutritionDate(), today);
+    ctx.showPage('nutrition');
+    assert.notEqual(ctx.getActiveNutritionDate(), today, 'Switching to nutrition must preserve viewed date');
+    ctx.showPage('dashboard');
+    assert.equal(ctx.getActiveNutritionDate(), today, 'Leaving nutrition via showPage(dashboard) must silently reset activeNutritionDate to today');
+    assert.equal(vm.runInContext('activeNutritionDate', ctx), null);
+
+    // 2. _renderHeroMacroCard Set goal button targets anchor: 's-goals'
+    const cardNoGoal = ctx._renderHeroMacroCard('carbs', 'Carbs', 50, null, { sharePct: 40 });
+    assert.ok(cardNoGoal.includes("openSettingsTab('profile',{anchor:'s-goals'})"), 'Set goal button must deep-link to s-goals');
+
+    // 3. #nut-quick-foods-collapse and #nut-micro-all-collapse preserve open state across renderCalorieTracker()
+    vm.runInContext(`
+      userGoals = { calTarget: 2000, cuisinePref: 'both' };
+      calorieLog['${today}'] = [{ name: 'Oats', grams: 80, calories: 300, protein: 10, carbs: 54, fat: 5 }];
+      micronutrientLog['${today}'] = {
+        fiber_g: 8, sodium_mg: 200, potassium_mg: 400, calcium_mg: 100, iron_mg: 2,
+        magnesium_mg: 80, zinc_mg: 2, phosphorus_mg: 200, folate_mcg: 40, vitamin_a_mcg: 20,
+        vitamin_c_mg: 5, vitamin_d_mcg: 1, vitamin_e_mg: 1, vitamin_k_mcg: 2, vitamin_b12_mcg: 0.4,
+      };
+      renderCalorieTracker();
+    `, ctx);
+    let trackerHtml = getEl('cal-tracker-content').innerHTML;
+    assert.equal(/<details[^>]*id="nut-quick-foods-collapse"[^>]*\bopen\b/.test(trackerHtml), false);
+    assert.equal(/<details[^>]*id="nut-micro-all-collapse"[^>]*\bopen\b/.test(trackerHtml), false);
+
+    getEl('nut-quick-foods-collapse').open = true;
+    getEl('nut-micro-all-collapse').open = true;
+    ctx.renderCalorieTracker();
+    trackerHtml = getEl('cal-tracker-content').innerHTML;
+    assert.equal(/<details[^>]*id="nut-quick-foods-collapse"[^>]*\bopen\b/.test(trackerHtml), true, '#nut-quick-foods-collapse must remain open across re-renders');
+    assert.equal(/<details[^>]*id="nut-micro-all-collapse"[^>]*\bopen\b/.test(trackerHtml), true, '#nut-micro-all-collapse must remain open across re-renders');
+    assert.equal(getEl('nut-quick-foods-collapse').open, true);
+    assert.equal(getEl('nut-micro-all-collapse').open, true);
+
+    // 4. SW v34 and Step 2 CSS selectors + zero backdrop-filter
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    for (const sel of [
+      '.dash-nut-top', '.dash-nut-ring-wrap', '.dash-nut-ring-svg', '.dash-nut-ring-track',
+      '.dash-nut-ring-arc', '.dash-nut-ring-pct', '.hv-slot-tabs', '.hv-slot-tab',
+      '.hv-recipe-grid', '.ib-studio', '.ib-head', '.ib-live-banner', '.ib-pick-bar',
+      '.ib-custom-collapse', '.ib-chips-grid', '.ib-chip-card', '.ib-footer-bar',
+      '.ib-saved-grid', '.ib-saved-card',
+    ]) {
+      assert.ok(css.includes(sel), `css/style.css must style ${sel}`);
     }
   });
 });

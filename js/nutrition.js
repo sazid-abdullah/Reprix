@@ -43,76 +43,122 @@ const COMMON_FOODS = {
 function renderIngredientBuilder() {
   const el = document.getElementById('ingredient-builder');
   if(!el) return;
-  const selected = ingredientBuilder.items.length ? ingredientBuilder.items[ingredientBuilder.items.length - 1].name : COMMON_INGREDIENTS[0]?.name || '';
+  const prevCustomCollapse = document.getElementById('ib-custom-collapse');
+  const wasCustomOpen = Boolean(
+    prevCustomCollapse &&
+    (prevCustomCollapse.open === true || (typeof prevCustomCollapse.hasAttribute === 'function' && prevCustomCollapse.hasAttribute('open')))
+  );
+
   const totals = ingredientBuilder.items.reduce((t,item) => {
-    t.calories += item.calories; t.protein += item.protein; t.carbs += item.carbs; t.fat += item.fat; t.grams += item.grams;
+    t.calories += Number(item.calories) || 0;
+    t.protein += Number(item.protein) || 0;
+    t.carbs += Number(item.carbs) || 0;
+    t.fat += Number(item.fat) || 0;
+    t.grams += Number(item.grams) || 0;
     return t;
   }, { calories:0, protein:0, carbs:0, fat:0, grams:0 });
+  const itemCount = ingredientBuilder.items.length;
 
   el.innerHTML = `
-    <div style="border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--card2);padding:14px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <div class="ib-studio">
+      <div class="ib-head">
         <div>
-          <div style="font-size:13px;font-weight:700">Build a dish from ingredients</div>
-          <div style="font-size:11px;color:var(--muted);margin-top:4px">Offline math totals calories &amp; macros automatically. Optionally use AI to estimate all 15 micronutrients.</div>
+          <div class="ib-title">Build a dish from ingredients</div>
+          <div class="ib-sub">Offline math totals calories &amp; macros live. Optionally estimate all 15 micronutrients with AI.</div>
         </div>
-        <button class="btn-ghost" onclick="clearIngredientBuilder()" style="font-size:11px;color:var(--muted);padding:6px 10px">Clear</button>
+        <button type="button" class="btn-ghost ib-clear-btn" onclick="clearIngredientBuilder()">Clear</button>
       </div>
-      <div class="ib-grid ib-grid-pick">
-        <select id="ingredient-select" class="settings-select" style="width:100%">${COMMON_INGREDIENTS.map(i => `<option value="${escapeHtml(i.name)}">${escapeHtml(i.name)} — ${i.kcal} kcal/100g</option>`).join('')}</select>
-        <input id="ingredient-grams" type="number" min="1" value="100" placeholder="g" style="width:100%;background:var(--card2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;color:var(--text);outline:none">
-        <button class="btn-red" onclick="addIngredientToDish('preset')" style="justify-content:center">Add</button>
+
+      <div class="ib-live-banner">
+        <div class="ib-live-main">
+          <strong class="ib-live-kcal">${escapeHtml(String(Math.round(totals.calories)))} kcal</strong>
+          <span class="ib-live-sub">${escapeHtml(String(Math.round(totals.grams)))}g · ${escapeHtml(String(itemCount))} ingredient${itemCount === 1 ? '' : 's'}</span>
+        </div>
+        <div class="cal-macro-pills ib-live-macros">
+          <span class="cal-macro-pill p">P ${escapeHtml(String(Math.round(totals.protein)))}g</span>
+          <span class="cal-macro-pill c">C ${escapeHtml(String(Math.round(totals.carbs)))}g</span>
+          <span class="cal-macro-pill f">F ${escapeHtml(String(Math.round(totals.fat)))}g</span>
+        </div>
       </div>
-      <div class="ib-grid ib-grid-custom">
-        <input id="custom-ingredient-name" class="settings-input" placeholder="Custom ingredient name" style="width:100%">
-        <input id="custom-ingredient-kcal" class="settings-input" type="number" placeholder="kcal/100g">
-        <input id="custom-ingredient-protein" class="settings-input" type="number" placeholder="protein/100g">
-        <input id="custom-ingredient-carbs" class="settings-input" type="number" placeholder="carbs/100g">
-        <input id="custom-ingredient-fat" class="settings-input" type="number" placeholder="fat/100g">
+
+      <div class="ib-pick-bar">
+        <select id="ingredient-select" class="settings-select" aria-label="Select preset ingredient">${COMMON_INGREDIENTS.map(i => `<option value="${escapeHtml(i.name)}">${escapeHtml(i.name)} — ${i.kcal} kcal/100g</option>`).join('')}</select>
+        <input id="ingredient-grams" class="settings-input" type="number" min="1" value="100" placeholder="g" aria-label="Ingredient grams">
+        <button type="button" class="btn-red ib-pick-btn" onclick="addIngredientToDish('preset')">+ Add</button>
+        <button type="button" class="btn-ghost ib-pick-btn" onclick="openFoodSearchModal('ingredient')">🔎 Search DB</button>
       </div>
-      <div class="ib-grid ib-grid-actions">
-        <input id="dish-name" class="settings-input" placeholder="Dish name" value="${escapeHtml(ingredientBuilder.name)}">
-        <button class="btn-ghost" onclick="saveCurrentRecipe()" style="justify-content:center">Save recipe</button>
-        <button type="button" class="btn-ghost" onclick="openFoodSearchModal('ingredient')" style="justify-content:center">Search DB</button>
-        <button class="btn-ghost" onclick="lookupIngredientMacros(this)" style="justify-content:center">AI macros</button>
-        ${ingredientBuilder.items.length ? '<button type="button" class="btn-ghost" id="ib-ai-eval-btn" onclick="evaluateBuilderDishWithAI()" title="Optionally estimate all 15 micronutrients for this dish using AI" style="justify-content:center">✨ Estimate 15 Micros (AI)</button>' : ''}
-        <button class="btn-red" onclick="addIngredientToDish('custom')" style="justify-content:center">Add ingredient</button>
-        <button class="btn-ghost" onclick="createIngredientDish()" style="justify-content:center">Log dish</button>
-      </div>
-      ${ingredientBuilder.items.length ? `<div style="margin-bottom:12px">
-        <div style="font-size:12px;color:var(--muted);margin-bottom:8px">Ingredients (${ingredientBuilder.items.length})</div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px">${ingredientBuilder.items.map((item, idx) => `
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px;min-width:calc(33% - 8px);position:relative">
-            <div style="font-size:13px;font-weight:700;margin-bottom:4px">${escapeHtml(item.name)}</div>
-            <div style="font-size:11px;color:var(--muted)">${item.grams}g · ${Math.round(item.calories)} kcal</div>
-            <div style="font-size:11px;color:var(--muted)">P ${Math.round(item.protein)}g · C ${Math.round(item.carbs)}g · F ${Math.round(item.fat)}g</div>
-            <button onclick="removeIngredientFromDish(${idx})" class="del-btn del-btn-sm" style="position:absolute;top:8px;right:8px;">×</button>
+
+      <details id="ib-custom-collapse" class="nut-collapse ib-custom-collapse"${wasCustomOpen ? ' open' : ''}>
+        <summary>➕ Add Custom Ingredient by Macros</summary>
+        <div class="nut-collapse-body">
+          <div class="ib-grid ib-grid-custom">
+            <input id="custom-ingredient-name" class="settings-input" placeholder="Custom ingredient name">
+            <input id="custom-ingredient-kcal" class="settings-input" type="number" placeholder="kcal/100g">
+            <input id="custom-ingredient-protein" class="settings-input" type="number" placeholder="protein/100g">
+            <input id="custom-ingredient-carbs" class="settings-input" type="number" placeholder="carbs/100g">
+            <input id="custom-ingredient-fat" class="settings-input" type="number" placeholder="fat/100g">
+          </div>
+          <div class="ib-custom-actions">
+            <button type="button" class="btn-ghost" onclick="lookupIngredientMacros(this)">✨ AI macros</button>
+            <button type="button" class="btn-red" onclick="addIngredientToDish('custom')">+ Add ingredient</button>
+          </div>
+        </div>
+      </details>
+
+      ${itemCount ? `
+      <div class="ib-items-section">
+        <div class="ib-section-label">Ingredients (${escapeHtml(String(itemCount))})</div>
+        <div class="ib-chips-grid">${ingredientBuilder.items.map((item, idx) => `
+          <div class="ib-chip-card">
+            <div class="ib-chip-top">
+              <div class="ib-chip-name">${escapeHtml(item.name)}</div>
+              <button type="button" onclick="removeIngredientFromDish(${idx})" class="del-btn del-btn-sm" aria-label="Remove ${escapeHtml(item.name)}" title="Remove">×</button>
+            </div>
+            <div class="ib-chip-meta">${escapeHtml(String(item.grams))}g · <strong>${escapeHtml(String(Math.round(item.calories)))} kcal</strong></div>
+            <div class="cal-macro-pills">
+              <span class="cal-macro-pill p">${escapeHtml(String(Math.round(item.protein)))}p</span>
+              <span class="cal-macro-pill c">${escapeHtml(String(Math.round(item.carbs)))}c</span>
+              <span class="cal-macro-pill f">${escapeHtml(String(Math.round(item.fat)))}f</span>
+            </div>
           </div>`).join('')}</div>
+      </div>` : '<div class="ib-empty-note">Pick a preset ingredient above, tap Search DB, or add custom macros to build a dish.</div>'}
+
+      <div class="ib-footer-bar">
+        <input id="dish-name" class="settings-input ib-dish-name" placeholder="Dish name" value="${escapeHtml(ingredientBuilder.name)}" aria-label="Dish name">
+        <button type="button" class="btn-red" onclick="createIngredientDish()">Log dish</button>
+        <button type="button" class="btn-ghost" onclick="saveCurrentRecipe()">Save recipe</button>
+        ${itemCount ? '<button type="button" class="btn-ghost" id="ib-ai-eval-btn" onclick="evaluateBuilderDishWithAI()" title="Optionally estimate all 15 micronutrients for this dish using AI">✨ Estimate 15 Micros (AI)</button>' : ''}
       </div>
-      <div style="display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted)">
-        <div>Total grams: <strong style="color:var(--text)">${Math.round(totals.grams)}g</strong></div>
-        <div>Total calories: <strong style="color:var(--text)">${Math.round(totals.calories)} kcal</strong></div>
-        <div>Macros: <strong style="color:var(--text)">P ${Math.round(totals.protein)}g C ${Math.round(totals.carbs)}g F ${Math.round(totals.fat)}g</strong></div>
-      </div>
-      <div id="ib-ai-status" aria-live="polite" style="font-size:11px;color:var(--muted);margin-top:6px">${ingredientBuilder.aiMicros ? '✓ AI micronutrients ready for this dish.' : ''}</div>` : '<div style="font-size:12px;color:var(--muted)">Add ingredients to build a custom dish.</div>'}
-      ${savedRecipes.length ? `<div style="margin-top:18px;border-top:1px solid var(--border);padding-top:14px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <div style="font-size:12px;font-weight:700;color:var(--text)">Saved recipes</div>
-          <div style="font-size:11px;color:var(--muted)">${savedRecipes.length} saved</div>
+
+      <div id="ib-ai-status" class="ib-ai-status" aria-live="polite">${ingredientBuilder.aiMicros ? '✓ AI micronutrients ready for this dish.' : ''}</div>
+
+      ${savedRecipes.length ? `
+      <div class="ib-saved-section">
+        <div class="ib-saved-head">
+          <div class="ib-section-label" style="margin:0">Saved recipes</div>
+          <div class="ib-saved-count">${escapeHtml(String(savedRecipes.length))} saved</div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px">${savedRecipes.map((recipe, idx) => `
-          <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;min-width:calc(33% - 8px)">
-            <div style="font-size:13px;font-weight:700;margin-bottom:4px">${escapeHtml(recipe.name)}</div>
-            <div style="font-size:11px;color:var(--muted)">${recipe.items.length} ingredients · ${Math.round(recipe.items.reduce((s,i)=>s+i.calories,0))} kcal</div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px">
-              <button class="btn-ghost" onclick="loadSavedRecipe(${idx})" style="font-size:11px">Load</button>
-              <button class="btn-ghost" onclick="scaleSavedRecipe(${idx})" style="font-size:11px">Scale</button>
-              <button class="btn-ghost" onclick="deleteSavedRecipe(${idx})" style="font-size:11px;color:var(--red)">Delete</button>
+        <div class="ib-saved-grid">${savedRecipes.map((recipe, idx) => `
+          <div class="ib-saved-card">
+            <div class="ib-saved-name">${escapeHtml(recipe.name)}</div>
+            <div class="ib-saved-meta">${escapeHtml(String(recipe.items.length))} ingredients · <strong>${escapeHtml(String(Math.round(recipe.items.reduce((s,i)=>s+i.calories,0))))} kcal</strong></div>
+            <div class="ib-saved-actions">
+              <button type="button" class="btn-ghost" onclick="loadSavedRecipe(${idx})">Load</button>
+              <button type="button" class="btn-ghost" onclick="scaleSavedRecipe(${idx})">Scale</button>
+              <button type="button" class="btn-ghost ib-del-recipe-btn" onclick="deleteSavedRecipe(${idx})">Delete</button>
             </div>
           </div>`).join('')}</div>
       </div>` : ''}
     </div>
   `;
+
+  if (wasCustomOpen) {
+    const freshCollapse = document.getElementById('ib-custom-collapse');
+    if (freshCollapse) {
+      freshCollapse.open = true;
+      if (typeof freshCollapse.setAttribute === 'function') freshCollapse.setAttribute('open', '');
+    }
+  }
   const aiStatusEl = document.getElementById('ib-ai-status');
   if(aiStatusEl) {
     aiStatusEl.textContent = ingredientBuilder.aiMicros ? '✓ AI micronutrients ready for this dish.' : '';
@@ -490,9 +536,13 @@ function shiftNutritionDate(deltaDays) {
   return getActiveNutritionDate();
 }
 
-function resetNutritionDateToToday() {
+function resetNutritionDateSilent() {
   activeNutritionDate = null;
   _inlinePortionEdit = null;
+}
+
+function resetNutritionDateToToday() {
+  resetNutritionDateSilent();
   renderCalorieTracker();
   return getActiveNutritionDate();
 }
@@ -1208,6 +1258,17 @@ function renderDashboardNutritionSummary() {
     ? `${s.entries.length} item${s.entries.length === 1 ? '' : 's'} logged`
     : 'Nothing logged yet today';
 
+  const { cyclingMode } = _getCalorieTargetForDate(s.today);
+  const cyclingBadgeHtml = cyclingMode === 'training'
+    ? '<span class="nut-cycling-pill is-training dash-nut-cycling">⚡ Training</span>'
+    : cyclingMode === 'rest'
+    ? '<span class="nut-cycling-pill is-rest dash-nut-cycling">🌙 Rest</span>'
+    : '';
+
+  const ringRadius = 22;
+  const ringCirc = Math.round((2 * Math.PI * ringRadius) * 100) / 100;
+  const ringOffset = Math.round((ringCirc * (1 - s.barPct / 100)) * 100) / 100;
+
   let headHtml;
   if (calMode === 'consumed') {
     headHtml = `
@@ -1215,25 +1276,43 @@ function renderDashboardNutritionSummary() {
         <strong class="dash-nut-eaten">${escapeHtml(String(s.totalCals))}</strong>
         <span class="dash-nut-target">/ ${escapeHtml(String(s.target))} kcal</span>
       </div>
-      <span class="dash-nut-remaining${statusCls}">${escapeHtml(String(s.rawPct))}% of goal</span>`;
+      <div class="dash-nut-badges">
+        ${cyclingBadgeHtml}
+        <span class="dash-nut-remaining${statusCls}">${escapeHtml(String(s.rawPct))}% of goal</span>
+      </div>`;
   } else if (calMode === 'percent') {
     headHtml = `
       <div class="dash-nut-kcal">
         <strong class="dash-nut-eaten">${escapeHtml(String(s.rawPct))}%</strong>
         <span class="dash-nut-target">of daily target</span>
       </div>
-      <span class="dash-nut-remaining${statusCls}">${escapeHtml(String(s.totalCals))} / ${escapeHtml(String(s.target))} kcal</span>`;
+      <div class="dash-nut-badges">
+        ${cyclingBadgeHtml}
+        <span class="dash-nut-remaining${statusCls}">${escapeHtml(String(s.totalCals))} / ${escapeHtml(String(s.target))} kcal</span>
+      </div>`;
   } else {
     headHtml = `
       <div class="dash-nut-kcal">
         <strong class="dash-nut-eaten">${escapeHtml(String(s.totalCals))}</strong>
         <span class="dash-nut-target">/ ${escapeHtml(String(s.target))} kcal</span>
       </div>
-      <span class="dash-nut-remaining${statusCls}">${escapeHtml(remainText)}</span>`;
+      <div class="dash-nut-badges">
+        ${cyclingBadgeHtml}
+        <span class="dash-nut-remaining${statusCls}">${escapeHtml(remainText)}</span>
+      </div>`;
   }
 
   el.innerHTML = `
-    <div class="dash-nut-head">${headHtml}
+    <div class="dash-nut-top">
+      <div class="dash-nut-ring-wrap">
+        <svg class="dash-nut-ring-svg" viewBox="0 0 54 54" width="54" height="54" aria-hidden="true">
+          <circle class="dash-nut-ring-track" cx="27" cy="27" r="${ringRadius}" />
+          <circle class="dash-nut-ring-arc" cx="27" cy="27" r="${ringRadius}" transform="rotate(-90 27 27)" stroke="${barColor}" stroke-dasharray="${ringCirc}" stroke-dashoffset="${ringOffset}" />
+        </svg>
+        <span class="dash-nut-ring-pct${s.isOver ? ' is-over' : ''}">${escapeHtml(String(s.rawPct))}%</span>
+      </div>
+      <div class="dash-nut-head">${headHtml}
+      </div>
     </div>
     <div class="dash-nut-bar cardio-bar" role="progressbar" aria-valuenow="${escapeHtml(String(s.barPct))}" aria-valuemin="0" aria-valuemax="100" aria-label="Daily calorie progress">
       <div class="dash-nut-fill cardio-fill${statusCls}" style="width:${escapeHtml(String(s.barPct))}%;background:${barColor}"></div>
@@ -1268,7 +1347,7 @@ function _renderHeroMacroCard(kind, label, eaten, target, opts = {}) {
     targetHtml = `/ ${escapeHtml(String(target))}g${opts.isAuto ? ' auto' : ''}`;
     fillPct = Math.min(100, Math.max(0, Math.round((eaten / target) * 100)));
   } else {
-    badgeHtml = `<button type="button" class="nut-macro-set-hint" onclick="if(typeof openSettingsTab==='function'){openSettingsTab('profile');}else if(typeof showPage==='function'){showPage('settings');}">Set goal</button>`;
+    badgeHtml = `<button type="button" class="nut-macro-set-hint" onclick="if(typeof openSettingsTab==='function'){openSettingsTab('profile',{anchor:'s-goals'});}else if(typeof showPage==='function'){showPage('settings');}">Set goal</button>`;
     const share = Number.isFinite(opts.sharePct) && opts.sharePct > 0 ? Math.min(100, Math.round(opts.sharePct)) : 0;
     targetHtml = share > 0 ? `${escapeHtml(String(share))}% kcal` : 'No target';
     fillPct = share;
@@ -1296,6 +1375,17 @@ function renderCalorieTracker() {
   renderNutritionAIStatus();
   const el = document.getElementById('cal-tracker-content');
   if(!el) return;
+
+  const prevQuickEl = document.getElementById('nut-quick-foods-collapse');
+  const prevMicroEl = document.getElementById('nut-micro-all-collapse');
+  const wasQuickOpen = Boolean(
+    prevQuickEl &&
+    (prevQuickEl.open === true || (typeof prevQuickEl.hasAttribute === 'function' && prevQuickEl.hasAttribute('open')))
+  );
+  const wasMicroOpen = Boolean(
+    prevMicroEl &&
+    (prevMicroEl.open === true || (typeof prevMicroEl.hasAttribute === 'function' && prevMicroEl.hasAttribute('open')))
+  );
 
   const today = getLocalDateStr();
   const viewDate = getActiveNutritionDate();
@@ -1540,10 +1630,10 @@ function renderCalorieTracker() {
 
     if (pinnedKeys.length > 0 && otherKeys.length > 0) {
       microBodyHtml = `${trackedNote}${renderMicronutrientValues(activeMicros, pinnedKeys)}`;
-      microExtraCollapseHtml = `<details id="nut-micro-all-collapse" class="nut-collapse nut-micro-all-collapse"><summary>View all 15 micronutrients (+${otherKeys.length} more)</summary><div class="nut-collapse-body"><div class="nut-micro-extra-grid">${renderMicronutrientValues(activeMicros, otherKeys)}</div></div></details>`;
+      microExtraCollapseHtml = `<details id="nut-micro-all-collapse" class="nut-collapse nut-micro-all-collapse"${wasMicroOpen ? ' open' : ''}><summary>View all 15 micronutrients (+${otherKeys.length} more)</summary><div class="nut-collapse-body"><div class="nut-micro-extra-grid">${renderMicronutrientValues(activeMicros, otherKeys)}</div></div></details>`;
     } else if (pinnedKeys.length === 0) {
       microBodyHtml = `${trackedNote}<div style="grid-column:1/-1;font-size:12px;color:var(--muted);padding:6px 0">No micronutrients pinned — tap ⚙️ Pin or expand all 15 below.</div>`;
-      microExtraCollapseHtml = `<details id="nut-micro-all-collapse" class="nut-collapse nut-micro-all-collapse"><summary>View all 15 micronutrients</summary><div class="nut-collapse-body"><div class="nut-micro-extra-grid">${renderMicronutrientValues(activeMicros, allMicroKeys)}</div></div></details>`;
+      microExtraCollapseHtml = `<details id="nut-micro-all-collapse" class="nut-collapse nut-micro-all-collapse"${wasMicroOpen ? ' open' : ''}><summary>View all 15 micronutrients</summary><div class="nut-collapse-body"><div class="nut-micro-extra-grid">${renderMicronutrientValues(activeMicros, allMicroKeys)}</div></div></details>`;
     } else {
       microBodyHtml = `${trackedNote}${renderMicronutrientValues(activeMicros, pinnedKeys)}`;
       microExtraCollapseHtml = '';
@@ -1598,12 +1688,26 @@ function renderCalorieTracker() {
         : cuisinePref.startsWith('int')
         ? 'International quick foods'
         : 'Quick food picker';
-      html += `<details id="nut-quick-foods-collapse" class="nut-collapse nut-quick-collapse"><summary>⚡ ${escapeHtml(quickLabel)} (${quickOptions.length}) · Tap to log</summary><div class="nut-collapse-body"><div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button type="button" class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div></div></details>`;
+      html += `<details id="nut-quick-foods-collapse" class="nut-collapse nut-quick-collapse"${wasQuickOpen ? ' open' : ''}><summary>⚡ ${escapeHtml(quickLabel)} (${quickOptions.length}) · Tap to log</summary><div class="nut-collapse-body"><div style="display:flex;flex-wrap:wrap;gap:8px">${quickOptions.map(item => `<button type="button" class="pill-btn" onclick="addQuickFoodEntryFromButton(this)" data-name="${escapeHtml(item.name)}" data-kcal="${item.kcal}" data-protein="${item.protein}" data-carbs="${item.carbs}" data-fat="${item.fat}" data-grams="${item.grams}" data-country="${escapeHtml(item.country || '')}">${escapeHtml(item.name)} · ${item.kcal} cal</button>`).join('')}</div></div></details>`;
     }
     html += `</div>`;
   }
 
   el.innerHTML = html;
+  if (wasQuickOpen) {
+    const freshQuick = document.getElementById('nut-quick-foods-collapse');
+    if (freshQuick) {
+      freshQuick.open = true;
+      if (typeof freshQuick.setAttribute === 'function') freshQuick.setAttribute('open', '');
+    }
+  }
+  if (wasMicroOpen) {
+    const freshMicro = document.getElementById('nut-micro-all-collapse');
+    if (freshMicro) {
+      freshMicro.open = true;
+      if (typeof freshMicro.setAttribute === 'function') freshMicro.setAttribute('open', '');
+    }
+  }
   _syncMealSlotPickerUI();
   if(typeof renderQuickLog === 'function') renderQuickLog();
 }
@@ -1917,6 +2021,21 @@ function renderHVFilters() {
     (prefs.diet === 'halal' ? '<div class="hv-filter-hint">✅ Every Reprix recipe is pork- and alcohol-free.</div>' : '');
 }
 
+let _hvActiveSlotFilter = 'all';
+
+function _normalizeHVSlotFilter(slot) {
+  const key = String(slot || '').trim().toLowerCase();
+  if (key === 'snack' || key === 'snacks') return 'snacks';
+  if (key === 'breakfast' || key === 'lunch' || key === 'dinner') return key;
+  return 'all';
+}
+
+function setHVSlotFilter(slot) {
+  _hvActiveSlotFilter = _normalizeHVSlotFilter(slot);
+  renderHVRecipes();
+  return _hvActiveSlotFilter;
+}
+
 function hvRecipeCardHtml(r, region) {
   const cost = hvCostLabel(r.costBdt, r.costUsd, region);
   const prepLabel = (HV_FILTERS.prep.options.find(([v]) => v === r.prep) || [,''])[1];
@@ -1924,8 +2043,14 @@ function hvRecipeCardHtml(r, region) {
     <div class="meal-card hv-card" id="hv-${r.id}">
       <div class="meal-card-header" onclick="toggleMeal('hv-${r.id}')">
         <div class="meal-icon">${r.emoji}</div>
-        <div class="meal-name">${escapeHtml(r.name)}<div class="hv-card-sub">P ${r.protein}g · ${escapeHtml(prepLabel)}${cost ? ' · ' + cost : ''}</div></div>
-        <div class="meal-cals">${r.kcal} cal</div>
+        <div class="meal-name">
+          ${escapeHtml(r.name)}
+          <div class="hv-card-meta">
+            <span class="cal-macro-pill p hv-pro-badge">P ${escapeHtml(String(r.protein))}g</span>
+            <span class="hv-card-sub">${escapeHtml(prepLabel)}${cost ? ' · ' + escapeHtml(cost) : ''}</span>
+          </div>
+        </div>
+        <div class="meal-cals">${escapeHtml(String(r.kcal))} cal</div>
         <div class="meal-chevron">▼</div>
       </div>
       <div class="meal-card-body">
@@ -1950,14 +2075,39 @@ function renderHVRecipes() {
   if(!el) return;
   const prefs = getNutritionPrefs();
   const list = filterHVRecipes(prefs);
-  el.innerHTML = HV_SLOTS.map(([slot, title]) => {
+  const activeFilter = _normalizeHVSlotFilter(_hvActiveSlotFilter);
+  const slotTabDefs = [
+    { key: 'all', label: '🍽️ All', count: list.length },
+    ...HV_SLOTS.map(([slot, title]) => ({
+      key: slot === 'snack' ? 'snacks' : slot,
+      label: title,
+      count: list.filter(r => r.slot === slot).length,
+    })),
+  ];
+
+  const tabsHtml = `
+    <div id="hv-slot-tabs" class="hv-slot-tabs" role="group" aria-label="Filter recipes by meal slot">
+      ${slotTabDefs.map(tab => {
+        const isActive = activeFilter === tab.key;
+        return `<button type="button" class="hv-slot-tab${isActive ? ' active' : ''}" data-hv-slot="${escapeHtml(tab.key)}" aria-pressed="${isActive ? 'true' : 'false'}" onclick="setHVSlotFilter(this.dataset.hvSlot)"><span>${escapeHtml(tab.label)}</span><span class="hv-slot-count">${escapeHtml(String(tab.count))}</span></button>`;
+      }).join('')}
+    </div>`;
+
+  const visibleSlots = activeFilter === 'all'
+    ? HV_SLOTS
+    : HV_SLOTS.filter(([slot]) => (slot === 'snack' ? 'snacks' : slot) === activeFilter);
+
+  const sectionsHtml = visibleSlots.map(([slot, title]) => {
     const items = list.filter(r => r.slot === slot);
     const range = items.length ? `${items.length} recipe${items.length > 1 ? 's' : ''} · ${Math.min(...items.map(r => r.kcal))}–${Math.max(...items.map(r => r.kcal))} cal` : 'No match';
-    return `<div class="meal-section">
+    const canonicalSlot = slot === 'snack' ? 'snacks' : slot;
+    return `<div class="meal-section" data-hv-section="${escapeHtml(canonicalSlot)}">
       <div class="meal-header"><div class="meal-title">${title}</div><div class="meal-kcal">${range}</div></div>
-      ${items.length ? items.map(r => hvRecipeCardHtml(r, prefs.region)).join('') : '<div class="hv-empty">No recipe matches these filters. Loosen one filter or tap “🤖 Generate Custom High-Volume Meal with AI”.</div>'}
+      ${items.length ? `<div class="hv-recipe-grid">${items.map(r => hvRecipeCardHtml(r, prefs.region)).join('')}</div>` : '<div class="hv-empty">No recipe matches these filters. Loosen one filter or tap “🤖 Generate Custom High-Volume Meal with AI”.</div>'}
     </div>`;
   }).join('');
+
+  el.innerHTML = tabsHtml + sectionsHtml;
   if(typeof renderPlanPreview === 'function') renderPlanPreview();
 }
 
