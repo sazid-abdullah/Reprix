@@ -62,3 +62,87 @@ if (
 ) {
   syncHealthConnect({ force: false });
 }
+
+function _isExerciseDbStatusStale(status) {
+  if (!status || typeof status !== 'object') return true;
+  if (!status.onlineCount || status.onlineCount <= 0) return true;
+  if (!status.syncedAt) return true;
+  const parsed = Date.parse(status.syncedAt);
+  if (!Number.isFinite(parsed)) return true;
+  const ttl = typeof EXERCISE_DB_SYNC_TTL_MS === 'number'
+    ? EXERCISE_DB_SYNC_TTL_MS
+    : 7 * 24 * 60 * 60 * 1000;
+  const ageMs = Date.now() - parsed;
+  return !Number.isFinite(ageMs) || ageMs < 0 || ageMs >= ttl;
+}
+
+async function bootstrapOnlineLibraries() {
+  const isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false;
+
+  const exerciseTask = (async () => {
+    try {
+      if (typeof hydrateExerciseDbFromIDB === 'function') {
+        await hydrateExerciseDbFromIDB();
+      }
+      const status = typeof getExerciseDbStatus === 'function' ? getExerciseDbStatus() : null;
+      const needsSync = !status || status.onlineCount === 0 || _isExerciseDbStatusStale(status);
+      if (isOnline() && needsSync && typeof syncOnlineExerciseDb === 'function') {
+        const res = typeof syncExerciseDbDeduped === 'function'
+          ? await syncExerciseDbDeduped({ force: false })
+          : await syncOnlineExerciseDb({ force: false });
+        if (res && res.ok) {
+          const modal = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+            ? document.getElementById('exercise-library-modal')
+            : null;
+          const modalOpen = Boolean(
+            modal && (
+              (modal.classList && typeof modal.classList.contains === 'function' && modal.classList.contains('open')) ||
+              (modal.style && modal.style.display === 'flex')
+            )
+          );
+          if (modalOpen) {
+            if (typeof refreshExerciseLibraryModal === 'function') {
+              refreshExerciseLibraryModal();
+            } else {
+              if (typeof _exlibRefreshHeader === 'function') _exlibRefreshHeader();
+              if (typeof renderExerciseLibraryList === 'function') renderExerciseLibraryList();
+            }
+          }
+        }
+        return { synced: Boolean(res && res.ok), result: res || null };
+      }
+      return { synced: false, skipped: true };
+    } catch (_) {
+      return { synced: false, error: true };
+    }
+  })();
+
+  const nutritionTask = (async () => {
+    try {
+      if (typeof hydrateNutritionDbFromIDB === 'function') {
+        await hydrateNutritionDbFromIDB();
+      }
+      const nutStatus = typeof getNutritionDbStatus === 'function' ? getNutritionDbStatus() : null;
+      const hasCachedRecipes = Boolean(nutStatus && nutStatus.cachedRecipeCount > 0);
+      if (isOnline() && !hasCachedRecipes && typeof searchMealDbRecipes === 'function') {
+        const res = await searchMealDbRecipes({ category: 'Chicken', halalOnly: true, limit: 12 });
+        return { prewarmed: Boolean(res && res.ok), result: res || null };
+      }
+      return { prewarmed: false, skipped: true };
+    } catch (_) {
+      return { prewarmed: false, error: true };
+    }
+  })();
+
+  const [exercise, nutrition] = await Promise.all([exerciseTask, nutritionTask]);
+  return { exercise, nutrition };
+}
+
+if (
+  typeof document !== 'undefined' &&
+  document.readyState &&
+  typeof fetch === 'function' &&
+  (typeof navigator === 'undefined' || navigator.onLine !== false)
+) {
+  bootstrapOnlineLibraries().catch(() => {});
+}

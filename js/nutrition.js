@@ -1708,9 +1708,109 @@ function _nuiDbStatusText() {
 
 // ── FOOD SEARCH & BARCODE MODAL ──────────────────────────────
 
+const FOOD_SEARCH_ONLINE_DEBOUNCE_MS = 450;
 let _foodSearchResults = new Map();
 let _foodSearchMode = 'log';
 let _foodSearchEscBound = false;
+let _foodSearchDebounceTimer = null;
+let _foodSearchOnlineReqId = 0;
+let _foodSearchLastScheduledQuery = '';
+let _foodSearchLastOnlineQuery = '';
+let _foodSearchLastOnlineCountry = '';
+let _foodSearchLastOnlineItems = null;
+
+function _isFoodSearchModalOpen() {
+  const modal = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+    ? document.getElementById('food-search-modal')
+    : null;
+  if (!modal) return false;
+  return Boolean(
+    (modal.style && modal.style.display === 'flex') ||
+    (modal.classList && typeof modal.classList.contains === 'function' && modal.classList.contains('open'))
+  );
+}
+
+function _cancelPendingFoodSearchOnline({ advanceSeq = true } = {}) {
+  if (_foodSearchDebounceTimer !== null) {
+    clearTimeout(_foodSearchDebounceTimer);
+    _foodSearchDebounceTimer = null;
+  }
+  if (advanceSeq) {
+    _foodSearchOnlineReqId++;
+  }
+}
+
+function _scheduleFoodSearchOnlineLookup(query) {
+  const q = String(query || '').trim();
+  if (q && q.length >= 2 && q === _foodSearchLastScheduledQuery) {
+    return false;
+  }
+
+  _cancelPendingFoodSearchOnline({ advanceSeq: true });
+  _foodSearchLastScheduledQuery = '';
+  _foodSearchLastOnlineQuery = '';
+  _foodSearchLastOnlineCountry = '';
+  _foodSearchLastOnlineItems = null;
+
+  if (!q || q.length < 2) return false;
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!isOnline || typeof fetch !== 'function' || typeof searchOpenFoodFacts !== 'function') return false;
+  if (!_isFoodSearchModalOpen()) return false;
+
+  _foodSearchLastScheduledQuery = q;
+  const reqId = _foodSearchOnlineReqId;
+  _foodSearchDebounceTimer = setTimeout(() => {
+    _foodSearchDebounceTimer = null;
+    _runAutoOpenFoodFactsSearch(q, reqId);
+  }, FOOD_SEARCH_ONLINE_DEBOUNCE_MS);
+  return true;
+}
+
+async function _runAutoOpenFoodFactsSearch(query, reqId) {
+  if (reqId !== _foodSearchOnlineReqId || !_isFoodSearchModalOpen()) return null;
+  const curQuery = (document.getElementById('ndb-food-query')?.value || '').trim();
+  if (curQuery !== query) return null;
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!isOnline || typeof fetch !== 'function' || typeof searchOpenFoodFacts !== 'function') return null;
+
+  const statusEl = document.getElementById('ndb-food-status');
+  if (statusEl) {
+    statusEl.textContent = 'Searching online foods...';
+    statusEl.style.color = 'var(--muted2)';
+  }
+
+  try {
+    const res = await searchOpenFoodFacts(query, { limit: 15 });
+    if (reqId !== _foodSearchOnlineReqId || !_isFoodSearchModalOpen()) return null;
+    const latestQuery = (document.getElementById('ndb-food-query')?.value || '').trim();
+    if (latestQuery !== query) return null;
+
+    _refreshFoodSearchMeta();
+    if (res && res.ok) {
+      const items = Array.isArray(res.items) ? res.items : [];
+      _foodSearchLastOnlineQuery = query;
+      _foodSearchLastOnlineCountry = document.getElementById('ndb-food-country')?.value || '';
+      _foodSearchLastOnlineItems = items;
+      renderFoodSearchResults(items, { appendOnline: true });
+      if (statusEl) {
+        statusEl.textContent = items.length
+          ? `Showing local + ${items.length} Open Food Facts match(es).`
+          : '';
+        statusEl.style.color = items.length ? 'var(--green)' : 'var(--muted2)';
+      }
+      return res;
+    }
+    if (statusEl && statusEl.textContent === 'Searching online foods...') {
+      statusEl.textContent = '';
+    }
+    return res || null;
+  } catch (_) {
+    if (reqId === _foodSearchOnlineReqId && statusEl && statusEl.textContent === 'Searching online foods...') {
+      statusEl.textContent = '';
+    }
+    return null;
+  }
+}
 
 function _refreshFoodSearchMeta() {
   const metaEl = document.getElementById('ndb-food-db-meta');
@@ -1772,6 +1872,12 @@ function openFoodSearchModal(mode = 'log') {
   }
 
   modal.style.display = 'flex';
+  if (modal.classList && typeof modal.classList.add === 'function') modal.classList.add('open');
+  _cancelPendingFoodSearchOnline({ advanceSeq: true });
+  _foodSearchLastScheduledQuery = '';
+  _foodSearchLastOnlineQuery = '';
+  _foodSearchLastOnlineCountry = '';
+  _foodSearchLastOnlineItems = null;
   _refreshFoodSearchMeta();
   const statusEl = document.getElementById('ndb-food-status');
   if (statusEl) {
@@ -1784,10 +1890,9 @@ function openFoodSearchModal(mode = 'log') {
 
   if (typeof hydrateNutritionDbFromIDB === 'function' && typeof getNutritionDbStatus === 'function' && !getNutritionDbStatus().hydrated) {
     hydrateNutritionDbFromIDB().then(() => {
-      const curModal = document.getElementById('food-search-modal');
-      if (curModal && curModal.style.display === 'flex') {
+      if (_isFoodSearchModalOpen()) {
         _refreshFoodSearchMeta();
-        renderFoodSearchResults();
+        renderFoodSearchResults(null, { skipAutoSearch: true });
       }
     }).catch(() => {});
   }
@@ -1800,8 +1905,16 @@ function openFoodSearchModal(mode = 'log') {
 }
 
 function closeFoodSearchModal() {
+  _cancelPendingFoodSearchOnline({ advanceSeq: true });
+  _foodSearchLastScheduledQuery = '';
+  _foodSearchLastOnlineQuery = '';
+  _foodSearchLastOnlineCountry = '';
+  _foodSearchLastOnlineItems = null;
   const modal = document.getElementById('food-search-modal');
-  if (modal) modal.style.display = 'none';
+  if (modal) {
+    modal.style.display = 'none';
+    if (modal.classList && typeof modal.classList.remove === 'function') modal.classList.remove('open');
+  }
   if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
@@ -1810,7 +1923,13 @@ function _getFoodSearchGrams() {
   return (Number.isFinite(raw) && raw > 0) ? raw : 100;
 }
 
-function renderFoodSearchResults(onlineItems = null) {
+function _foodSearchDedupKey(item) {
+  const name = String((item && item.name) || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const brand = String((item && item.brand) || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return name ? `${name}|${brand}` : '';
+}
+
+function renderFoodSearchResults(onlineItems = null, options = {}) {
   const listEl = document.getElementById('ndb-food-results');
   if (!listEl) return;
 
@@ -1818,63 +1937,97 @@ function renderFoodSearchResults(onlineItems = null) {
   const country = document.getElementById('ndb-food-country')?.value || '';
   const grams = _getFoodSearchGrams();
   const factor = grams / 100;
+  const appendOnline = Boolean(options && options.appendOnline);
+  const skipAutoSearch = Boolean(options && options.skipAutoSearch);
 
   const offlineMatches = typeof searchOfflineFoods === 'function'
     ? searchOfflineFoods({ query, country, limit: 30 })
     : [];
 
+  let activeOnlineItems = Array.isArray(onlineItems) ? onlineItems : null;
+  let useAppend = appendOnline;
+  if (
+    !activeOnlineItems &&
+    query &&
+    query === _foodSearchLastOnlineQuery &&
+    country === _foodSearchLastOnlineCountry &&
+    Array.isArray(_foodSearchLastOnlineItems) &&
+    _foodSearchLastOnlineItems.length
+  ) {
+    activeOnlineItems = _foodSearchLastOnlineItems;
+    useAppend = true;
+  }
+
   const merged = [];
   const seenIds = new Set();
+  const seenKeys = new Set();
   const pushUnique = item => {
-    if (!item || !item.id || seenIds.has(item.id)) return;
-    seenIds.add(item.id);
+    if (!item || !item.id) return;
+    const idKey = String(item.id);
+    if (seenIds.has(idKey)) return;
+    const dedupKey = _foodSearchDedupKey(item);
+    if (dedupKey && seenKeys.has(dedupKey)) return;
+    seenIds.add(idKey);
+    if (dedupKey) seenKeys.add(dedupKey);
     merged.push(item);
   };
 
-  if (Array.isArray(onlineItems)) {
-    for (const item of onlineItems) pushUnique(item);
+  if (useAppend) {
+    for (const item of offlineMatches) pushUnique(item);
+    if (Array.isArray(activeOnlineItems)) {
+      for (const item of activeOnlineItems) pushUnique(item);
+    }
+  } else {
+    if (Array.isArray(activeOnlineItems)) {
+      for (const item of activeOnlineItems) pushUnique(item);
+    }
+    for (const item of offlineMatches) pushUnique(item);
   }
-  for (const item of offlineMatches) pushUnique(item);
 
   _foodSearchResults = new Map();
   for (const item of merged) _foodSearchResults.set(String(item.id), item);
 
   if (!merged.length) {
     listEl.innerHTML = '<div class="exlib-empty">No matching foods found locally. Try Search Online or Lookup Barcode.</div>';
-    return;
+  } else {
+    const logBtnCls = _foodSearchMode === 'log' ? 'btn-primary' : 'btn-ghost';
+    const builderBtnCls = _foodSearchMode === 'ingredient' ? 'btn-primary' : 'btn-ghost';
+
+    listEl.innerHTML = merged.map(item => {
+      const kcal = Math.round((item.kcal || 0) * factor);
+      const p = _nuiRound1((item.protein || 0) * factor);
+      const c = _nuiRound1((item.carbs || 0) * factor);
+      const f = _nuiRound1((item.fat || 0) * factor);
+      const countryCode = item.country === 'BD' ? 'BD' : 'INT';
+      const sourceLabel = item.source === 'offline' ? 'Offline' : 'Open Food Facts';
+      const brandText = item.brand ? ` · ${escapeHtml(item.brand)}` : '';
+      const safeId = escapeHtml(String(item.id));
+      return `
+        <div class="ndb-food-row">
+          <div class="ndb-food-main">
+            <div class="ndb-food-title">${escapeHtml(item.name)}<span class="ndb-food-brand">${brandText}</span></div>
+            <div class="ndb-food-meta">
+              <span class="ndb-pill">${escapeHtml(countryCode)}</span>
+              <span class="ndb-pill">${escapeHtml(sourceLabel)}</span>
+              <span>${_nuiRound1(grams)}g · <strong>${kcal} kcal</strong> · P ${p}g · C ${c}g · F ${f}g</span>
+            </div>
+          </div>
+          <div class="ndb-actions">
+            <button type="button" class="${logBtnCls}" data-food-id="${safeId}" onclick="logFoodFromSearch(this.dataset.foodId)">+ Log</button>
+            <button type="button" class="${builderBtnCls}" data-food-id="${safeId}" onclick="addFoodFromSearchToBuilder(this.dataset.foodId)">+ Builder</button>
+          </div>
+        </div>`;
+    }).join('');
   }
 
-  const logBtnCls = _foodSearchMode === 'log' ? 'btn-primary' : 'btn-ghost';
-  const builderBtnCls = _foodSearchMode === 'ingredient' ? 'btn-primary' : 'btn-ghost';
-
-  listEl.innerHTML = merged.map(item => {
-    const kcal = Math.round((item.kcal || 0) * factor);
-    const p = _nuiRound1((item.protein || 0) * factor);
-    const c = _nuiRound1((item.carbs || 0) * factor);
-    const f = _nuiRound1((item.fat || 0) * factor);
-    const countryCode = item.country === 'BD' ? 'BD' : 'INT';
-    const sourceLabel = item.source === 'offline' ? 'Offline' : 'Open Food Facts';
-    const brandText = item.brand ? ` · ${escapeHtml(item.brand)}` : '';
-    const safeId = escapeHtml(String(item.id));
-    return `
-      <div class="ndb-food-row">
-        <div class="ndb-food-main">
-          <div class="ndb-food-title">${escapeHtml(item.name)}<span class="ndb-food-brand">${brandText}</span></div>
-          <div class="ndb-food-meta">
-            <span class="ndb-pill">${escapeHtml(countryCode)}</span>
-            <span class="ndb-pill">${escapeHtml(sourceLabel)}</span>
-            <span>${_nuiRound1(grams)}g · <strong>${kcal} kcal</strong> · P ${p}g · C ${c}g · F ${f}g</span>
-          </div>
-        </div>
-        <div class="ndb-actions">
-          <button type="button" class="${logBtnCls}" data-food-id="${safeId}" onclick="logFoodFromSearch(this.dataset.foodId)">+ Log</button>
-          <button type="button" class="${builderBtnCls}" data-food-id="${safeId}" onclick="addFoodFromSearchToBuilder(this.dataset.foodId)">+ Builder</button>
-        </div>
-      </div>`;
-  }).join('');
+  if (onlineItems === null && !skipAutoSearch) {
+    _scheduleFoodSearchOnlineLookup(query);
+  }
 }
 
 async function runOpenFoodFactsSearch() {
+  _cancelPendingFoodSearchOnline({ advanceSeq: true });
+  const reqId = _foodSearchOnlineReqId;
   const query = (document.getElementById('ndb-food-query')?.value || '').trim();
   const statusEl = document.getElementById('ndb-food-status');
   const btn = document.getElementById('ndb-off-search-btn');
@@ -1894,6 +2047,7 @@ async function runOpenFoodFactsSearch() {
     return { ok: false, items: [], fromCache: false, error: 'Provider unavailable' };
   }
 
+  _foodSearchLastScheduledQuery = query;
   if (btn) btn.disabled = true;
   if (statusEl) {
     statusEl.textContent = 'Searching Open Food Facts...';
@@ -1902,15 +2056,22 @@ async function runOpenFoodFactsSearch() {
 
   try {
     const res = await searchOpenFoodFacts(query, { limit: 15 });
+    if (reqId !== _foodSearchOnlineReqId) {
+      return res || { ok: false, items: [], fromCache: false, error: 'Superseded' };
+    }
     _refreshFoodSearchMeta();
     if (res && res.ok) {
+      const items = Array.isArray(res.items) ? res.items : [];
+      _foodSearchLastOnlineQuery = query;
+      _foodSearchLastOnlineCountry = document.getElementById('ndb-food-country')?.value || '';
+      _foodSearchLastOnlineItems = items;
       if (statusEl) {
-        statusEl.textContent = res.items.length
-          ? `Found ${res.items.length} Open Food Facts match(es), cached for offline use.`
+        statusEl.textContent = items.length
+          ? `Found ${items.length} Open Food Facts match(es), cached for offline use.`
           : 'No Open Food Facts matches found — showing local database results.';
-        statusEl.style.color = res.items.length ? 'var(--green)' : 'var(--muted2)';
+        statusEl.style.color = items.length ? 'var(--green)' : 'var(--muted2)';
       }
-      renderFoodSearchResults(res.items);
+      renderFoodSearchResults(items);
       return res;
     }
     const errText = (res && res.error) ? res.error : 'Network unavailable';
@@ -1918,15 +2079,18 @@ async function runOpenFoodFactsSearch() {
       statusEl.textContent = `Offline/network fallback (${errText}) — showing local & cached foods.`;
       statusEl.style.color = 'var(--orange)';
     }
-    renderFoodSearchResults(res && Array.isArray(res.items) ? res.items : null);
+    renderFoodSearchResults(res && Array.isArray(res.items) ? res.items : null, { skipAutoSearch: true });
     return res || { ok: false, items: [], fromCache: true, error: errText };
   } catch (err) {
     const msg = err && err.message ? String(err.message) : 'Search failed';
+    if (reqId !== _foodSearchOnlineReqId) {
+      return { ok: false, items: [], fromCache: true, error: msg };
+    }
     if (statusEl) {
       statusEl.textContent = `Offline/network fallback (${msg}) — showing local & cached foods.`;
       statusEl.style.color = 'var(--orange)';
     }
-    renderFoodSearchResults();
+    renderFoodSearchResults(null, { skipAutoSearch: true });
     return { ok: false, items: [], fromCache: true, error: msg };
   } finally {
     if (btn) btn.disabled = false;
@@ -1934,6 +2098,7 @@ async function runOpenFoodFactsSearch() {
 }
 
 async function runBarcodeLookup() {
+  _cancelPendingFoodSearchOnline({ advanceSeq: true });
   const barcode = (document.getElementById('ndb-barcode-input')?.value || '').trim();
   const statusEl = document.getElementById('ndb-food-status');
   const btn = document.getElementById('ndb-barcode-btn');
@@ -2084,6 +2249,8 @@ let _mealDbActiveRecipe = null;
 let _mealDbDetailSeq = 0;
 let _mealDbAiEvalSeq = 0;
 let _mealDbMakeoverSeq = 0;
+let _mealDbSearchReqId = 0;
+let _mealDbRenderedCount = 0;
 let _ndbEscBound = false;
 let _mealDbDraftState = { swaps: {}, excluded: new Set(), makeover: null, aiOverride: null };
 
@@ -2186,6 +2353,73 @@ function _getCachedMealDbList() {
   return [];
 }
 
+function _isMealDbExplorerModalOpen() {
+  const modal = (typeof document !== 'undefined' && typeof document.getElementById === 'function')
+    ? document.getElementById('mealdb-explorer-modal')
+    : null;
+  if (!modal) return false;
+  return Boolean(
+    (modal.style && modal.style.display === 'flex') ||
+    (modal.classList && typeof modal.classList.contains === 'function' && modal.classList.contains('open'))
+  );
+}
+
+async function _loadInitialMealDbDiscovery() {
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!isOnline || typeof fetch !== 'function' || typeof searchMealDbRecipes !== 'function') return null;
+
+  const halalOnly = _isMealDbHalalOnly();
+  const reqId = ++_mealDbSearchReqId;
+  const statusEl = document.getElementById('ndb-recipe-status');
+  if (statusEl) {
+    statusEl.textContent = halalOnly
+      ? 'Loading starter Halal recipes...'
+      : 'Loading starter recipes...';
+    statusEl.style.color = 'var(--muted2)';
+  }
+
+  try {
+    const res = await searchMealDbRecipes({ category: 'Chicken', halalOnly });
+    if (reqId !== _mealDbSearchReqId || !_isMealDbExplorerModalOpen()) return null;
+    _refreshMealDbMeta();
+    const items = (res && Array.isArray(res.items)) ? res.items : [];
+    if (res && res.ok && items.length) {
+      renderMealDbResults(items);
+      if (statusEl) {
+        statusEl.textContent = `Showing ${items.length} ${halalOnly ? 'Halal ' : ''}starter recipe(s). Search by name, ingredient, or category for more.`;
+        statusEl.style.color = 'var(--muted2)';
+      }
+      return res;
+    }
+    const cached = _getCachedMealDbList();
+    if (cached.length) {
+      renderMealDbResults(cached);
+      if (statusEl) {
+        statusEl.textContent = `Showing ${cached.length} cached offline recipe(s). Search to discover more.`;
+        statusEl.style.color = 'var(--muted2)';
+      }
+    } else if (statusEl) {
+      statusEl.textContent = 'Search TheMealDB by recipe name, ingredient, or category.';
+      statusEl.style.color = 'var(--muted2)';
+    }
+    return res || { ok: false, items: cached, fromCache: true };
+  } catch (_) {
+    if (reqId !== _mealDbSearchReqId || !_isMealDbExplorerModalOpen()) return null;
+    const cached = _getCachedMealDbList();
+    if (cached.length) {
+      renderMealDbResults(cached);
+      if (statusEl) {
+        statusEl.textContent = `Showing ${cached.length} cached offline recipe(s). Search to discover more.`;
+        statusEl.style.color = 'var(--muted2)';
+      }
+    } else if (statusEl) {
+      statusEl.textContent = 'Search TheMealDB by recipe name, ingredient, or category.';
+      statusEl.style.color = 'var(--muted2)';
+    }
+    return { ok: false, items: cached, fromCache: true };
+  }
+}
+
 function openMealDbExplorerModal() {
   let modal = document.getElementById('mealdb-explorer-modal');
   if (!modal) {
@@ -2228,28 +2462,40 @@ function openMealDbExplorerModal() {
 
   _bindMealDbEscapeOnce();
   modal.style.display = 'flex';
+  if (modal.classList && typeof modal.classList.add === 'function') modal.classList.add('open');
   _refreshMealDbMeta();
 
   const cached = _getCachedMealDbList();
   const statusEl = document.getElementById('ndb-recipe-status');
+  const gridEl = document.getElementById('ndb-recipe-results');
+  const hasDisplayedResults = Boolean(
+    _mealDbRenderedCount > 0 &&
+    gridEl &&
+    String(gridEl.innerHTML || '').includes('ndb-recipe-card')
+  );
+
   if (cached.length) {
     if (statusEl) {
       statusEl.textContent = `Showing ${cached.length} cached offline recipe(s). Search to discover more.`;
       statusEl.style.color = 'var(--muted2)';
     }
     renderMealDbResults(cached);
-  } else {
+  } else if (!hasDisplayedResults) {
     if (statusEl) {
       statusEl.textContent = 'Search TheMealDB by recipe name, ingredient, or category.';
       statusEl.style.color = 'var(--muted2)';
     }
     renderMealDbResults([]);
+    const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (isOnline && typeof fetch === 'function' && typeof searchMealDbRecipes === 'function') {
+      _loadInitialMealDbDiscovery().catch(() => {});
+    }
   }
 
   if (typeof hydrateNutritionDbFromIDB === 'function' && typeof getNutritionDbStatus === 'function' && !getNutritionDbStatus().hydrated) {
     hydrateNutritionDbFromIDB().then(() => {
       _refreshMealDbMeta();
-      if (_mealDbItems.size === 0) {
+      if (_mealDbItems.size === 0 && _mealDbRenderedCount === 0) {
         const hydratedCached = _getCachedMealDbList();
         if (hydratedCached.length) renderMealDbResults(hydratedCached);
       }
@@ -2264,8 +2510,12 @@ function openMealDbExplorerModal() {
 }
 
 function closeMealDbExplorerModal() {
+  _mealDbSearchReqId++;
   const modal = document.getElementById('mealdb-explorer-modal');
-  if (modal) modal.style.display = 'none';
+  if (modal) {
+    modal.style.display = 'none';
+    if (modal.classList && typeof modal.classList.remove === 'function') modal.classList.remove('open');
+  }
   if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
@@ -2296,6 +2546,7 @@ function _applyMealDbDetailHalalGuard(recipe) {
 }
 
 async function runMealDbRecipeSearch() {
+  const reqId = ++_mealDbSearchReqId;
   const query = (document.getElementById('ndb-recipe-query')?.value || '').trim();
   const mode = document.getElementById('ndb-recipe-mode')?.value || 'name';
   const halalOnly = _isMealDbHalalOnly();
@@ -2323,6 +2574,9 @@ async function runMealDbRecipeSearch() {
 
   try {
     const res = await searchMealDbRecipes(params);
+    if (reqId !== _mealDbSearchReqId) {
+      return res || { ok: false, items: [], fromCache: false, error: 'Superseded' };
+    }
     _refreshMealDbMeta();
     const items = (res && Array.isArray(res.items)) ? res.items : [];
     renderMealDbResults(items);
@@ -2345,6 +2599,9 @@ async function runMealDbRecipeSearch() {
     return res || { ok: false, items, fromCache: true, error: errText };
   } catch (err) {
     const msg = err && err.message ? String(err.message) : 'Search failed';
+    if (reqId !== _mealDbSearchReqId) {
+      return { ok: false, items: [], fromCache: true, error: msg };
+    }
     const cached = _getCachedMealDbList();
     renderMealDbResults(cached);
     if (statusEl) {
@@ -2362,8 +2619,15 @@ function renderMealDbResults(items) {
   if (!gridEl) return;
 
   const list = Array.isArray(items) ? items : [];
+  _mealDbRenderedCount = list.length;
   for (const item of list) {
-    if (item && item.idMeal) _mealDbItems.set(String(item.idMeal), item);
+    if (item && item.idMeal) {
+      const idKey = String(item.idMeal);
+      const existing = _mealDbItems.get(idKey);
+      if (!existing || existing.stub || !item.stub) {
+        _mealDbItems.set(idKey, item);
+      }
+    }
   }
 
   if (!list.length) {

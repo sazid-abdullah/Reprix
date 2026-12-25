@@ -922,15 +922,38 @@ try {
     </div>
 
     <!-- Body Recomp Goals -->
-    <div class="settings-section">
+    <div class="settings-section" id="s-goals">
       <div class="settings-section-title">🎯 Body Recomposition Goals</div>
       <div class="settings-card">
         <label class="settings-label" style="margin-bottom:10px">Goal Type</label>
         <div class="goal-radio-group" id="goal-type-group">
-          <div class="goal-radio" data-val="cut" onclick="selectGoal('cut')">🔥 Cut<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Lose fat</span></div>
-          <div class="goal-radio" data-val="recomp" onclick="selectGoal('recomp')">⚖️ Recomp<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build &amp; lose</span></div>
-          <div class="goal-radio" data-val="bulk" onclick="selectGoal('bulk')">💪 Bulk<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build muscle</span></div>
+          <div class="goal-radio" data-val="cut" onclick="selectGoal('cut', { fromUser: true })">🔥 Cut<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Lose fat</span></div>
+          <div class="goal-radio" data-val="recomp" onclick="selectGoal('recomp', { fromUser: true })">⚖️ Recomp<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build &amp; lose</span></div>
+          <div class="goal-radio" data-val="bulk" onclick="selectGoal('bulk', { fromUser: true })">💪 Bulk<br><span style="font-size:10px;font-weight:400;color:var(--muted)">Build muscle</span></div>
         </div>
+        <div class="pref-rows recomp-pref-rows">
+          <label class="pref-row" for="s-auto-recomp">
+            <span class="pref-row-text">
+              <span class="pref-row-title">Auto-Calculate Recomp Targets</span>
+              <span class="pref-row-sub">Recalculates calories, macros &amp; water automatically from your profile, weight, and body fat %</span>
+            </span>
+            <span class="pref-switch">
+              <input type="checkbox" id="s-auto-recomp" onchange="toggleAutoRecomp(this.checked)">
+              <span class="pref-switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <label class="pref-row" for="s-recomp-cycling">
+            <span class="pref-row-text">
+              <span class="pref-row-title">Training / Rest Day Cycling</span>
+              <span class="pref-row-sub">Higher carbs on scheduled training days, lighter on rest days</span>
+            </span>
+            <span class="pref-switch">
+              <input type="checkbox" id="s-recomp-cycling" onchange="toggleRecompCycling(this.checked)">
+              <span class="pref-switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+        </div>
+        <div id="recomp-meta-line" class="recomp-meta-line"></div>
         <div class="settings-row">
           <div><label class="settings-label">Target Weight (kg)</label><input type="number" class="settings-input" id="s-target-weight" placeholder="68" step="0.5" min="30" max="300"></div>
           <div><label class="settings-label">Target Body Fat %</label><input type="number" class="settings-input" id="s-target-bf" placeholder="15" step="0.5" min="3" max="50"></div>
@@ -939,13 +962,20 @@ try {
           <div><label class="settings-label">Cuisine Preference</label><select class="settings-select" id="s-cuisine">
             <option value="both">Both (International + BD)</option><option value="international">International</option><option value="bangladeshi">Bangladeshi 🇧🇩</option>
           </select></div>
-          <div><label class="settings-label">Daily Calorie Target</label><input type="number" class="settings-input" id="s-cal-target" placeholder="Auto (from AI)" step="50" min="800" max="5000"></div>
+          <div><label class="settings-label">Daily Calorie Target</label><input type="number" class="settings-input" id="s-cal-target" placeholder="Auto (from AI)" step="50" min="800" max="6000"></div>
           <div><label class="settings-label">Protein Target (g)</label><input type="number" class="settings-input" id="s-protein-target" placeholder="Auto: 1.6g/kg" step="1" min="20" max="400"></div>
-          <div><label class="settings-label">Carb Target (g)</label><input type="number" class="settings-input" id="s-carb-target" placeholder="Optional" step="1" min="20" max="800"></div>
+          <div><label class="settings-label">Carb Target (g)</label><input type="number" class="settings-input" id="s-carb-target" placeholder="Optional" step="1" min="20" max="900"></div>
           <div><label class="settings-label">Fat Target (g)</label><input type="number" class="settings-input" id="s-fat-target" placeholder="Optional" step="1" min="15" max="300"></div>
           <div><label class="settings-label">Water Target (ml)</label><input type="number" class="settings-input" id="s-water-target" placeholder="3000" step="100" min="500" max="8000"></div>
         </div>
-        <button class="btn-red" onclick="saveGoalSettings()" style="margin-top:8px;max-width:200px">💾 Save Goals</button>
+        <div class="recomp-actions">
+          <button type="button" class="btn-secondary" id="btn-auto-recomp" onclick="runAutoRecompCalculation({ apply: true })">⚡ Auto-Calculate</button>
+          <button type="button" class="btn-ghost" id="btn-ai-recomp" onclick="runAIRecompOptimizer()">✨ AI Optimize</button>
+          <button type="button" class="btn-red" onclick="saveGoalSettings()">💾 Save Goals</button>
+        </div>
+        <div id="goals-status" class="pref-status" aria-live="polite"></div>
+        <div id="recomp-ai-status" class="pref-status" aria-live="polite"></div>
+        <div id="ai-recomp-preview" class="recomp-ai-preview" hidden></div>
       </div>
     </div>
 

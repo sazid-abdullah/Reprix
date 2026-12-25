@@ -2555,6 +2555,147 @@ function _attachMealPlanButtons(msgEl, planData) {
   return true;
 }
 
+function _parseAIGoalNumber(raw) {
+  if(raw === null || raw === undefined || typeof raw === 'boolean') return null;
+  if(typeof parseGoalNumeric === 'function') {
+    const parsed = parseGoalNumeric(raw);
+    if(typeof parsed === 'number' && Number.isFinite(parsed) && parsed > 0) return parsed;
+    if(typeof raw !== 'string') return null;
+  }
+  if(typeof raw === 'number') return (Number.isFinite(raw) && raw > 0) ? raw : null;
+  if(typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/,/g, '');
+  if(!cleaned || cleaned.startsWith('-')) return null;
+  const m = cleaned.match(/^(?:[~≈]\s*)?(\d+(?:\.\d+)?)(?:\s*(?:k?cal|calories?|grams?|g|ml|kg|kgs?|lbs?|lb|%)(?:\s*\/\s*day|\s+per\s+day|\s+(?:protein|carbs?|fat|fats|water))?\.?)?$/i);
+  if(!m) return null;
+  const n = Number(m[1]);
+  return (Number.isFinite(n) && n > 0) ? n : null;
+}
+
+function _parseAIWaterNumber(raw) {
+  if(typeof raw === 'string') {
+    const cleaned = raw.trim().replace(/,/g, '');
+    if(!cleaned || cleaned.startsWith('-')) return null;
+    const literMatch = cleaned.match(/^(?:[~≈]\s*)?(\d+(?:\.\d+)?)\s*(?:l|liters?|litres?)(?:\s*\/\s*day|\s+per\s+day)?\.?$/i);
+    if(literMatch) {
+      const liters = Number(literMatch[1]);
+      return (Number.isFinite(liters) && liters > 0) ? liters * 1000 : null;
+    }
+  }
+  return _parseAIGoalNumber(raw);
+}
+
+function _parseFitdashMarkerJSON(rawBlock) {
+  if(typeof rawBlock !== 'string') return null;
+  const trimmed = rawBlock.trim();
+  if(!trimmed) return null;
+  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fence ? fence[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch(_) {
+    if(typeof parseAIFormGuideJSON === 'function') {
+      return parseAIFormGuideJSON(candidate);
+    }
+    return null;
+  }
+}
+
+const _AI_GOAL_NUMERIC_SPECS = [
+  { key: 'calTarget',         aliases: ['calTarget', 'calories', 'kcal', 'dailyCalories', 'dailyCal'], min: 800,  max: 6000, decimals: 0 },
+  { key: 'proteinTarget',     aliases: ['proteinTarget', 'protein', 'proteinG'],                       min: 20,   max: 400,  decimals: 0 },
+  { key: 'carbTarget',        aliases: ['carbTarget', 'carbs', 'carbohydrates', 'carbsG'],             min: 20,   max: 800,  decimals: 0 },
+  { key: 'fatTarget',         aliases: ['fatTarget', 'fat', 'fats', 'fatG'],                           min: 15,   max: 300,  decimals: 0 },
+  { key: 'waterTarget',       aliases: ['waterTarget', 'water', 'waterMl', 'water_ml'],                min: 500,  max: 8000, decimals: 0, isWater: true },
+  { key: 'targetWeight',      aliases: ['targetWeight', 'goalWeight'],                                 min: 30,   max: 300,  decimals: 1 },
+  { key: 'targetBF',          aliases: ['targetBF', 'targetBodyFat', 'goalBF'],                        min: 3,    max: 50,   decimals: 1 },
+  { key: 'trainingCalTarget', aliases: ['trainingCalTarget', 'trainingCalories', 'trainingDayCalories'], min: 800, max: 6000, decimals: 0 },
+  { key: 'restCalTarget',     aliases: ['restCalTarget', 'restCalories', 'restDayCalories'],           min: 800,  max: 6000, decimals: 0 },
+];
+
+function _normalizeAIGoalPatch(requested) {
+  const patch = {};
+  if(!requested || typeof requested !== 'object' || Array.isArray(requested)) return patch;
+
+  for(const spec of _AI_GOAL_NUMERIC_SPECS) {
+    let rawVal;
+    for(const alias of spec.aliases) {
+      if(Object.prototype.hasOwnProperty.call(requested, alias) && requested[alias] !== undefined && requested[alias] !== null && requested[alias] !== '') {
+        rawVal = requested[alias];
+        break;
+      }
+    }
+    if(rawVal === undefined) continue;
+    const parsed = spec.isWater ? _parseAIWaterNumber(rawVal) : _parseAIGoalNumber(rawVal);
+    if(parsed === null) continue;
+    const clamped = Math.min(spec.max, Math.max(spec.min, parsed));
+    patch[spec.key] = spec.decimals > 0
+      ? Math.round(clamped * Math.pow(10, spec.decimals)) / Math.pow(10, spec.decimals)
+      : Math.round(clamped);
+  }
+
+  const rawGoal = requested.goalType !== undefined ? requested.goalType : requested.goal;
+  if(typeof rawGoal === 'string') {
+    const cleanGoal = rawGoal.trim().toLowerCase();
+    if(['cut', 'recomp', 'bulk'].includes(cleanGoal)) {
+      patch.goalType = cleanGoal;
+    }
+  }
+
+  return patch;
+}
+
+function _applyAIGoalPatch(patch, opts = {}) {
+  const normalized = _normalizeAIGoalPatch(patch);
+  const keys = Object.keys(normalized);
+  if(!keys.length) {
+    return { ok: false, updatedFields: [], goals: (typeof userGoals === 'object' && userGoals) ? userGoals : {} };
+  }
+
+  if(typeof applyGoalUpdates === 'function') {
+    const res = applyGoalUpdates(normalized, opts);
+    if(res && typeof res === 'object') return res;
+    return { ok: false, updatedFields: [], goals: (typeof userGoals === 'object' && userGoals) ? userGoals : {} };
+  }
+
+  if(typeof userGoals !== 'object' || !userGoals) userGoals = {};
+  const updatedFields = [];
+  for(const key of keys) {
+    userGoals[key] = normalized[key];
+    updatedFields.push(key);
+  }
+  if(normalized.goalType) userGoals._selectedGoal = normalized.goalType;
+
+  if(typeof save === 'function') save('fitdash_goals', userGoals);
+
+  const inputMap = {
+    calTarget: 's-cal-target',
+    proteinTarget: 's-protein-target',
+    carbTarget: 's-carb-target',
+    fatTarget: 's-fat-target',
+    waterTarget: 's-water-target',
+    targetWeight: 's-target-weight',
+    targetBF: 's-target-bf',
+  };
+  for(const [field, elId] of Object.entries(inputMap)) {
+    if(Object.prototype.hasOwnProperty.call(normalized, field)) {
+      const el = document.getElementById(elId);
+      if(el) el.value = normalized[field];
+    }
+  }
+
+  if(typeof renderSettings === 'function') renderSettings();
+  if(typeof selectGoal === 'function' && userGoals.goalType) selectGoal(userGoals.goalType);
+  if(typeof renderCalorieTracker === 'function') renderCalorieTracker();
+  if(typeof renderNutritionSummary === 'function') renderNutritionSummary();
+  if(typeof renderDashboardNutritionSummary === 'function') renderDashboardNutritionSummary();
+  if(typeof renderWater === 'function') renderWater();
+  if(typeof renderDashboard === 'function') renderDashboard();
+  if(typeof notifyAppContextChange === 'function') notifyAppContextChange();
+
+  return { ok: updatedFields.length > 0, updatedFields, goals: userGoals };
+}
+
 function attachAIActions(msgEl, content) {
   if(!msgEl || !content || typeof content !== 'string') return;
 
@@ -2591,21 +2732,24 @@ function attachAIActions(msgEl, content) {
   }
 
   // Check for calorie target
-  const calMatch = content.match(/\|\|\|FITDASH_CAL\|\|\|([\s\S]*?)\|\|\|END_CAL\|\|\|/);
+  const calMatch = content.match(/\|\|\|FITDASH_CAL(?:\|\|\||\s+)([\s\S]*?)(?:\|\|\|)?END_CAL\|\|\|/);
   if(calMatch) {
     try {
-      const calData = JSON.parse(calMatch[1]);
-      const rawCal = calData && calData.value;
-      const calVal = (rawCal !== null && rawCal !== undefined && rawCal !== '' && typeof rawCal !== 'boolean') ? Number(rawCal) : NaN;
-      if(Number.isFinite(calVal) && calVal > 0 && calVal <= 20000) {
+      const calData = _parseFitdashMarkerJSON(calMatch[1]);
+      const rawCal = (calData && typeof calData === 'object' && !Array.isArray(calData))
+        ? (calData.value ?? calData.calTarget ?? calData.calories ?? calData.kcal)
+        : null;
+      const calVal = _parseAIGoalNumber(rawCal);
+      if(calVal !== null && calVal >= 800 && calVal <= 6000) {
         const cleanCal = Math.round(calVal);
         attachAIActionButton(msgEl, `✅ Set target to ${cleanCal} cal`, btn => {
-          userGoals.calTarget = cleanCal;
-          save('fitdash_goals', userGoals);
-          if(document.getElementById('s-cal-target')) document.getElementById('s-cal-target').value = cleanCal;
-          btn.textContent = '✓ Applied!';
-          btn.disabled = true;
-          renderCalorieTracker();
+          const res = _applyAIGoalPatch({ calTarget: cleanCal }, { source: 'ai-chat' });
+          if(res && Array.isArray(res.updatedFields) && res.updatedFields.length > 0) {
+            btn.textContent = '✓ Applied!';
+            btn.disabled = true;
+          } else {
+            btn.textContent = '⚠ Could not apply target';
+          }
         }, 'cal-target');
       }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse calorie data:', e); }
@@ -2651,21 +2795,23 @@ function attachAIActions(msgEl, content) {
     }
   }
 
-  const goalsMatch = content.match(/\|\|\|FITDASH_GOALS\|\|\|([\s\S]*?)\|\|\|END_GOALS\|\|\|/);
+  const goalsMatch = content.match(/\|\|\|FITDASH_GOALS(?:\|\|\||\s+)([\s\S]*?)(?:\|\|\|)?END_GOALS\|\|\|/);
   if(goalsMatch) {
     try {
-      const requested = JSON.parse(goalsMatch[1]);
+      const requested = _parseFitdashMarkerJSON(goalsMatch[1]);
       if(requested && typeof requested === 'object' && !Array.isArray(requested)) {
-        attachAIActionButton(msgEl, '✅ Apply goal changes', btn => {
-          ['calTarget','proteinTarget','carbTarget','fatTarget','waterTarget'].forEach(key => {
-            const raw = requested[key];
-            if(raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return;
-            const n = Number(raw);
-            if(Number.isFinite(n) && n > 0) userGoals[key] = n;
-          });
-          if(['cut','recomp','bulk'].includes(requested.goalType)) userGoals.goalType = requested.goalType;
-          save('fitdash_goals', userGoals); btn.textContent = '✓ Goals applied'; btn.disabled = true; renderCalorieTracker();
-        }, 'goals');
+        const normalizedGoals = _normalizeAIGoalPatch(requested);
+        if(Object.keys(normalizedGoals).length > 0) {
+          attachAIActionButton(msgEl, '✅ Apply goal changes', btn => {
+            const res = _applyAIGoalPatch(normalizedGoals, { source: 'ai-chat' });
+            if(res && Array.isArray(res.updatedFields) && res.updatedFields.length > 0) {
+              btn.textContent = '✓ Goals applied';
+              btn.disabled = true;
+            } else {
+              btn.textContent = '⚠ No valid goal values';
+            }
+          }, 'goals');
+        }
       }
     } catch(e) { if(FITDASH_DEBUG) console.warn('Failed to parse goal data:', e); }
   }
@@ -3891,6 +4037,618 @@ function clearAIPlan() {
   save('fitdash_ai_plan', null);
   switchPlan('hv');
   renderAIPlan();
+}
+
+// ══ AI BODY RECOMPOSITION STRATEGIST ══════════════════════════
+let _aiRecompBusy = false;
+
+function _navigateToAISettings() {
+  if(typeof openAISettings === 'function') {
+    openAISettings();
+    return;
+  }
+  if(typeof showSettingsTab === 'function') {
+    showSettingsTab('ai');
+    return;
+  }
+  if(typeof openSettingsTab === 'function') {
+    openSettingsTab('integrations', { anchor: 's-ai' });
+    return;
+  }
+  if(typeof showPage === 'function') showPage('settings');
+  const aiSection = document.getElementById('s-ai') || document.getElementById('s-ai-provider');
+  if(aiSection && typeof aiSection.scrollIntoView === 'function') {
+    aiSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+function _formatRecompGoalLabel(goalType) {
+  const map = { cut: '🔥 Cut', recomp: '⚖️ Recomp', bulk: '💪 Bulk' };
+  const key = String(goalType || '').trim().toLowerCase();
+  return map[key] || '⚖️ Recomp';
+}
+
+function _collectAIRecompContext() {
+  const todayStr = (typeof getLocalDateStr === 'function')
+    ? getLocalDateStr()
+    : (() => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      })();
+
+  const parseDate = s => {
+    if(!s || typeof s !== 'string') return null;
+    if(typeof parseLocalDate === 'function') {
+      const d = parseLocalDate(s);
+      return (d instanceof Date && !Number.isNaN(d.getTime())) ? d : null;
+    }
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s.trim());
+    if(!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  };
+  const todayDate = parseDate(todayStr) || new Date();
+
+  let signals = null;
+  if(typeof _swarmCollectLiveSignals === 'function') {
+    try { signals = _swarmCollectLiveSignals(); } catch(_) { signals = null; }
+  }
+
+  const profile = (signals && signals.profile)
+    || ((typeof userProfile !== 'undefined' && userProfile && typeof userProfile === 'object') ? userProfile : {});
+  const goals = (signals && signals.goals)
+    || ((typeof userGoals !== 'undefined' && userGoals && typeof userGoals === 'object') ? userGoals : {});
+
+  const rawWeights = (typeof weights !== 'undefined' && Array.isArray(weights))
+    ? weights.filter(w => w && Number.isFinite(Number(w.val)) && Number(w.val) > 0)
+    : [];
+  const sortedWeights = [...rawWeights].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const latestWeightEntry = sortedWeights.length ? sortedWeights[sortedWeights.length - 1] : (signals && signals.latestWeight) || null;
+  const latestWeightKg = latestWeightEntry
+    ? Number(latestWeightEntry.val)
+    : (Number.isFinite(Number(profile.weight)) && Number(profile.weight) > 0 ? Number(profile.weight) : null);
+
+  const weights14d = sortedWeights.filter(w => {
+    const d = parseDate(String(w.date || ''));
+    if(!d) return false;
+    const diffDays = Math.round((todayDate.getTime() - d.getTime()) / 86400000);
+    return diffDays >= 0 && diffDays <= 14;
+  });
+  let weightDelta14d = null;
+  if(weights14d.length >= 2) {
+    weightDelta14d = Math.round((Number(weights14d[weights14d.length - 1].val) - Number(weights14d[0].val)) * 100) / 100;
+  }
+
+  const rawBC = (typeof bodyComp !== 'undefined' && Array.isArray(bodyComp))
+    ? bodyComp.filter(b => b && b.bf != null && Number.isFinite(Number(b.bf)) && Number(b.bf) > 0)
+    : [];
+  const sortedBC = [...rawBC].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  const latestBC = sortedBC.length ? sortedBC[sortedBC.length - 1] : (signals && signals.latestBC) || null;
+
+  const sessionList = (typeof sessions !== 'undefined' && Array.isArray(sessions))
+    ? sessions.filter(s => s && typeof s === 'object')
+    : [];
+  const sessionsLast7d = sessionList.filter(s => {
+    const d = parseDate(String(s.date || ''));
+    if(!d) return false;
+    const diffDays = Math.round((todayDate.getTime() - d.getTime()) / 86400000);
+    return diffDays >= 0 && diffDays < 7;
+  }).length;
+
+  let streak = (signals && Number.isFinite(signals.streak)) ? signals.streak : 0;
+  if(!signals && typeof calcStreak === 'function') {
+    try {
+      const sVal = Number(calcStreak());
+      if(Number.isFinite(sVal) && sVal >= 0) streak = sVal;
+    } catch(_) {}
+  }
+
+  const todayWaterMl = (signals && Number.isFinite(signals.todayWaterMl))
+    ? signals.todayWaterMl
+    : ((typeof waterLog !== 'undefined' && waterLog && waterLog.date === todayStr) ? Math.max(0, Math.round(Number(waterLog.ml) || 0)) : 0);
+  const waterTarget = (signals && Number.isFinite(signals.waterTarget))
+    ? signals.waterTarget
+    : (_parseAIGoalNumber(goals.waterTarget) || 3000);
+
+  let avgSleepHours = (signals && signals.avgSleepHours != null) ? signals.avgSleepHours : null;
+  if(avgSleepHours === null && typeof sleepHistory !== 'undefined' && Array.isArray(sleepHistory)) {
+    const validSleep = sleepHistory
+      .filter(s => s && Number.isFinite(Number(s.hours)) && Number(s.hours) > 0)
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+      .slice(-3);
+    if(validSleep.length) {
+      avgSleepHours = Math.round((validSleep.reduce((sum, s) => sum + Number(s.hours), 0) / validSleep.length) * 10) / 10;
+    }
+  }
+
+  return {
+    todayStr,
+    profile,
+    goals,
+    latestWeightKg,
+    latestWeightDate: latestWeightEntry ? String(latestWeightEntry.date || '') : '',
+    weights14d,
+    weightDelta14d,
+    latestBC,
+    sessionsLast7d,
+    totalSessions: sessionList.length,
+    streak,
+    todayWaterMl,
+    waterTarget,
+    avgSleepHours,
+    plannedTrainingDays: Array.isArray(profile.schedule) ? profile.schedule.length : null,
+  };
+}
+
+async function generateAIRecompStrategy(opts = {}) {
+  const safeOpts = (opts && typeof opts === 'object') ? opts : {};
+  const { callAIImpl, config, apiKey } = safeOpts;
+  const usingCustomCall = typeof callAIImpl === 'function';
+  const effectiveConfig = (config && typeof config === 'object')
+    ? config
+    : ((typeof aiConfig === 'object' && aiConfig) ? aiConfig : { provider: 'groq', apiKeys: {} });
+
+  // Respect Privacy Mode before touching or transmitting any personal metrics
+  if(effectiveConfig.shareHealthData === false) {
+    return {
+      ok: false,
+      privacyBlocked: true,
+      error: 'Privacy Mode is enabled. Turn off Privacy Mode in AI Settings to let AI analyze your personal metrics.',
+    };
+  }
+
+  let baseline = null;
+  if(typeof calculateAutoRecompTargets === 'function') {
+    try {
+      const calc = calculateAutoRecompTargets(safeOpts);
+      if(calc && typeof calc === 'object') baseline = calc;
+    } catch(_) { baseline = null; }
+  }
+  const validBaseline = (baseline && baseline.ok) ? baseline : null;
+
+  if(!usingCustomCall) {
+    const provider = effectiveConfig.provider || 'groq';
+    const requiresKey = provider !== 'ollama'
+      && (typeof providerRequiresApiKey !== 'function' || providerRequiresApiKey(provider));
+    const resolvedKey = apiKey !== undefined
+      ? String(apiKey || '').trim()
+      : (typeof getProviderApiKey === 'function' && !config
+          ? String(getProviderApiKey(provider) || '').trim()
+          : String((effectiveConfig.apiKeys && effectiveConfig.apiKeys[provider]) || effectiveConfig.apiKey || '').trim());
+    const hasKey = !requiresKey || Boolean(resolvedKey);
+    const isOffline = (typeof aiOfflineBlocked === 'function')
+      ? aiOfflineBlocked(effectiveConfig)
+      : (typeof navigator !== 'undefined' && navigator.onLine === false && provider !== 'ollama');
+
+    if(!hasKey) {
+      return {
+        ok: false,
+        needsSetup: true,
+        offline: isOffline,
+        baseline,
+        error: 'AI Coach needs an API key to generate an AI recomp strategy. Add a free key in AI Settings or use Offline Auto-Calculate.',
+      };
+    }
+    if(isOffline) {
+      return {
+        ok: false,
+        needsSetup: false,
+        offline: true,
+        baseline,
+        error: 'You are offline. Reconnect to run the AI Recomp Strategist, or use Offline Auto-Calculate.',
+      };
+    }
+    if(typeof callAI !== 'function') {
+      return {
+        ok: false,
+        needsSetup: false,
+        offline: false,
+        baseline,
+        error: 'AI service is unavailable.',
+      };
+    }
+  }
+
+  const ctx = _collectAIRecompContext();
+  const p = ctx.profile;
+  const g = ctx.goals;
+  const requestedGoal = typeof safeOpts.goalType === 'string' && ['cut', 'recomp', 'bulk'].includes(safeOpts.goalType.trim().toLowerCase())
+    ? safeOpts.goalType.trim().toLowerCase()
+    : '';
+
+  const weightTrendText = ctx.weights14d.length >= 2
+    ? `${ctx.weightDelta14d > 0 ? '+' : ''}${ctx.weightDelta14d}kg over ${ctx.weights14d.length} weigh-ins (${ctx.weights14d.slice(-5).map(w => `${w.date}:${w.val}kg`).join(', ')})`
+    : (ctx.latestWeightKg ? `Single weight ${ctx.latestWeightKg}kg (no 14-day trend yet)` : 'No weight entries yet');
+
+  const bodyCompText = ctx.latestBC
+    ? `BF ${ctx.latestBC.bf}%${ctx.latestBC.leanMass ? `, lean mass ${ctx.latestBC.leanMass}kg` : ''}${ctx.latestBC.fatMass ? `, fat mass ${ctx.latestBC.fatMass}kg` : ''}${ctx.latestBC.date ? ` (${ctx.latestBC.date})` : ''}`
+    : 'Not logged';
+
+  const baselineText = validBaseline
+    ? `Method: ${validBaseline.method || 'formula'}, BMR: ${validBaseline.bmr || '?'}, TDEE: ${validBaseline.tdee || '?'}, calTarget: ${validBaseline.calTarget}, proteinTarget: ${validBaseline.proteinTarget}g, carbTarget: ${validBaseline.carbTarget}g, fatTarget: ${validBaseline.fatTarget}g, waterTarget: ${validBaseline.waterTarget}ml, trainingCalTarget: ${validBaseline.trainingCalTarget || '?'}, restCalTarget: ${validBaseline.restCalTarget || '?'}`
+    : 'Unavailable (profile metrics incomplete)';
+
+  const systemPrompt = [
+    'You are Reprix Sports Nutrition & Body Recomposition Strategist. Return ONLY one strict valid JSON object with no markdown fences and no surrounding prose.',
+    'Required JSON schema: { "goalType": "cut"|"recomp"|"bulk", "calTarget": number, "proteinTarget": number, "carbTarget": number, "fatTarget": number, "waterTarget": number, "trainingCalTarget": number, "restCalTarget": number, "summary": "concise 1-2 sentence strategy rationale", "timelineWeeks": number|null, "adjustments": ["short actionable bullet 1", "short actionable bullet 2"] }.',
+    'All numeric targets must be plain positive integers without units or commas.',
+    'Safe physiological bounds: calTarget 1000-5500 kcal, proteinTarget 40-350g, carbTarget 30-800g, fatTarget 25-250g, waterTarget 1500-6000 ml, trainingCalTarget 1000-5500 kcal, restCalTarget 1000-5500 kcal, timelineWeeks 1-104 or null.',
+    'Set trainingCalTarget slightly above calTarget (+5-10%) and restCalTarget slightly below (-5-10%) for nutrient partitioning.',
+    'Base adjustments on the actual weight trend, body fat %, training frequency, sleep, and hydration signals. Provide 2-5 concise adjustment bullets. No medical claims.',
+  ].join('\n');
+
+  const userLines = [
+    `Profile: height ${p.height || '?'}cm, current weight ${ctx.latestWeightKg ?? '?'}kg, age ${p.age || '?'}, gender ${p.gender || '?'}, activity ${p.activity || 'moderate'}${ctx.plannedTrainingDays ? `, planned training ${ctx.plannedTrainingDays}d/wk` : ''}.`,
+    `14-day weight trend: ${weightTrendText}.`,
+    `Body composition: ${bodyCompText}.`,
+    `Current goals: goalType=${requestedGoal || g.goalType || 'recomp'}, targetWeight=${g.targetWeight || 'unset'}kg, targetBF=${g.targetBF || 'unset'}%, cuisine=${g.cuisinePref || 'both'}, calTarget=${g.calTarget || 'auto'}, P=${g.proteinTarget || 'auto'}g, C=${g.carbTarget || 'auto'}g, F=${g.fatTarget || 'auto'}g, water=${g.waterTarget || 3000}ml.`,
+    `Training & recovery: ${ctx.sessionsLast7d} workout(s) in last 7 days (${ctx.totalSessions} total, ${ctx.streak}-day streak), avg recent sleep=${ctx.avgSleepHours != null ? ctx.avgSleepHours + 'h' : 'unknown'}, hydration today=${ctx.todayWaterMl}/${ctx.waterTarget}ml.`,
+    `Offline baseline reference: ${baselineText}.`,
+    'Return strict JSON only.',
+  ];
+
+  const callOpts = { temperature: 0.25 };
+  if(config) callOpts.config = config;
+  if(apiKey !== undefined) callOpts.apiKey = apiKey;
+
+  const aiFn = usingCustomCall ? callAIImpl : callAI;
+  let rawReply;
+  try {
+    rawReply = await aiFn([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userLines.join('\n') },
+    ], callOpts);
+  } catch(err) {
+    const isOff = Boolean((err && err.name === 'OfflineError') || (!usingCustomCall && typeof aiOfflineBlocked === 'function' && aiOfflineBlocked(effectiveConfig)));
+    const friendly = typeof friendlyAIError === 'function'
+      ? friendlyAIError(err, effectiveConfig)
+      : (err && err.message ? String(err.message) : 'AI strategy request failed.');
+    return {
+      ok: false,
+      offline: isOff,
+      needsSetup: false,
+      baseline,
+      error: friendly,
+    };
+  }
+
+  const parsed = (typeof rawReply === 'string' && rawReply.trim()) ? parseAIFormGuideJSON(rawReply) : null;
+  if(!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      baseline,
+      error: 'AI response did not contain a valid JSON strategy. Try again or use Offline Auto-Calculate.',
+    };
+  }
+
+  const clampInt = (val, min, max) => Math.round(Math.min(max, Math.max(min, val)));
+
+  const calParsed = _parseAIGoalNumber(parsed.calTarget ?? parsed.calories ?? parsed.kcal ?? parsed.dailyCalories ?? parsed.dailyCal);
+  const proteinParsed = _parseAIGoalNumber(parsed.proteinTarget ?? parsed.protein ?? parsed.proteinG);
+  const carbParsed = _parseAIGoalNumber(parsed.carbTarget ?? parsed.carbs ?? parsed.carbohydrates ?? parsed.carbsG);
+  const fatParsed = _parseAIGoalNumber(parsed.fatTarget ?? parsed.fat ?? parsed.fats ?? parsed.fatG);
+  const waterParsed = _parseAIWaterNumber(parsed.waterTarget ?? parsed.water ?? parsed.waterMl ?? parsed.water_ml);
+  const trainCalParsed = _parseAIGoalNumber(parsed.trainingCalTarget ?? parsed.trainingCalories ?? parsed.trainingDayCalories);
+  const restCalParsed = _parseAIGoalNumber(parsed.restCalTarget ?? parsed.restCalories ?? parsed.restDayCalories);
+
+  if(calParsed === null || proteinParsed === null) {
+    return {
+      ok: false,
+      baseline,
+      error: 'AI strategy response was missing valid calorie or protein targets.',
+    };
+  }
+
+  const resolvedCarb = carbParsed !== null
+    ? carbParsed
+    : (validBaseline ? _parseAIGoalNumber(validBaseline.carbTarget) : null);
+  const resolvedFat = fatParsed !== null
+    ? fatParsed
+    : (validBaseline ? _parseAIGoalNumber(validBaseline.fatTarget) : null);
+
+  if(resolvedCarb === null || resolvedFat === null) {
+    return {
+      ok: false,
+      baseline,
+      error: 'AI strategy response was missing valid carbohydrate or fat targets.',
+    };
+  }
+
+  const calTarget = clampInt(calParsed, 1000, 5500);
+  const proteinTarget = clampInt(proteinParsed, 40, 350);
+  const carbTarget = clampInt(resolvedCarb, 30, 800);
+  const fatTarget = clampInt(resolvedFat, 25, 250);
+
+  const resolvedWater = waterParsed !== null
+    ? waterParsed
+    : ((validBaseline ? _parseAIGoalNumber(validBaseline.waterTarget) : null) ?? _parseAIGoalNumber(g.waterTarget) ?? 3000);
+  const waterTarget = clampInt(resolvedWater, 1500, 6000);
+
+  const trainingCalTarget = trainCalParsed !== null
+    ? clampInt(trainCalParsed, 1000, 5500)
+    : clampInt(Math.round((calTarget * 1.08) / 10) * 10, 1000, 5500);
+  const restCalTarget = restCalParsed !== null
+    ? clampInt(restCalParsed, 1000, 5500)
+    : clampInt(Math.round((calTarget * 0.92) / 10) * 10, 1000, 5500);
+
+  const rawGoal = typeof (parsed.goalType ?? parsed.goal) === 'string'
+    ? String(parsed.goalType ?? parsed.goal).trim().toLowerCase()
+    : '';
+  const fallbackGoal = (validBaseline && ['cut', 'recomp', 'bulk'].includes(validBaseline.goalType))
+    ? validBaseline.goalType
+    : (['cut', 'recomp', 'bulk'].includes(String(requestedGoal || g.goalType || '').toLowerCase())
+        ? String(requestedGoal || g.goalType).toLowerCase()
+        : 'recomp');
+  const goalType = ['cut', 'recomp', 'bulk'].includes(rawGoal) ? rawGoal : fallbackGoal;
+
+  const rawSummary = typeof parsed.summary === 'string'
+    ? parsed.summary
+    : (typeof parsed.rationale === 'string' ? parsed.rationale : (typeof parsed.note === 'string' ? parsed.note : ''));
+  const summary = rawSummary.replace(/\s+/g, ' ').trim().slice(0, 400);
+
+  let timelineWeeks = null;
+  const rawTimeline = parsed.timelineWeeks ?? parsed.timeline_weeks;
+  if(rawTimeline !== null && rawTimeline !== undefined && rawTimeline !== '' && typeof rawTimeline !== 'boolean') {
+    let tw = _parseAIGoalNumber(rawTimeline);
+    if(tw === null && typeof rawTimeline === 'string') {
+      const wm = rawTimeline.trim().replace(/,/g, '').match(/^(?:[~≈]\s*)?(\d+(?:\.\d+)?)\s*(?:weeks?|wks?)\.?$/i);
+      if(wm) {
+        const parsedW = Number(wm[1]);
+        if(Number.isFinite(parsedW) && parsedW > 0) tw = parsedW;
+      }
+    }
+    if(tw !== null) {
+      timelineWeeks = Math.round(Math.min(104, Math.max(1, tw)));
+    }
+  }
+
+  const rawAdjustments = Array.isArray(parsed.adjustments)
+    ? parsed.adjustments
+    : (Array.isArray(parsed.recommendations) ? parsed.recommendations : []);
+  const adjustments = rawAdjustments
+    .map(item => (typeof item === 'string' ? item : (item && typeof item === 'object' && typeof item.text === 'string' ? item.text : '')))
+    .map(s => s.replace(/\s+/g, ' ').trim().slice(0, 220))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  return {
+    ok: true,
+    source: 'ai',
+    baseline,
+    strategy: {
+      goalType,
+      calTarget,
+      proteinTarget,
+      carbTarget,
+      fatTarget,
+      waterTarget,
+      trainingCalTarget,
+      restCalTarget,
+      summary,
+      timelineWeeks,
+      adjustments,
+    },
+  };
+}
+
+function _renderAIRecompFallbackNotice(previewEl, statusEl, res) {
+  if(!previewEl) return;
+  const errMsg = (res && res.error) ? String(res.error) : 'AI Recomp Strategist is unavailable right now.';
+  const showSetup = Boolean(res && (res.needsSetup || res.privacyBlocked));
+  const setupLabel = (res && res.privacyBlocked) ? 'AI Settings →' : 'Set up AI →';
+
+  previewEl.hidden = false;
+  previewEl.innerHTML = `<div style="font-size:12px;color:var(--text);line-height:1.5;margin-bottom:10px">${escapeHtml(errMsg)}</div>`
+    + `<div class="recomp-actions">`
+    + (showSetup ? `<button type="button" id="btn-ai-recomp-setup" class="btn-ghost" data-recomp-action="setup-ai">${escapeHtml(setupLabel)}</button>` : '')
+    + `<button type="button" id="btn-ai-recomp-offline" class="btn-red" data-recomp-action="offline-calc">⚡ Use Offline Auto-Calculate</button>`
+    + `<button type="button" id="btn-ai-recomp-dismiss" class="btn-ghost" data-recomp-action="dismiss">Dismiss</button>`
+    + `</div>`;
+
+  const findBtn = (action, id) => (typeof previewEl.querySelector === 'function' && previewEl.querySelector(`[data-recomp-action="${action}"]`))
+    || document.getElementById(id);
+
+  if(showSetup) {
+    const setupBtn = findBtn('setup-ai', 'btn-ai-recomp-setup');
+    if(setupBtn && typeof setupBtn.addEventListener === 'function') {
+      setupBtn.addEventListener('click', () => _navigateToAISettings());
+    }
+  }
+
+  const offlineBtn = findBtn('offline-calc', 'btn-ai-recomp-offline');
+  if(offlineBtn && typeof offlineBtn.addEventListener === 'function') {
+    offlineBtn.addEventListener('click', () => {
+      if(typeof runAutoRecompCalculation === 'function') {
+        const calcRes = runAutoRecompCalculation({ apply: true });
+        if(calcRes && calcRes.ok === false) {
+          if(statusEl) {
+            statusEl.textContent = calcRes.error || 'Fill in Height, Weight, and Age in Profile first to auto-calculate.';
+            if(statusEl.style) statusEl.style.color = 'var(--orange)';
+          }
+          return;
+        }
+      } else if(res && res.baseline && res.baseline.ok) {
+        _applyAIGoalPatch(res.baseline, { source: 'auto-recomp' });
+      }
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      if(statusEl) {
+        statusEl.textContent = '⚡ Calculated offline recomp targets.';
+        if(statusEl.style) statusEl.style.color = 'var(--green)';
+      }
+    });
+  }
+
+  const dismissBtn = findBtn('dismiss', 'btn-ai-recomp-dismiss');
+  if(dismissBtn && typeof dismissBtn.addEventListener === 'function') {
+    dismissBtn.addEventListener('click', () => {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      if(statusEl) {
+        statusEl.textContent = '';
+        if(statusEl.style) statusEl.style.color = '';
+      }
+    });
+  }
+}
+
+function _renderAIRecompPreview(previewEl, statusEl, strategy) {
+  if(!previewEl || !strategy) return;
+  const cur = (typeof userGoals === 'object' && userGoals) ? userGoals : {};
+  const fmtCur = (val, unit, fallback = 'Auto') => {
+    const n = _parseAIGoalNumber(val);
+    return n !== null ? `${Math.round(n)}${unit}` : fallback;
+  };
+
+  const rows = [
+    { label: 'Goal Type',      from: _formatRecompGoalLabel(cur.goalType),              to: _formatRecompGoalLabel(strategy.goalType) },
+    { label: 'Daily Calories', from: fmtCur(cur.calTarget, ' kcal'),                    to: `${strategy.calTarget} kcal` },
+    { label: 'Protein',        from: fmtCur(cur.proteinTarget, 'g'),                    to: `${strategy.proteinTarget}g` },
+    { label: 'Carbs',          from: fmtCur(cur.carbTarget, 'g'),                       to: `${strategy.carbTarget}g` },
+    { label: 'Fat',            from: fmtCur(cur.fatTarget, 'g'),                        to: `${strategy.fatTarget}g` },
+    { label: 'Water',          from: fmtCur(cur.waterTarget, ' ml', '3000 ml'),         to: `${strategy.waterTarget} ml` },
+    { label: 'Training Day',   from: fmtCur(cur.trainingCalTarget, ' kcal', '—'),       to: `${strategy.trainingCalTarget} kcal` },
+    { label: 'Rest Day',       from: fmtCur(cur.restCalTarget, ' kcal', '—'),           to: `${strategy.restCalTarget} kcal` },
+  ];
+
+  const timelineHtml = strategy.timelineWeeks != null
+    ? `<span style="font-size:11px;color:var(--muted);margin-left:8px">Est. ${escapeHtml(String(strategy.timelineWeeks))} wk timeline</span>`
+    : '';
+  const summaryHtml = strategy.summary
+    ? `<div style="font-size:12px;color:var(--text);line-height:1.5;margin:6px 0 10px">${escapeHtml(strategy.summary)}</div>`
+    : '';
+  const diffHtml = `<div class="recomp-diff-grid">${rows.map(r => `<div class="recomp-diff-item">`
+    + `<div style="font-size:11px;color:var(--muted)">${escapeHtml(r.label)}</div>`
+    + `<div style="font-size:12px;margin-top:2px"><span style="color:var(--muted)">${escapeHtml(String(r.from))}</span> → <strong>${escapeHtml(String(r.to))}</strong></div>`
+    + `</div>`).join('')}</div>`;
+  const adjHtml = Array.isArray(strategy.adjustments) && strategy.adjustments.length
+    ? `<ul class="recomp-adjustments">${strategy.adjustments.map(item => `<li>${escapeHtml(String(item))}</li>`).join('')}</ul>`
+    : '';
+
+  previewEl.hidden = false;
+  previewEl.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px">`
+    + `<strong style="font-size:13px">✨ AI Recomp Strategy</strong>${timelineHtml}`
+    + `</div>`
+    + summaryHtml
+    + diffHtml
+    + adjHtml
+    + `<div class="recomp-actions">`
+    + `<button type="button" id="btn-ai-recomp-apply" class="btn-red" data-recomp-action="apply">✅ Apply AI Targets</button>`
+    + `<button type="button" id="btn-ai-recomp-dismiss" class="btn-ghost" data-recomp-action="dismiss">Dismiss</button>`
+    + `</div>`;
+
+  const applyBtn = (typeof previewEl.querySelector === 'function' && previewEl.querySelector('[data-recomp-action="apply"]'))
+    || document.getElementById('btn-ai-recomp-apply');
+  if(applyBtn && typeof applyBtn.addEventListener === 'function') {
+    applyBtn.addEventListener('click', () => {
+      const patch = {
+        goalType: strategy.goalType,
+        calTarget: strategy.calTarget,
+        proteinTarget: strategy.proteinTarget,
+        carbTarget: strategy.carbTarget,
+        fatTarget: strategy.fatTarget,
+        waterTarget: strategy.waterTarget,
+        trainingCalTarget: strategy.trainingCalTarget,
+        restCalTarget: strategy.restCalTarget,
+      };
+      const applyRes = _applyAIGoalPatch(patch, { source: 'ai-recomp' });
+      if(applyRes && Array.isArray(applyRes.updatedFields) && applyRes.updatedFields.length > 0) {
+        applyBtn.textContent = '✓ Applied';
+        applyBtn.disabled = true;
+        const goalsStatus = document.getElementById('goals-status');
+        if(goalsStatus) {
+          goalsStatus.textContent = `✓ Applied AI targets (${strategy.calTarget} kcal · P ${strategy.proteinTarget}g / C ${strategy.carbTarget}g / F ${strategy.fatTarget}g).`;
+          if(goalsStatus.style) goalsStatus.style.color = 'var(--green)';
+        }
+        if(statusEl) {
+          statusEl.textContent = '✓ AI Recomp targets applied across Settings, Nutrition, and Dashboard.';
+          if(statusEl.style) statusEl.style.color = 'var(--green)';
+        }
+      } else {
+        applyBtn.textContent = '⚠ Could not apply';
+        if(statusEl) {
+          statusEl.textContent = 'Could not apply AI targets — please try again.';
+          if(statusEl.style) statusEl.style.color = 'var(--red)';
+        }
+      }
+    });
+  }
+
+  const dismissBtn = (typeof previewEl.querySelector === 'function' && previewEl.querySelector('[data-recomp-action="dismiss"]'))
+    || document.getElementById('btn-ai-recomp-dismiss');
+  if(dismissBtn && typeof dismissBtn.addEventListener === 'function') {
+    dismissBtn.addEventListener('click', () => {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+      if(statusEl) {
+        statusEl.textContent = '';
+        if(statusEl.style) statusEl.style.color = '';
+      }
+    });
+  }
+}
+
+async function runAIRecompOptimizer(opts = {}) {
+  if(_aiRecompBusy) {
+    return { ok: false, busy: true, error: 'AI Recomp analysis is already running.' };
+  }
+  const btn = document.getElementById('btn-ai-recomp');
+  const statusEl = document.getElementById('recomp-ai-status');
+  const previewEl = document.getElementById('ai-recomp-preview');
+  const origBtnText = btn ? btn.textContent : '';
+
+  _aiRecompBusy = true;
+  if(btn) {
+    btn.disabled = true;
+    btn.textContent = '✨ Analyzing metrics…';
+  }
+  if(statusEl) {
+    statusEl.textContent = '✨ Analyzing your weight trend, body composition, and training signals…';
+    if(statusEl.style) statusEl.style.color = 'var(--muted)';
+  }
+
+  try {
+    const res = await generateAIRecompStrategy(opts);
+    if(!res || !res.ok || !res.strategy) {
+      const errMsg = (res && res.error) ? String(res.error) : 'Could not generate AI recomposition strategy.';
+      if(statusEl) {
+        statusEl.textContent = errMsg;
+        if(statusEl.style) {
+          statusEl.style.color = (res && (res.needsSetup || res.offline || res.privacyBlocked)) ? 'var(--orange)' : 'var(--red)';
+        }
+      }
+      if(res && (res.needsSetup || res.offline || res.privacyBlocked)) {
+        _renderAIRecompFallbackNotice(previewEl, statusEl, res);
+      } else if(previewEl) {
+        previewEl.hidden = true;
+        previewEl.innerHTML = '';
+      }
+      return res || { ok: false, error: errMsg };
+    }
+
+    _renderAIRecompPreview(previewEl, statusEl, res.strategy);
+    if(statusEl) {
+      statusEl.textContent = '✨ Strategy ready — review Current → Proposed targets below before applying.';
+      if(statusEl.style) statusEl.style.color = 'var(--green)';
+    }
+    return res;
+  } catch(err) {
+    const msg = (err && err.message) ? String(err.message) : 'Unexpected error generating AI recomp strategy.';
+    if(statusEl) {
+      statusEl.textContent = msg;
+      if(statusEl.style) statusEl.style.color = 'var(--red)';
+    }
+    if(previewEl) {
+      previewEl.hidden = true;
+      previewEl.innerHTML = '';
+    }
+    return { ok: false, error: msg };
+  } finally {
+    _aiRecompBusy = false;
+    if(btn) {
+      btn.disabled = false;
+      btn.textContent = origBtnText || '✨ AI Recomp Strategist';
+    }
+  }
 }
 
 // ══ SAVED AI PLANS LIBRARY ════════════════════════════════════

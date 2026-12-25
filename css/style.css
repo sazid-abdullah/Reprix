@@ -1552,6 +1552,296 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 0.92; 
   display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;
 }
 
+/* ── BODY RECOMPOSITION AUTOMATION & AI PREVIEW ──────────── */
+.recomp-pref-rows {
+  margin-bottom: 12px;
+}
+.recomp-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--card2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted2);
+  line-height: 1.4;
+}
+.recomp-meta-line:empty {
+  display: none;
+}
+.recomp-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.recomp-meta-chip strong {
+  color: var(--accent);
+  font-weight: 700;
+}
+.recomp-meta-chip.is-cycling {
+  background: var(--accent-dim);
+  border-color: var(--accent-border-mid);
+  color: var(--text);
+}
+.recomp-meta-chip.is-auto {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.34);
+  color: var(--green);
+}
+.recomp-meta-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.recomp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.recomp-actions > button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: inherit;
+}
+.recomp-actions .btn-secondary,
+.recomp-actions .btn-ghost {
+  flex: 1 1 140px;
+  width: auto;
+}
+.recomp-actions .btn-red {
+  flex: 1 1 160px;
+  width: auto;
+}
+
+#goals-status,
+#recomp-ai-status {
+  margin-top: 8px;
+}
+#goals-status:empty,
+#recomp-ai-status:empty {
+  display: none;
+}
+
+.recomp-ai-preview {
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--card2);
+  border: 1px solid var(--accent-border-mid);
+  box-shadow: inset 0 1px 0 var(--card-hairline);
+}
+.recomp-ai-preview[hidden] {
+  display: none !important;
+}
+.recomp-ai-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.recomp-ai-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+  letter-spacing: 0.2px;
+}
+.recomp-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-border-mid);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.recomp-ai-summary {
+  font-size: 12.5px;
+  color: var(--muted2);
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+.recomp-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.recomp-diff-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.recomp-diff-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--muted);
+}
+.recomp-diff-val {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.recomp-diff-delta {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.recomp-diff-delta.is-up {
+  color: var(--green);
+}
+.recomp-diff-delta.is-down {
+  color: var(--orange);
+}
+.recomp-adjustments {
+  margin: 8px 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted2);
+  line-height: 1.45;
+}
+ul.recomp-adjustments,
+ol.recomp-adjustments {
+  padding-left: 18px;
+}
+.recomp-adjustments li {
+  color: var(--text);
+}
+.recomp-ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.recomp-ai-actions > button {
+  min-height: 44px;
+  flex: 1 1 130px;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+[data-density="compact"] .recomp-pref-rows {
+  margin-bottom: 9px;
+}
+[data-density="compact"] .recomp-meta-line {
+  padding: 7px 10px;
+  margin-bottom: 9px;
+}
+[data-density="compact"] .recomp-ai-preview {
+  padding: 11px;
+  margin-top: 9px;
+}
+[data-density="compact"] .recomp-diff-item {
+  padding: 7px 8px;
+}
+
+/* Light & Photo Wallpaper parity for Body Recomposition controls (solid surfaces, zero blur) */
+[data-theme="light"] .recomp-meta-line {
+  background: var(--card2);
+  border-color: var(--border);
+}
+[data-theme="light"] .recomp-meta-chip {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+[data-theme="light"] .recomp-meta-chip.is-cycling {
+  background: var(--accent-dim);
+  border-color: var(--accent-border-mid);
+  color: var(--text);
+}
+[data-theme="light"] .recomp-meta-chip.is-auto {
+  background: rgba(21, 128, 61, 0.12);
+  border-color: rgba(21, 128, 61, 0.30);
+  color: var(--green);
+}
+[data-theme="light"] .recomp-ai-preview {
+  background: var(--card2);
+  border-color: var(--accent-border-mid);
+}
+[data-theme="light"] .recomp-diff-item {
+  background: var(--surface);
+  border-color: var(--border);
+}
+[data-wallpaper="on"] .recomp-meta-line,
+[data-wallpaper="on"] .recomp-ai-preview,
+[data-theme="light"][data-wallpaper="on"] .recomp-meta-line,
+[data-theme="light"][data-wallpaper="on"] .recomp-ai-preview {
+  background: var(--card2);
+  border-color: var(--card-border);
+}
+[data-wallpaper="on"] .recomp-meta-chip,
+[data-wallpaper="on"] .recomp-diff-item,
+[data-theme="light"][data-wallpaper="on"] .recomp-meta-chip,
+[data-theme="light"][data-wallpaper="on"] .recomp-diff-item {
+  background: var(--surface);
+  border-color: var(--card-border);
+}
+[data-wallpaper="on"] .recomp-meta-chip.is-cycling,
+[data-theme="light"][data-wallpaper="on"] .recomp-meta-chip.is-cycling {
+  background: var(--accent-dim);
+  border-color: var(--accent-border-mid);
+}
+
+@media (max-width: 640px) {
+  .recomp-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .recomp-actions > button {
+    min-height: 44px;
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .recomp-actions .btn-red {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .recomp-diff-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .recomp-ai-actions > button {
+    min-height: 44px;
+    flex: 1 1 100%;
+  }
+}
+
 /* ── THEME & PHOTO WALLPAPER STUDIO ─────────────────────── */
 #theme-toggle-btn {
   flex-shrink: 0;

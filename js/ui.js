@@ -180,6 +180,7 @@ const _SETTINGS_ANCHOR_TABS = {
   's-health': 'integrations',
   's-personalize': 'personalize',
   's-reminders': 'personalize',
+  's-goals': 'profile',
   's-schedule': 'profile',
   's-week-plan': 'profile',
 };
@@ -1184,8 +1185,39 @@ function getActiveAppContext() {
 
   
 
+function _isTodayTrainingDayForCycling(dayIdx) {
+  const day = Number.isInteger(dayIdx) && dayIdx >= 0 && dayIdx <= 6
+    ? dayIdx
+    : new Date().getDay();
+  if (typeof isScheduledTrainingDay === 'function') {
+    try { return !!isScheduledTrainingDay(day); } catch (_) {}
+  }
+  if (typeof weekPlan !== 'undefined' && Array.isArray(weekPlan) && weekPlan[day] !== undefined) {
+    const entry = weekPlan[day];
+    if (typeof entry === 'string') return entry !== 'rest';
+    if (entry && typeof entry === 'object' && typeof entry.routine === 'string') {
+      return entry.routine !== 'rest';
+    }
+  }
+  const storedPlan = typeof safeLoad === 'function' ? safeLoad('fitdash_week_plan', null) : null;
+  if (Array.isArray(storedPlan) && storedPlan[day] && typeof storedPlan[day] === 'object' && typeof storedPlan[day].routine === 'string') {
+    return storedPlan[day].routine !== 'rest';
+  }
+  if (typeof userProfile !== 'undefined' && userProfile && Array.isArray(userProfile.schedule)) {
+    return userProfile.schedule.includes(day);
+  }
+  return true;
+}
+
 function getTodayCalorieTarget() {
-  const explicit = userGoals.calTarget;
+  if (userGoals && userGoals.recompCycling === true) {
+    const trainCal = Number(userGoals.trainingCalTarget);
+    const restCal = Number(userGoals.restCalTarget);
+    if (Number.isFinite(trainCal) && trainCal > 0 && Number.isFinite(restCal) && restCal > 0) {
+      return _isTodayTrainingDayForCycling() ? Math.round(trainCal) : Math.round(restCal);
+    }
+  }
+  const explicit = userGoals && userGoals.calTarget;
   if(Number.isFinite(explicit) && explicit > 0) return explicit;
 
   const p = userProfile;
@@ -1947,8 +1979,10 @@ function recordWeight(val) {
   weights = weights.filter(w => w.date !== today);
   weights.push({date:today, val});
   save('fitdash_weights', weights);
-  document.getElementById('stat-weight').textContent = val;
+  const statW = document.getElementById('stat-weight');
+  if (statW) statW.textContent = val;
   renderProgress();
+  maybeAutoRecalcGoals('weight');
   return true;
 }
 
@@ -2457,38 +2491,58 @@ async function refreshModelsFromSettings() {
 }
 
 function renderSettings() {
-  const p = userProfile;
-  const g = userGoals;
-  const a = aiConfig;
-  if(p.height)   document.getElementById('s-height').value = p.height;
-  if(p.weight)   document.getElementById('s-weight').value = p.weight;
-  if(p.age)      document.getElementById('s-age').value = p.age;
-  if(p.gender)   document.getElementById('s-gender').value = p.gender;
-  if(p.activity) document.getElementById('s-activity').value = p.activity;
-  if(g.targetWeight) document.getElementById('s-target-weight').value = g.targetWeight;
-  if(g.targetBF)     document.getElementById('s-target-bf').value = g.targetBF;
-  if(g.calTarget)    document.getElementById('s-cal-target').value = g.calTarget;
-  if(g.proteinTarget) document.getElementById('s-protein-target').value = g.proteinTarget;
-  if(g.carbTarget) document.getElementById('s-carb-target').value = g.carbTarget;
-  if(g.fatTarget) document.getElementById('s-fat-target').value = g.fatTarget;
-  if(g.waterTarget)  document.getElementById('s-water-target').value = g.waterTarget;
+  const p = userProfile || {};
+  const g = userGoals || {};
+  const a = aiConfig || {};
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+  const setGoalVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = (val !== null && val !== undefined && val !== '') ? String(val) : '';
+  };
+  const setChk = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!val;
+  };
+
+  if(p.height)   setVal('s-height', p.height);
+  if(p.weight)   setVal('s-weight', p.weight);
+  if(p.age)      setVal('s-age', p.age);
+  if(p.gender)   setVal('s-gender', p.gender);
+  if(p.activity) setVal('s-activity', p.activity);
+
+  setGoalVal('s-target-weight', g.targetWeight);
+  setGoalVal('s-target-bf', g.targetBF);
+  setGoalVal('s-cal-target', g.calTarget);
+  setGoalVal('s-protein-target', g.proteinTarget);
+  setGoalVal('s-carb-target', g.carbTarget);
+  setGoalVal('s-fat-target', g.fatTarget);
+  setGoalVal('s-water-target', g.waterTarget);
+  setVal('s-cuisine', g.cuisinePref || 'both');
+  setChk('s-auto-recomp', !!g.autoRecomp);
+  setChk('s-recomp-cycling', !!g.recompCycling);
+
   if(typeof syncEquipmentCheckboxes === 'function') syncEquipmentCheckboxes();
-  document.getElementById('s-limitations').value = p.limitations || '';
-  document.getElementById('s-cardio-focus').value = p.cardioFocus || 'strength';
+  setVal('s-limitations', p.limitations || '');
+  setVal('s-cardio-focus', p.cardioFocus || 'strength');
   if(typeof renderProgressionSettings === 'function') renderProgressionSettings();
   renderCardioPlan();
   renderSavedGroceryList();
-  if(g.cuisinePref)  document.getElementById('s-cuisine').value = g.cuisinePref;
   selectGoal(g.goalType || 'recomp');
-  if(a.provider) document.getElementById('s-ai-provider').value = a.provider;
-  document.getElementById('s-api-store').checked = !!a.storeKey;
-  ['groq', 'gemini', 'openrouter'].forEach(p => {
-    const el = document.getElementById('s-api-key-' + p);
-    if(el) el.value = getProviderApiKey(p) || '';
+  if(a.provider) setVal('s-ai-provider', a.provider);
+  setChk('s-api-store', !!a.storeKey);
+  ['groq', 'gemini', 'openrouter'].forEach(prov => {
+    const el = document.getElementById('s-api-key-' + prov);
+    if(el) el.value = getProviderApiKey(prov) || '';
   });
-  document.getElementById('s-ai-share-health').checked = a.shareHealthData !== false;
-  document.getElementById('s-ai-web-search').checked = a.webSearch !== false;
-  loadModelOptions(a.model);
+  setChk('s-ai-share-health', a.shareHealthData !== false);
+  setChk('s-ai-web-search', a.webSearch !== false);
+  if(document.getElementById('s-ai-provider') && document.getElementById('s-ai-model')) {
+    loadModelOptions(a.model);
+  }
   if(typeof renderWeekPlanSettings === 'function') { renderWeekPlanSettings(); renderReminderSettings(); }
   if(typeof renderPersonalizeSettings === 'function') renderPersonalizeSettings();
 }
@@ -2513,6 +2567,7 @@ function saveProfileSettings() {
   save('fitdash_profile', userProfile);
   // sync to pre-workout modal too
   save('fitdash_profile', { ...userProfile, height: userProfile.height, age: userProfile.age, gender: userProfile.gender, activity: userProfile.activity, weight: userProfile.weight });
+  maybeAutoRecalcGoals('profile');
   alert('Profile saved!');
 }
 
@@ -2615,31 +2670,550 @@ async function exportEncryptedBackup() {
   setPlanningStatus('Encrypted backup downloaded. Keep the password safe.');
 }
 
-function selectGoal(type) {
-  if(!type) type = 'recomp';
+// ══ BODY RECOMPOSITION ENGINE & GOAL UPDATER ═════════════════
+const _GOAL_NUMERIC_RANGES = {
+  calTarget:         { min: 800,  max: 6000, decimals: 0, label: 'Daily Calorie Target', unit: 'kcal' },
+  trainingCalTarget: { min: 800,  max: 6000, decimals: 0, label: 'Training Day Calories', unit: 'kcal' },
+  restCalTarget:     { min: 800,  max: 6000, decimals: 0, label: 'Rest Day Calories', unit: 'kcal' },
+  proteinTarget:     { min: 20,   max: 400,  decimals: 0, label: 'Protein Target', unit: 'g' },
+  carbTarget:        { min: 20,   max: 900,  decimals: 0, label: 'Carb Target', unit: 'g' },
+  fatTarget:         { min: 15,   max: 300,  decimals: 0, label: 'Fat Target', unit: 'g' },
+  waterTarget:       { min: 500,  max: 8000, decimals: 0, label: 'Water Target', unit: 'ml' },
+  targetWeight:      { min: 30,   max: 300,  decimals: 1, label: 'Target Weight', unit: 'kg' },
+  targetBF:          { min: 3,    max: 50,   decimals: 1, label: 'Target Body Fat %', unit: '%' },
+};
+
+const _GOAL_ALIASES = {
+  calories: 'calTarget',
+  kcal: 'calTarget',
+  protein: 'proteinTarget',
+  carbs: 'carbTarget',
+  fat: 'fatTarget',
+  fats: 'fatTarget',
+  water: 'waterTarget',
+  waterMl: 'waterTarget',
+};
+
+const _RECOMP_ACTIVITY_MAP = {
+  sedentary: 1.2,
+  light: 1.375,
+  moderate: 1.55,
+  active: 1.725,
+  veryActive: 1.9,
+};
+
+function parseGoalNumeric(raw) {
+  if (raw === null || raw === undefined || typeof raw === 'boolean' || typeof raw === 'object') {
+    return null;
+  }
+  if (typeof raw === 'number') {
+    return (Number.isFinite(raw) && raw > 0) ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const cleaned = trimmed.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  const match = cleaned.match(/^([+-]?\d+(?:\.\d+)?)\s*(?:kcal|cals?|calories|g|grams?|ml|l|kg|kgs?|lbs?|%|wk|weeks?)?(?:\/(?:day|d))?\s*$/i);
+  if (!match) return null;
+  const n = Number(match[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
+function _setGoalsStatus(message, tone) {
+  const el = document.getElementById('goals-status');
+  if (!el) return;
+  el.textContent = message || '';
+  if (el.style) {
+    el.style.color = tone === 'error'
+      ? 'var(--red)'
+      : tone === 'warn'
+        ? 'var(--orange)'
+        : tone === 'success'
+          ? 'var(--green)'
+          : 'var(--muted)';
+  }
+}
+
+function _getLatestWeightKg() {
+  if (typeof weights !== 'undefined' && Array.isArray(weights) && weights.length) {
+    let best = null;
+    for (let i = 0; i < weights.length; i++) {
+      const entry = weights[i];
+      if (!entry) continue;
+      const v = Number(entry.val);
+      if (!Number.isFinite(v) || v <= 0) continue;
+      const d = String(entry.date || '');
+      if (!best || d >= best.date) {
+        best = { date: d, val: v };
+      }
+    }
+    if (best) return best.val;
+  }
+  const pw = (typeof userProfile !== 'undefined' && userProfile) ? Number(userProfile.weight) : NaN;
+  return (Number.isFinite(pw) && pw > 0) ? pw : null;
+}
+
+function _getLatestBodyFatPct() {
+  if (typeof bodyComp === 'undefined' || !Array.isArray(bodyComp) || !bodyComp.length) return null;
+  let best = null;
+  for (let i = 0; i < bodyComp.length; i++) {
+    const entry = bodyComp[i];
+    if (!entry) continue;
+    const bf = Number(entry.bf);
+    if (!Number.isFinite(bf) || bf < 2 || bf > 60) continue;
+    const d = String(entry.date || '');
+    if (!best || d >= best.date) {
+      best = { date: d, bf };
+    }
+  }
+  return best ? best.bf : null;
+}
+
+function _refreshGoalUISurfaces() {
+  const safeCall = (fn) => {
+    if (typeof fn !== 'function') return;
+    try { fn(); } catch (_) {}
+  };
+  safeCall(typeof renderSettings === 'function' ? renderSettings : null);
+  safeCall(typeof selectGoal === 'function' ? () => selectGoal((userGoals && userGoals.goalType) || 'recomp') : null);
+  safeCall(typeof renderCalorieTracker === 'function' ? renderCalorieTracker : null);
+  safeCall(typeof renderNutritionSummary === 'function' ? renderNutritionSummary : null);
+  safeCall(typeof renderDashboardNutritionSummary === 'function' ? renderDashboardNutritionSummary : null);
+  safeCall(typeof renderWater === 'function' ? renderWater : null);
+  safeCall(typeof renderDashboard === 'function' ? renderDashboard : null);
+  safeCall(typeof notifyAppContextChange === 'function' ? notifyAppContextChange : null);
+}
+
+function applyGoalUpdates(patch, opts = {}) {
+  if (!userGoals || typeof userGoals !== 'object') userGoals = {};
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { ok: false, updatedFields: [], goals: userGoals };
+  }
+
+  const allowClear = opts.allowClear === true;
+  const strict = opts.strict === true;
+  const shouldClamp = !strict && opts.clamp !== false;
+  const source = (typeof opts.source === 'string' && opts.source.trim()) ? opts.source.trim() : '';
+
+  const normalized = {};
+  for (const [alias, canonical] of Object.entries(_GOAL_ALIASES)) {
+    if (Object.prototype.hasOwnProperty.call(patch, alias) && patch[alias] !== undefined && normalized[canonical] === undefined) {
+      normalized[canonical] = patch[alias];
+    }
+  }
+  for (const key of Object.keys(patch)) {
+    if (!Object.prototype.hasOwnProperty.call(_GOAL_ALIASES, key) && patch[key] !== undefined) {
+      normalized[key] = patch[key];
+    }
+  }
+
+  const updatedFields = [];
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'goalType')) {
+    const gt = typeof normalized.goalType === 'string' ? normalized.goalType.trim().toLowerCase() : '';
+    if (gt === 'cut' || gt === 'recomp' || gt === 'bulk') {
+      userGoals.goalType = gt;
+      userGoals._selectedGoal = gt;
+      updatedFields.push('goalType');
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'cuisinePref')) {
+    const cp = typeof normalized.cuisinePref === 'string' ? normalized.cuisinePref.trim().toLowerCase() : '';
+    if (cp === 'both' || cp === 'international' || cp === 'bangladeshi') {
+      userGoals.cuisinePref = cp;
+      updatedFields.push('cuisinePref');
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'autoRecomp') && typeof normalized.autoRecomp === 'boolean') {
+    userGoals.autoRecomp = normalized.autoRecomp;
+    updatedFields.push('autoRecomp');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'recompCycling') && typeof normalized.recompCycling === 'boolean') {
+    userGoals.recompCycling = normalized.recompCycling;
+    updatedFields.push('recompCycling');
+  }
+
+  for (const [key, spec] of Object.entries(_GOAL_NUMERIC_RANGES)) {
+    if (!Object.prototype.hasOwnProperty.call(normalized, key)) continue;
+    const raw = normalized[key];
+    if (allowClear && (raw === null || raw === '')) {
+      userGoals[key] = null;
+      updatedFields.push(key);
+      continue;
+    }
+    const parsed = parseGoalNumeric(raw);
+    if (parsed === null) continue;
+    let val = parsed;
+    if (val < spec.min || val > spec.max) {
+      if (!shouldClamp) continue;
+      val = Math.min(spec.max, Math.max(spec.min, val));
+    }
+    val = spec.decimals > 0
+      ? Math.round(val * (10 ** spec.decimals)) / (10 ** spec.decimals)
+      : Math.round(val);
+    userGoals[key] = val;
+    updatedFields.push(key);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'autoUpdatedAt')) {
+    if (allowClear && (normalized.autoUpdatedAt === null || normalized.autoUpdatedAt === '')) {
+      userGoals.autoUpdatedAt = null;
+      updatedFields.push('autoUpdatedAt');
+    } else if (typeof normalized.autoUpdatedAt === 'string' && normalized.autoUpdatedAt.trim()) {
+      userGoals.autoUpdatedAt = normalized.autoUpdatedAt.trim();
+      updatedFields.push('autoUpdatedAt');
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(normalized, 'goalSource') && typeof normalized.goalSource === 'string' && normalized.goalSource.trim()) {
+    userGoals.goalSource = normalized.goalSource.trim();
+    updatedFields.push('goalSource');
+  }
+
+  // Keep cycling split aligned when calTarget changes without explicit cycling overrides
+  if (
+    updatedFields.includes('calTarget') &&
+    userGoals.recompCycling === true &&
+    !Object.prototype.hasOwnProperty.call(normalized, 'trainingCalTarget') &&
+    !Object.prototype.hasOwnProperty.call(normalized, 'restCalTarget')
+  ) {
+    if (Number.isFinite(userGoals.calTarget) && userGoals.calTarget > 0) {
+      const floor = userGoals.calTarget < 1200 ? 800 : 1200;
+      userGoals.trainingCalTarget = Math.min(6000, Math.max(floor, Math.round((userGoals.calTarget * 1.08) / 10) * 10));
+      userGoals.restCalTarget = Math.min(6000, Math.max(floor, Math.round((userGoals.calTarget * 0.92) / 10) * 10));
+    } else {
+      userGoals.trainingCalTarget = null;
+      userGoals.restCalTarget = null;
+    }
+  }
+
+  if (updatedFields.length > 0) {
+    if (source) userGoals.goalSource = source;
+    save('fitdash_goals', userGoals);
+    _refreshGoalUISurfaces();
+  }
+
+  return { ok: updatedFields.length > 0, updatedFields, goals: userGoals };
+}
+
+function calculateAutoRecompTargets(opts = {}) {
+  const p = (typeof userProfile !== 'undefined' && userProfile && typeof userProfile === 'object') ? userProfile : {};
+  const heightCm = Number(p.height);
+  const weightKg = _getLatestWeightKg();
+  const age = Number(p.age);
+
+  if (
+    !Number.isFinite(heightCm) || heightCm < 100 || heightCm > 250 ||
+    weightKg === null || !Number.isFinite(weightKg) || weightKg < 30 || weightKg > 300 ||
+    !Number.isFinite(age) || age < 10 || age > 100
+  ) {
+    return { ok: false, error: 'Please complete your Height, Weight, and Age in Profile first.' };
+  }
+
+  const gender = (typeof p.gender === 'string' && p.gender.trim().toLowerCase() === 'female') ? 'female' : 'male';
+  const activity = (typeof p.activity === 'string' && Object.prototype.hasOwnProperty.call(_RECOMP_ACTIVITY_MAP, p.activity))
+    ? p.activity
+    : 'moderate';
+  const activityMult = _RECOMP_ACTIVITY_MAP[activity];
+
+  const rawGoal = String(
+    (opts && opts.goalType) ||
+    (userGoals && (userGoals._selectedGoal || userGoals.goalType)) ||
+    'recomp'
+  ).trim().toLowerCase();
+  const goalType = (rawGoal === 'cut' || rawGoal === 'recomp' || rawGoal === 'bulk') ? rawGoal : 'recomp';
+
+  const bf = _getLatestBodyFatPct();
+  let leanMassKg = null;
+  let bmr;
+  let method;
+  if (bf !== null) {
+    leanMassKg = weightKg * (1 - bf / 100);
+    bmr = 370 + 21.6 * leanMassKg;
+    method = 'katch-mcardle';
+  } else {
+    bmr = (gender === 'female')
+      ? (10 * weightKg + 6.25 * heightCm - 5 * age - 161)
+      : (10 * weightKg + 6.25 * heightCm - 5 * age + 5);
+    method = 'mifflin-st-jeor';
+  }
+
+  const tdee = Math.round(bmr * activityMult);
+  let rawCal = tdee;
+  let goalDesc = 'maintenance recomp';
+  if (goalType === 'cut') {
+    rawCal = tdee * 0.82;
+    goalDesc = '-18% cut';
+  } else if (goalType === 'bulk') {
+    rawCal = tdee * 1.10;
+    goalDesc = '+10% lean bulk';
+  } else if (bf !== null && ((gender === 'female' && bf >= 26) || (gender !== 'female' && bf >= 18))) {
+    rawCal = tdee * 0.93;
+    goalDesc = '-7% recomp deficit';
+  }
+
+  const calTarget = Math.min(6000, Math.max(1200, Math.round(rawCal / 10) * 10));
+
+  const rawProtein = (goalType === 'bulk')
+    ? Math.round(1.8 * weightKg)
+    : (leanMassKg ? Math.round(2.2 * leanMassKg) : Math.round(2.0 * weightKg));
+  const proteinTarget = Math.min(400, Math.max(20, rawProtein));
+  const fatTarget = Math.min(300, Math.max(15, Math.max(40, Math.round(0.8 * weightKg))));
+  const carbTarget = Math.min(900, Math.max(20, Math.max(50, Math.round((calTarget - proteinTarget * 4 - fatTarget * 9) / 4))));
+  const waterTarget = Math.min(6000, Math.max(1500, Math.round((weightKg * 35) / 100) * 100));
+
+  const trainingCalTarget = Math.min(6000, Math.max(1200, Math.round((calTarget * 1.08) / 10) * 10));
+  const restCalTarget = Math.min(6000, Math.max(1200, Math.round((calTarget * 0.92) / 10) * 10));
+
+  const formulaLabel = method === 'katch-mcardle' ? 'Katch-McArdle' : 'Mifflin-St Jeor';
+  const note = `${formulaLabel} · TDEE ${tdee} kcal (${goalDesc})`;
+
+  return {
+    ok: true,
+    method,
+    bmr: Math.round(bmr),
+    tdee,
+    weightKg,
+    bf,
+    leanMassKg: leanMassKg != null ? Number(leanMassKg.toFixed(1)) : null,
+    goalType,
+    calTarget,
+    proteinTarget,
+    carbTarget,
+    fatTarget,
+    waterTarget,
+    trainingCalTarget,
+    restCalTarget,
+    note,
+  };
+}
+
+function renderRecompMetaLine() {
+  const el = document.getElementById('recomp-meta-line');
+  if (!el) return;
+  const calc = calculateAutoRecompTargets();
+  const parts = [];
+
+  if (calc.ok) {
+    const formula = calc.method === 'katch-mcardle'
+      ? `Katch-McArdle (${calc.bf}% BF)`
+      : 'Mifflin-St Jeor';
+    parts.push(
+      `<span class="recomp-meta-chip"><strong>${escapeHtml(formula)}</strong> · TDEE ${escapeHtml(String(calc.tdee))} kcal · Est. ${escapeHtml(String(calc.calTarget))} kcal</span>`
+    );
+    if (userGoals && userGoals.recompCycling) {
+      const trainCal = parseGoalNumeric(userGoals.trainingCalTarget) || calc.trainingCalTarget;
+      const restCal = parseGoalNumeric(userGoals.restCalTarget) || calc.restCalTarget;
+      const todayIsTraining = _isTodayTrainingDayForCycling();
+      parts.push(
+        `<span class="recomp-meta-chip is-cycling">Cycling: Train ${escapeHtml(String(Math.round(trainCal)))} · Rest ${escapeHtml(String(Math.round(restCal)))} kcal (${todayIsTraining ? 'Training day' : 'Rest day'})</span>`
+      );
+    }
+    if (userGoals && userGoals.autoRecomp) {
+      const updated = userGoals.autoUpdatedAt ? ` · ${escapeHtml(String(userGoals.autoUpdatedAt))}` : '';
+      parts.push(`<span class="recomp-meta-chip is-auto">⚡ Auto-sync ON${updated}</span>`);
+    }
+  } else {
+    parts.push(`<span class="recomp-meta-empty">${escapeHtml(calc.error)}</span>`);
+    if (userGoals && userGoals.recompCycling) {
+      const trainCal = parseGoalNumeric(userGoals.trainingCalTarget);
+      const restCal = parseGoalNumeric(userGoals.restCalTarget);
+      if (trainCal && restCal) {
+        const todayIsTraining = _isTodayTrainingDayForCycling();
+        parts.push(
+          `<span class="recomp-meta-chip is-cycling">Cycling: Train ${escapeHtml(String(Math.round(trainCal)))} · Rest ${escapeHtml(String(Math.round(restCal)))} kcal (${todayIsTraining ? 'Training day' : 'Rest day'})</span>`
+        );
+      }
+    }
+  }
+
+  el.innerHTML = parts.join('');
+}
+
+function runAutoRecompCalculation({ apply = true, silent = false, goalType } = {}) {
+  const res = calculateAutoRecompTargets(goalType ? { goalType } : {});
+  if (!res.ok) {
+    if (!silent) _setGoalsStatus(res.error, 'warn');
+    renderRecompMetaLine();
+    return res;
+  }
+
+  if (apply) {
+    applyGoalUpdates({
+      goalType: res.goalType,
+      calTarget: res.calTarget,
+      proteinTarget: res.proteinTarget,
+      carbTarget: res.carbTarget,
+      fatTarget: res.fatTarget,
+      waterTarget: res.waterTarget,
+      trainingCalTarget: res.trainingCalTarget,
+      restCalTarget: res.restCalTarget,
+      autoUpdatedAt: getLocalDateStr(),
+    }, { source: 'auto' });
+
+    if (!silent) {
+      const formulaLabel = res.method === 'katch-mcardle' ? 'Katch-McArdle' : 'Mifflin-St Jeor';
+      _setGoalsStatus(
+        `Auto-calculated ${res.calTarget} kcal · P ${res.proteinTarget}g · C ${res.carbTarget}g · F ${res.fatTarget}g · Water ${res.waterTarget} ml (${formulaLabel}).`,
+        'success'
+      );
+    }
+  }
+
+  renderRecompMetaLine();
+  return res;
+}
+
+function toggleAutoRecomp(enabled) {
+  if (!userGoals || typeof userGoals !== 'object') userGoals = {};
+  const on = !!enabled;
+  userGoals.autoRecomp = on;
+  const el = document.getElementById('s-auto-recomp');
+  if (el) el.checked = on;
+
+  if (on) {
+    save('fitdash_goals', userGoals);
+    runAutoRecompCalculation({ apply: true, silent: false });
+  } else {
+    save('fitdash_goals', userGoals);
+    renderRecompMetaLine();
+    _setGoalsStatus('Auto-recalculation paused. Targets will stay as set.', 'muted');
+    if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
+  }
+}
+
+function toggleRecompCycling(enabled) {
+  if (!userGoals || typeof userGoals !== 'object') userGoals = {};
+  const on = !!enabled;
+  userGoals.recompCycling = on;
+  const el = document.getElementById('s-recomp-cycling');
+  if (el) el.checked = on;
+
+  if (on) {
+    const existingTrain = parseGoalNumeric(userGoals.trainingCalTarget);
+    const existingRest = parseGoalNumeric(userGoals.restCalTarget);
+    if (!existingTrain || !existingRest) {
+      const currentCal = parseGoalNumeric(userGoals.calTarget);
+      if (currentCal) {
+        const floor = currentCal < 1200 ? 800 : 1200;
+        userGoals.trainingCalTarget = Math.min(6000, Math.max(floor, Math.round((currentCal * 1.08) / 10) * 10));
+        userGoals.restCalTarget = Math.min(6000, Math.max(floor, Math.round((currentCal * 0.92) / 10) * 10));
+      } else {
+        const calc = calculateAutoRecompTargets();
+        if (calc.ok) {
+          userGoals.trainingCalTarget = calc.trainingCalTarget;
+          userGoals.restCalTarget = calc.restCalTarget;
+        }
+      }
+    }
+    save('fitdash_goals', userGoals);
+    _refreshGoalUISurfaces();
+    if (parseGoalNumeric(userGoals.trainingCalTarget) && parseGoalNumeric(userGoals.restCalTarget)) {
+      _setGoalsStatus(
+        `Training / Rest Day cycling enabled (Train ${userGoals.trainingCalTarget} · Rest ${userGoals.restCalTarget} kcal).`,
+        'success'
+      );
+    } else {
+      _setGoalsStatus('Training / Rest Day cycling enabled. Set a calorie target or complete Profile to compute split.', 'warn');
+    }
+  } else {
+    save('fitdash_goals', userGoals);
+    _refreshGoalUISurfaces();
+    _setGoalsStatus('Training / Rest Day cycling disabled. Using daily calorie target.', 'muted');
+  }
+}
+
+function maybeAutoRecalcGoals(reason) {
+  if (userGoals && userGoals.autoRecomp === true) {
+    return runAutoRecompCalculation({ apply: true, silent: true, reason });
+  }
+  renderRecompMetaLine();
+  return null;
+}
+
+function selectGoal(type, opts = {}) {
+  const normalized = typeof type === 'string' ? type.trim().toLowerCase() : '';
+  const val = (normalized === 'cut' || normalized === 'recomp' || normalized === 'bulk') ? normalized : 'recomp';
   document.querySelectorAll('.goal-radio').forEach(el => {
-    el.classList.toggle('active', el.dataset.val === type);
+    el.classList.toggle('active', el.dataset.val === val);
   });
-  userGoals._selectedGoal = type;
+  if (!userGoals || typeof userGoals !== 'object') userGoals = {};
+  userGoals._selectedGoal = val;
+
+  if (opts && opts.fromUser && userGoals.autoRecomp === true) {
+    userGoals.goalType = val;
+    runAutoRecompCalculation({ apply: true, silent: false, goalType: val });
+  } else {
+    renderRecompMetaLine();
+  }
 }
 
 function saveGoalSettings() {
-  userGoals = {
-    goalType:    userGoals._selectedGoal || 'recomp',
-    targetWeight:parseFloat(document.getElementById('s-target-weight').value) || null,
-    targetBF:    parseFloat(document.getElementById('s-target-bf').value) || null,
-    cuisinePref: document.getElementById('s-cuisine').value,
-    calTarget:   parseInt(document.getElementById('s-cal-target').value) || null,
-    proteinTarget: parseInt(document.getElementById('s-protein-target').value) || null,
-    carbTarget: parseInt(document.getElementById('s-carb-target').value) || null,
-    fatTarget: parseInt(document.getElementById('s-fat-target').value) || null,
-    waterTarget: parseInt(document.getElementById('s-water-target').value) || null,
+  if (!userGoals || typeof userGoals !== 'object') userGoals = {};
+  const fieldEls = [
+    ['targetWeight',  's-target-weight'],
+    ['targetBF',      's-target-bf'],
+    ['calTarget',     's-cal-target'],
+    ['proteinTarget', 's-protein-target'],
+    ['carbTarget',    's-carb-target'],
+    ['fatTarget',     's-fat-target'],
+    ['waterTarget',   's-water-target'],
+  ];
+
+  const cuisineEl = document.getElementById('s-cuisine');
+  const patch = {
+    goalType: userGoals._selectedGoal || userGoals.goalType || 'recomp',
+    cuisinePref: (cuisineEl && cuisineEl.value) ? cuisineEl.value : (userGoals.cuisinePref || 'both'),
   };
-  save('fitdash_goals', userGoals);
-  if(typeof renderNutritionSummary === 'function') renderNutritionSummary();
-  if(typeof renderDashboardNutritionSummary === 'function') renderDashboardNutritionSummary();
-  notifyAppContextChange();
-  alert('Goals saved!');
+
+  for (const [key, id] of fieldEls) {
+    const el = document.getElementById(id);
+    const rawStr = el && el.value !== undefined && el.value !== null ? String(el.value).trim() : '';
+    if (rawStr === '') {
+      patch[key] = null;
+      continue;
+    }
+    const spec = _GOAL_NUMERIC_RANGES[key];
+    const parsed = parseGoalNumeric(rawStr);
+    if (parsed === null || parsed < spec.min || parsed > spec.max) {
+      _setGoalsStatus(`${spec.label} must be between ${spec.min} and ${spec.max} ${spec.unit}.`, 'error');
+      return false;
+    }
+    patch[key] = spec.decimals > 0
+      ? Math.round(parsed * (10 ** spec.decimals)) / (10 ** spec.decimals)
+      : Math.round(parsed);
+  }
+
+  const autoRecomp = !!userGoals.autoRecomp;
+  const recompCycling = !!userGoals.recompCycling;
+  patch.autoRecomp = autoRecomp;
+  patch.recompCycling = recompCycling;
+
+  if (patch.calTarget !== null) {
+    const floor = patch.calTarget < 1200 ? 800 : 1200;
+    patch.trainingCalTarget = Math.min(6000, Math.max(floor, Math.round((patch.calTarget * 1.08) / 10) * 10));
+    patch.restCalTarget = Math.min(6000, Math.max(floor, Math.round((patch.calTarget * 0.92) / 10) * 10));
+  } else if (recompCycling) {
+    const calc = calculateAutoRecompTargets({ goalType: patch.goalType });
+    if (calc.ok) {
+      patch.trainingCalTarget = calc.trainingCalTarget;
+      patch.restCalTarget = calc.restCalTarget;
+    } else if (parseGoalNumeric(userGoals.trainingCalTarget) && parseGoalNumeric(userGoals.restCalTarget)) {
+      patch.trainingCalTarget = userGoals.trainingCalTarget;
+      patch.restCalTarget = userGoals.restCalTarget;
+    }
+  } else {
+    patch.trainingCalTarget = null;
+    patch.restCalTarget = null;
+  }
+
+  applyGoalUpdates(patch, { source: 'manual', allowClear: true, strict: true });
+  _setGoalsStatus('Goals saved.', 'success');
+  return true;
 }
 
 function loadModelOptions(selectedModel) {
@@ -2970,12 +3544,17 @@ function renderWater() {
     waterLog = { date: today, ml: 0 };
     save('fitdash_water', waterLog);
   }
-  const goal = userGoals.waterTarget || 3000;
-  document.getElementById('water-current').textContent = waterLog.ml;
-  document.getElementById('water-goal').textContent = goal;
+  const goal = (userGoals && userGoals.waterTarget) || 3000;
+  const curEl = document.getElementById('water-current');
+  const goalEl = document.getElementById('water-goal');
+  const fillEl = document.getElementById('water-fill');
+  if (curEl) curEl.textContent = waterLog.ml;
+  if (goalEl) goalEl.textContent = goal;
   const pct = Math.min(100, (waterLog.ml / goal) * 100);
-  document.getElementById('water-fill').style.width = pct + '%';
-  document.getElementById('water-fill').style.background = pct >= 100 ? 'var(--green)' : 'var(--blue)';
+  if (fillEl) {
+    fillEl.style.width = pct + '%';
+    fillEl.style.background = pct >= 100 ? 'var(--green)' : 'var(--blue)';
+  }
   if(typeof renderQuickLog === 'function') renderQuickLog();
 }
 
@@ -3253,6 +3832,7 @@ function logBodyComp() {
   document.getElementById('bc-neck').value = '';
   if(hipEl) hipEl.value = '';
   renderBodyComp();
+  maybeAutoRecalcGoals('bodycomp');
 }
 
 function logManualBF() {
@@ -3269,6 +3849,7 @@ function logManualBF() {
   save('fitdash_bodycomp', bodyComp);
   document.getElementById('bc-manual-bf').value = '';
   renderBodyComp();
+  maybeAutoRecalcGoals('bf');
 }
 
 function deleteBodyComp(date) {

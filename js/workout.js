@@ -2121,6 +2121,86 @@ function renderCustomExercises() {
 
 // ══ EXERCISE LIBRARY MODAL ═══════════════════════════════════
 let _exlibEscBound = false;
+let _exlibSyncInFlight = null;
+let _exlibAutoSyncing = false;
+let _exlibManualSyncSeq = 0;
+
+function _isExerciseLibraryModalOpen(modalEl) {
+  const modal = modalEl || (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+    ? document.getElementById('exercise-library-modal')
+    : null);
+  if(!modal) return false;
+  const hasOpenClass = Boolean(modal.classList && typeof modal.classList.contains === 'function' && modal.classList.contains('open'));
+  const isFlex = Boolean(modal.style && modal.style.display === 'flex');
+  return hasOpenClass || isFlex;
+}
+
+function syncExerciseDbDeduped({ force = false } = {}) {
+  if(typeof syncOnlineExerciseDb !== 'function') {
+    return Promise.resolve({ ok: false, error: 'Online exercise database sync is unavailable.' });
+  }
+  const useForce = Boolean(force);
+  if(!useForce && _exlibSyncInFlight) {
+    return _exlibSyncInFlight;
+  }
+  let p;
+  try {
+    p = Promise.resolve(syncOnlineExerciseDb({ force: useForce }));
+  } catch(err) {
+    const errMsg = err && err.message ? String(err.message) : String(err || 'Sync error');
+    return Promise.resolve({ ok: false, error: errMsg });
+  }
+  const tracked = p.catch(err => {
+    const errMsg = err && err.message ? String(err.message) : String(err || 'Sync error');
+    return { ok: false, error: errMsg };
+  }).finally(() => {
+    if(_exlibSyncInFlight === tracked) {
+      _exlibSyncInFlight = null;
+      _exlibAutoSyncing = false;
+    }
+  });
+  _exlibSyncInFlight = tracked;
+  return tracked;
+}
+
+function refreshExerciseLibraryModal() {
+  if(!_isExerciseLibraryModalOpen()) return false;
+  _exlibRefreshHeader();
+  renderExerciseLibraryList();
+  return true;
+}
+
+function _maybeAutoSyncExerciseLibrary() {
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if(!isOnline) return null;
+  if(typeof getExerciseDbStatus !== 'function' || typeof syncOnlineExerciseDb !== 'function') return null;
+  const st = getExerciseDbStatus();
+  if(!st || st.onlineCount !== 0) return null;
+
+  const seqAtStart = _exlibManualSyncSeq;
+  _exlibAutoSyncing = true;
+  _exlibRefreshHeader();
+
+  return syncExerciseDbDeduped({ force: false }).then(res => {
+    if(_exlibManualSyncSeq === seqAtStart) {
+      _exlibAutoSyncing = false;
+      if(_isExerciseLibraryModalOpen()) {
+        _exlibRefreshHeader();
+        renderExerciseLibraryList();
+      }
+    }
+    return res;
+  }).catch(() => {
+    if(_exlibManualSyncSeq === seqAtStart) {
+      _exlibAutoSyncing = false;
+      if(_isExerciseLibraryModalOpen()) {
+        _exlibRefreshHeader();
+        renderExerciseLibraryList();
+      }
+    }
+    return { ok: false, error: 'Sync failed' };
+  });
+}
 
 function _exlibFormatBadge(val) {
   const s = String(val || '').trim().toLowerCase();
@@ -2147,7 +2227,8 @@ function _exlibRefreshHeader(statusMessage) {
     : { offlineCount: 0, onlineCount: 0, totalCount: 0, syncedAt: null };
   const metaEl = document.getElementById('exlib-count-meta');
   if(metaEl) {
-    metaEl.textContent = `${st.offlineCount} offline · ${st.onlineCount} online (${st.totalCount} total)`;
+    const baseMeta = `${st.offlineCount} offline · ${st.onlineCount} online (${st.totalCount} total)`;
+    metaEl.textContent = _exlibAutoSyncing ? `${baseMeta} · Syncing online exercises...` : baseMeta;
   }
   const syncBtn = document.getElementById('exlib-sync-btn');
   if(syncBtn && !syncBtn.disabled) {
@@ -2238,18 +2319,20 @@ function openExerciseLibraryModal() {
   }
 
   modal.style.display = 'flex';
+  if(modal.classList && typeof modal.classList.add === 'function') modal.classList.add('open');
   _exlibRefreshHeader('');
   renderExerciseLibraryList();
 
   if(typeof hydrateExerciseDbFromIDB === 'function' && typeof getExerciseDbStatus === 'function' && !getExerciseDbStatus().hydrated) {
     hydrateExerciseDbFromIDB().then(() => {
-      const curModal = document.getElementById('exercise-library-modal');
-      if(curModal && curModal.style.display === 'flex') {
+      if(_isExerciseLibraryModalOpen()) {
         _exlibRefreshHeader();
         renderExerciseLibraryList();
       }
     }).catch(() => {});
   }
+
+  _maybeAutoSyncExerciseLibrary();
 
   const searchEl = document.getElementById('exlib-search');
   if(searchEl && typeof searchEl.focus === 'function') {
@@ -2260,7 +2343,10 @@ function openExerciseLibraryModal() {
 
 function closeExerciseLibraryModal() {
   const modal = document.getElementById('exercise-library-modal');
-  if(modal) modal.style.display = 'none';
+  if(modal) {
+    modal.style.display = 'none';
+    if(modal.classList && typeof modal.classList.remove === 'function') modal.classList.remove('open');
+  }
   if (typeof notifyAppContextChange === 'function') notifyAppContextChange();
 }
 
@@ -2393,6 +2479,8 @@ async function triggerExerciseDbSync(force = false) {
     _exlibSetStatus('Online exercise database sync is unavailable.');
     return { ok: false, error: 'Online exercise database sync is unavailable.' };
   }
+  _exlibManualSyncSeq++;
+  _exlibAutoSyncing = false;
   const syncBtn = document.getElementById('exlib-sync-btn');
   if(syncBtn) {
     syncBtn.disabled = true;
@@ -2401,7 +2489,7 @@ async function triggerExerciseDbSync(force = false) {
   _exlibSetStatus('Syncing online exercise database...');
   let res;
   try {
-    res = await syncOnlineExerciseDb({ force: Boolean(force) });
+    res = await syncExerciseDbDeduped({ force: Boolean(force) });
     if(res && res.ok) {
       _exlibSetStatus(`Synced! ${res.totalCount} exercises available (${res.offlineCount} offline · ${res.onlineCount} online).`);
     } else {

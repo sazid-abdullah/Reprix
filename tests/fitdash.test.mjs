@@ -867,7 +867,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
 
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
     assert.match(
       sw,
       /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
@@ -3203,7 +3203,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4941,7 +4941,7 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
 
   it('service-worker v32 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -6292,9 +6292,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v32
+    // 5. service-worker.js at fitdash-shell-v33
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
   });
 });
 
@@ -6842,7 +6842,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v32'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
   });
 });
 
@@ -8302,5 +8302,692 @@ describe('Brand Identity, Kinetic Intro Splash & Swarm AI Orchestrator (SW v32)'
     assert.ok(aiSrc.includes('buildSystemPrompt({ userText: text })'), 'sendChatMessage must pass { userText: text } to buildSystemPrompt');
     const initCalls = aiSrc.match(/(?<!function\s)initAIChatHistory\s*\(\s*\)/g) || [];
     assert.equal(initCalls.length, 1, `Expected 1 top-level initAIChatHistory() call, found ${initCalls.length}`);
+  });
+});
+
+describe('Goals Applied Fix, Auto-Recomp Engine, AI Recomp Strategist & Online Auto-Sync (SW v33)', () => {
+  function makeInteractiveEl(id = '', tag = 'div') {
+    const classes = new Set();
+    const listeners = new Map();
+    const el = {
+      ...makeElementStub(id),
+      tagName: tag.toUpperCase(),
+      checked: false,
+      children: [],
+      classList: {
+        add(...names) { names.forEach(n => classes.add(n)); },
+        remove(...names) { names.forEach(n => classes.delete(n)); },
+        toggle(name, force) {
+          if (force === undefined) {
+            if (classes.has(name)) { classes.delete(name); return false; }
+            classes.add(name); return true;
+          }
+          if (force) classes.add(name);
+          else classes.delete(name);
+          return Boolean(force);
+        },
+        contains(name) { return classes.has(name); },
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        if (!listeners.has(type)) return;
+        listeners.set(type, listeners.get(type).filter(f => f !== fn));
+      },
+      dispatchClick() {
+        if (typeof el.onclick === 'function') el.onclick({ target: el, currentTarget: el });
+        for (const fn of (listeners.get('click') || [])) fn({ target: el, currentTarget: el });
+      },
+      appendChild(child) {
+        el.children.push(child);
+        return child;
+      },
+      querySelector(sel) {
+        const attrMatch = sel.match(/^\[([a-z0-9_-]+)="([^"]+)"\]$/i);
+        if (attrMatch) {
+          const [, attr, val] = attrMatch;
+          if (attr === 'data-ai-action') {
+            return el.children.find(c => c.dataset && c.dataset.aiAction === val) || null;
+          }
+          if (attr === 'data-recomp-action') {
+            const idMap = {
+              apply: 'btn-ai-recomp-apply',
+              dismiss: 'btn-ai-recomp-dismiss',
+              setup: 'btn-ai-recomp-setup',
+              offline: 'btn-ai-recomp-offline',
+            };
+            return el._lookupById ? el._lookupById(idMap[val]) : null;
+          }
+        }
+        return null;
+      },
+    };
+    return el;
+  }
+
+  function setupRecompSandbox(scripts = ['js/state.js', 'js/ui.js', 'js/ai.js'], extraGlobals = {}) {
+    const els = new Map();
+    const getEl = (id) => {
+      if (!els.has(id)) {
+        const el = makeInteractiveEl(id);
+        el._lookupById = (targetId) => (targetId ? getEl(targetId) : null);
+        els.set(id, el);
+      }
+      return els.get(id);
+    };
+
+    const goalRadios = ['cut', 'recomp', 'bulk'].map(val => {
+      const r = makeInteractiveEl(`goal-radio-${val}`);
+      r.dataset = { val };
+      return r;
+    });
+
+    const refreshCalls = {
+      renderCalorieTracker: 0,
+      renderNutritionSummary: 0,
+      renderDashboardNutritionSummary: 0,
+      renderWater: 0,
+      renderDashboard: 0,
+      notifyAppContextChange: 0,
+      renderBodyComp: 0,
+      renderWeightChart: 0,
+      renderWeightHistory: 0,
+    };
+
+    const ctx = createFitDashSandbox({
+      history: { state: null, pushState() {}, replaceState() {} },
+      location: { protocol: 'https:', hash: '' },
+      renderCalorieTracker() { refreshCalls.renderCalorieTracker++; },
+      renderNutritionSummary() { refreshCalls.renderNutritionSummary++; },
+      renderDashboardNutritionSummary() { refreshCalls.renderDashboardNutritionSummary++; },
+      renderWater() { refreshCalls.renderWater++; },
+      renderDashboard() { refreshCalls.renderDashboard++; },
+      notifyAppContextChange() { refreshCalls.notifyAppContextChange++; },
+      renderBodyComp() { refreshCalls.renderBodyComp++; },
+      renderWeightChart() { refreshCalls.renderWeightChart++; },
+      renderWeightHistory() { refreshCalls.renderWeightHistory++; },
+      renderChatMessages() {},
+      renderChatHistory: async () => {},
+      initAIChatHistory: async () => {},
+      renderAIPlan() {},
+      renderWorkouts() {},
+      renderCircHistory() {},
+      renderProgress() {},
+      renderCustomExercises() {},
+      renderScheduleSettings() {},
+      renderThemeSettings() {},
+      renderCloudSettings() {},
+      renderHealthConnectUI() {},
+      renderReminderSettings() {},
+      renderUIPrefsSettings() {},
+      ...extraGlobals,
+    });
+
+    ctx.document.getElementById = (id) => getEl(id);
+    ctx.document.createElement = (tag) => makeInteractiveEl('', tag);
+    ctx.document.querySelectorAll = (sel) => {
+      if (sel === '.goal-radio') return goalRadios;
+      return [];
+    };
+
+    loadScripts(ctx, scripts);
+
+    // Re-wrap UI hooks after js/ui.js loads so we can observe calls while still running real logic where needed
+    for (const fnName of ['renderCalorieTracker', 'renderNutritionSummary', 'renderDashboardNutritionSummary', 'notifyAppContextChange']) {
+      const prev = ctx[fnName];
+      ctx[fnName] = (...args) => {
+        refreshCalls[fnName]++;
+        if (typeof prev === 'function') return prev(...args);
+      };
+    }
+
+    return { ctx, els, getEl, goalRadios, refreshCalls };
+  }
+
+  it('FITDASH_GOALS & FITDASH_CAL parse formatted strings/aliases, update open Settings inputs immediately, and never falsely show Goals applied', () => {
+    // 1. Integrated with js/ui.js applyGoalUpdates()
+    const { ctx, getEl, goalRadios, refreshCalls } = setupRecompSandbox(['js/state.js', 'js/ui.js', 'js/ai.js']);
+    vm.runInContext(`
+      userProfile = { height: 176, weight: 76, age: 27, gender: 'male', activity: 'moderate' };
+      userGoals = { goalType: 'recomp', calTarget: 2300, proteinTarget: 140, carbTarget: 240, fatTarget: 70, waterTarget: 2500 };
+    `, ctx);
+    ctx.renderSettings();
+
+    const host = makeInteractiveEl('chat-msg-goals');
+    const msg = 'Here are your updated targets:\n|||FITDASH_GOALS|||{"calories":"1,990 kcal","protein":"165g","carbs":"195 g","fats":"62g","water":"3,500 ml","targetWeight":"71.5 kg","targetBF":"14.5%","goalType":"cut"}|||END_GOALS|||';
+    ctx.attachAIActions(host, msg);
+    assert.equal(host.children.length, 1, 'Valid formatted FITDASH_GOALS must attach Apply button');
+    assert.equal(host.children[0].textContent, '✅ Apply goal changes');
+
+    host.children[0].onclick();
+    assert.equal(host.children[0].textContent, '✓ Goals applied');
+    assert.equal(host.children[0].disabled, true);
+
+    const goals = JSON.parse(vm.runInContext('JSON.stringify(userGoals)', ctx));
+    assert.equal(goals.calTarget, 1990);
+    assert.equal(goals.proteinTarget, 165);
+    assert.equal(goals.carbTarget, 195);
+    assert.equal(goals.fatTarget, 62);
+    assert.equal(goals.waterTarget, 3500);
+    assert.equal(goals.targetWeight, 71.5);
+    assert.equal(goals.targetBF, 14.5);
+    assert.equal(goals.goalType, 'cut');
+
+    // Persisted in fitdash_goals
+    const persisted = JSON.parse(ctx.localStorage.getItem('fitdash_goals'));
+    assert.equal(persisted.calTarget, 1990);
+    assert.equal(persisted.proteinTarget, 165);
+    assert.equal(persisted.waterTarget, 3500);
+
+    // Open Settings inputs & goal radio selection updated IMMEDIATELY
+    assert.equal(String(getEl('s-cal-target').value), '1990');
+    assert.equal(String(getEl('s-protein-target').value), '165');
+    assert.equal(String(getEl('s-carb-target').value), '195');
+    assert.equal(String(getEl('s-fat-target').value), '62');
+    assert.equal(String(getEl('s-water-target').value), '3500');
+    assert.equal(goalRadios[0].classList.contains('active'), true, 'Cut radio must be active immediately');
+    assert.equal(goalRadios[1].classList.contains('active'), false);
+    assert.ok(refreshCalls.renderCalorieTracker >= 1);
+    assert.ok(refreshCalls.renderNutritionSummary >= 1);
+    assert.ok(refreshCalls.renderDashboardNutritionSummary >= 1);
+    assert.ok(refreshCalls.notifyAppContextChange >= 1);
+
+    // 2. FITDASH_CAL with formatted string updates userGoals & #s-cal-target immediately
+    const calHost = makeInteractiveEl('chat-msg-cal');
+    ctx.attachAIActions(calHost, '|||FITDASH_CAL|||{"value":"2,120 kcal"}|||END_CAL|||');
+    assert.equal(calHost.children.length, 1);
+    calHost.children[0].onclick();
+    assert.equal(vm.runInContext('userGoals.calTarget', ctx), 2120);
+    assert.equal(String(getEl('s-cal-target').value), '2120');
+    assert.equal(calHost.children[0].textContent, '✓ Applied!');
+    assert.equal(calHost.children[0].disabled, true);
+
+    // 3. Empty / invalid FITDASH_GOALS does not attach a button or falsely show Goals applied
+    for (const invalidBlock of [
+      '{}',
+      '{"calTarget":"invalid","proteinTarget":-20,"waterTarget":false,"carbTarget":""}',
+      '{"goalType":"unknown"}',
+    ]) {
+      const badHost = makeInteractiveEl('chat-msg-bad-goals');
+      ctx.attachAIActions(badHost, `|||FITDASH_GOALS|||${invalidBlock}|||END_GOALS|||`);
+      assert.equal(badHost.children.length, 0, `Invalid FITDASH_GOALS (${invalidBlock}) must not attach button`);
+    }
+
+    // 4. If applyGoalUpdates reports 0 updated fields, button must NOT falsely claim "✓ Goals applied"
+    const origApply = ctx.applyGoalUpdates;
+    ctx.applyGoalUpdates = () => ({ ok: false, updatedFields: [], goals: vm.runInContext('userGoals', ctx) });
+    const failHost = makeInteractiveEl('chat-msg-fail-apply');
+    ctx.attachAIActions(failHost, '|||FITDASH_GOALS|||{"calories":"2,050 kcal"}|||END_GOALS|||');
+    assert.equal(failHost.children.length, 1);
+    failHost.children[0].onclick();
+    assert.notEqual(failHost.children[0].textContent, '✓ Goals applied');
+    assert.equal(failHost.children[0].disabled, false);
+    ctx.applyGoalUpdates = origApply;
+
+    // 5. Standalone js/ai.js fallback (without js/ui.js loaded) also updates open Settings inputs
+    const standalone = setupRecompSandbox(['js/state.js', 'js/ai.js']);
+    const standaloneHost = makeInteractiveEl('chat-msg-standalone');
+    standalone.ctx.attachAIActions(standaloneHost, '|||FITDASH_GOALS|||{"kcal":"1,880 kcal","protein":"155g","waterMl":"3,200 ml"}|||END_GOALS|||');
+    assert.equal(standaloneHost.children.length, 1);
+    standaloneHost.children[0].onclick();
+    assert.equal(standaloneHost.children[0].textContent, '✓ Goals applied');
+    assert.equal(String(standalone.getEl('s-cal-target').value), '1880');
+    assert.equal(String(standalone.getEl('s-protein-target').value), '155');
+    assert.equal(String(standalone.getEl('s-water-target').value), '3200');
+  });
+
+  it('Offline Auto-Recomp Engine uses Katch-McArdle vs Mifflin-St Jeor, cycles training/rest days, auto-recalcs on weight/BF logs, and validates saveGoalSettings()', () => {
+    const { ctx, getEl } = setupRecompSandbox(['js/state.js', 'js/ui.js']);
+    const today = ctx.getLocalDateStr();
+    const todayDow = new Date().getDay();
+
+    // 1. Mifflin-St Jeor fallback when no BF% logged (male, 80kg, 178cm, 28yo, moderate, recomp -> 0% adjustment)
+    vm.runInContext(`
+      userProfile = { height: 178, weight: 80, age: 28, gender: 'male', activity: 'moderate' };
+      weights = [{ date: '${today}', val: 80 }];
+      bodyComp = [];
+      userGoals = { goalType: 'recomp' };
+    `, ctx);
+    const mifflin = JSON.parse(JSON.stringify(ctx.calculateAutoRecompTargets()));
+    assert.equal(mifflin.ok, true);
+    assert.equal(mifflin.method, 'mifflin-st-jeor');
+    assert.equal(mifflin.leanMassKg, null);
+    assert.equal(mifflin.bmr, Math.round(10 * 80 + 6.25 * 178 - 5 * 28 + 5)); // 1778
+    assert.equal(mifflin.tdee, Math.round((10 * 80 + 6.25 * 178 - 5 * 28 + 5) * 1.55));
+    assert.equal(mifflin.proteinTarget, 160); // 2.0 g/kg
+    assert.equal(mifflin.fatTarget, 64); // 0.8 g/kg
+    assert.equal(mifflin.waterTarget, 2800); // round(80*35/100)*100
+    assert.ok(mifflin.trainingCalTarget > mifflin.calTarget);
+    assert.ok(mifflin.restCalTarget < mifflin.calTarget);
+
+    // 2. Katch-McArdle when valid BF% is logged (20% BF male recomp -> -7% deficit, 2.2 g/kg LBM protein)
+    vm.runInContext(`
+      bodyComp = [{ date: '${today}', bf: 20, leanMass: 64, fatMass: 16, method: 'navy' }];
+    `, ctx);
+    const katch = JSON.parse(JSON.stringify(ctx.calculateAutoRecompTargets()));
+    assert.equal(katch.ok, true);
+    assert.equal(katch.method, 'katch-mcardle');
+    assert.equal(katch.leanMassKg, 64);
+    assert.equal(katch.bmr, Math.round(370 + 21.6 * 64)); // 1752
+    assert.equal(katch.calTarget, Math.round((katch.tdee * 0.93) / 10) * 10);
+    assert.equal(katch.proteinTarget, Math.round(2.2 * 64)); // 141
+
+    // Cut (-18%) and Bulk (+10%) targets
+    const cutCalc = JSON.parse(JSON.stringify(ctx.calculateAutoRecompTargets({ goalType: 'cut' })));
+    const bulkCalc = JSON.parse(JSON.stringify(ctx.calculateAutoRecompTargets({ goalType: 'bulk' })));
+    assert.equal(cutCalc.calTarget, Math.round((cutCalc.tdee * 0.82) / 10) * 10);
+    assert.equal(bulkCalc.calTarget, Math.round((bulkCalc.tdee * 1.10) / 10) * 10);
+    assert.equal(bulkCalc.proteinTarget, Math.round(1.8 * 80));
+
+    // 3. Training / Rest day cycling in getTodayCalorieTarget()
+    ctx.applyGoalUpdates({
+      calTarget: 2200,
+      recompCycling: true,
+      trainingCalTarget: 2380,
+      restCalTarget: 2020,
+    }, { source: 'auto' });
+
+    const trainPlan = Array.from({ length: 7 }, (_, i) => (i === todayDow ? { routine: 'push_day' } : { routine: 'rest' }));
+    ctx.weekPlan = trainPlan;
+    assert.equal(ctx.getTodayCalorieTarget(), 2380, 'Training day must return trainingCalTarget');
+
+    const restPlan = Array.from({ length: 7 }, () => ({ routine: 'rest' }));
+    ctx.weekPlan = restPlan;
+    assert.equal(ctx.getTodayCalorieTarget(), 2020, 'Rest day must return restCalTarget');
+
+    ctx.toggleRecompCycling(false);
+    assert.equal(ctx.getTodayCalorieTarget(), 2200, 'Disabling cycling restores base calTarget');
+
+    // 4. Automatic recalculation on recordWeight() and logBodyComp() when autoRecomp === true
+    ctx.toggleAutoRecomp(true);
+    const calAt80 = vm.runInContext('userGoals.calTarget', ctx);
+    assert.equal(calAt80, katch.calTarget);
+
+    ctx.recordWeight(74);
+    const calAt74 = vm.runInContext('userGoals.calTarget', ctx);
+    assert.ok(calAt74 < calAt80, `recordWeight(74) with autoRecomp=true must lower calTarget (${calAt74} < ${calAt80})`);
+
+    getEl('bc-waist').value = '78';
+    getEl('bc-neck').value = '38';
+    ctx.logBodyComp();
+    const afterBc = JSON.parse(vm.runInContext('JSON.stringify(userGoals)', ctx));
+    assert.equal(afterBc.goalSource, 'auto');
+    assert.ok(afterBc.calTarget > 0);
+
+    // 5. saveGoalSettings() strictly rejects out-of-range inputs and preserves existing goals
+    const beforeInvalid = JSON.parse(vm.runInContext('JSON.stringify(userGoals)', ctx));
+    getEl('s-target-weight').value = '70';
+    getEl('s-target-bf').value = '14';
+    getEl('s-cuisine').value = 'both';
+    getEl('s-cal-target').value = '500'; // below min 800
+    getEl('s-protein-target').value = '160';
+    getEl('s-carb-target').value = '200';
+    getEl('s-fat-target').value = '60';
+    getEl('s-water-target').value = '3000';
+
+    const rejected = ctx.saveGoalSettings();
+    assert.equal(rejected, false, 'saveGoalSettings() must reject out-of-range calTarget=500');
+    assert.match(getEl('goals-status').textContent, /800|6000|calories/i);
+    assert.equal(vm.runInContext('userGoals.calTarget', ctx), beforeInvalid.calTarget, 'Invalid save must not mutate userGoals');
+
+    // Valid save succeeds and preserves autoRecomp flag
+    getEl('s-cal-target').value = '2150';
+    const accepted = ctx.saveGoalSettings();
+    assert.equal(accepted, true, 'Valid saveGoalSettings() must succeed');
+    const afterValid = JSON.parse(vm.runInContext('JSON.stringify(userGoals)', ctx));
+    assert.equal(afterValid.calTarget, 2150);
+    assert.equal(afterValid.autoRecomp, true, 'saveGoalSettings() must preserve autoRecomp');
+    assert.equal(afterValid.goalSource, 'manual');
+  });
+
+  it('AI Recomp Strategist parses/clamps strict JSON, blocks Privacy Mode, and renders escaped preview with 1-tap apply', async () => {
+    const { ctx, getEl } = setupRecompSandbox(['js/state.js', 'js/ui.js', 'js/ai.js']);
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      userProfile = { height: 175, weight: 78, age: 29, gender: 'male', activity: 'moderate' };
+      weights = [{ date: '${today}', val: 78 }];
+      bodyComp = [{ date: '${today}', bf: 19, leanMass: 63.2, fatMass: 14.8, method: 'navy' }];
+      userGoals = { goalType: 'recomp', calTarget: 2250, proteinTarget: 150, carbTarget: 220, fatTarget: 65, waterTarget: 3000 };
+      aiConfig = { provider: 'groq', model: 'llama-3.1-8b-instant', apiKeys: { groq: 'test-key' }, shareHealthData: false };
+    `, ctx);
+
+    // 1. Privacy Mode strictly blocks LLM call
+    let aiCallCount = 0;
+    const privRes = await ctx.generateAIRecompStrategy({
+      callAIImpl: async () => { aiCallCount++; return '{}'; },
+    });
+    assert.equal(privRes.ok, false);
+    assert.equal(privRes.privacyBlocked, true);
+    assert.equal(aiCallCount, 0, 'Privacy Mode must never invoke the LLM');
+
+    // 2. Normal mode parses fenced JSON + formatted strings and clamps extreme values to safe limits
+    vm.runInContext('aiConfig.shareHealthData = true;', ctx);
+    const mockReply = '```json\n' + JSON.stringify({
+      goalType: 'cut',
+      calTarget: '9000 kcal',
+      proteinTarget: '500g',
+      carbTarget: '10g',
+      fatTarget: '500g',
+      waterTarget: '9500 ml',
+      trainingCalTarget: '6200 kcal',
+      restCalTarget: '400 kcal',
+      timelineWeeks: 12,
+      summary: 'Aggressive cut <img src=x onerror=alert(1)> for lean retention.',
+      adjustments: ['Keep protein high <script>evil()</script>', 'Prioritize 7.5h sleep'],
+    }) + '\n```';
+
+    const stratRes = await ctx.generateAIRecompStrategy({
+      callAIImpl: async () => { aiCallCount++; return mockReply; },
+    });
+    assert.equal(aiCallCount, 1);
+    assert.equal(stratRes.ok, true);
+    assert.equal(stratRes.source, 'ai');
+    assert.equal(stratRes.strategy.goalType, 'cut');
+    assert.equal(stratRes.strategy.calTarget, 5500, 'calTarget clamped to max 5500');
+    assert.equal(stratRes.strategy.proteinTarget, 350, 'proteinTarget clamped to max 350');
+    assert.equal(stratRes.strategy.carbTarget, 30, 'carbTarget clamped to min 30');
+    assert.equal(stratRes.strategy.fatTarget, 250, 'fatTarget clamped to max 250');
+    assert.equal(stratRes.strategy.waterTarget, 6000, 'waterTarget clamped to max 6000');
+    assert.equal(stratRes.strategy.trainingCalTarget, 5500);
+    assert.equal(stratRes.strategy.restCalTarget, 1000);
+
+    // 3. runAIRecompOptimizer() renders escaped preview and applies cleanly via 1-tap Apply button
+    const btn = getEl('btn-ai-recomp');
+    btn.textContent = '✨ AI Optimize';
+    const realisticReply = JSON.stringify({
+      goalType: 'recomp',
+      calTarget: 2080,
+      proteinTarget: 162,
+      carbTarget: 205,
+      fatTarget: 64,
+      waterTarget: 3200,
+      trainingCalTarget: 2240,
+      restCalTarget: 1920,
+      timelineWeeks: 10,
+      summary: 'Tight recomp <script>alert("xss")</script> plan.',
+      adjustments: ['Hit 162g protein daily', 'Cycle carbs <b>around training</b>'],
+    });
+
+    const optRes = await ctx.runAIRecompOptimizer({ callAIImpl: async () => realisticReply });
+    assert.equal(optRes.ok, true);
+    assert.equal(btn.disabled, false, 'Button must be re-enabled after runAIRecompOptimizer completes');
+    assert.equal(btn.textContent, '✨ AI Optimize');
+
+    const preview = getEl('ai-recomp-preview');
+    assert.equal(preview.hidden, false);
+    assert.ok(preview.innerHTML.includes('recomp-diff-grid'));
+    assert.ok(preview.innerHTML.includes('recomp-diff-item'));
+    assert.ok(preview.innerHTML.includes('recomp-adjustments'));
+    assert.equal(preview.innerHTML.includes('<script>'), false, 'XSS <script> must be escaped');
+    assert.ok(preview.innerHTML.includes('&lt;script&gt;'));
+    assert.equal(preview.innerHTML.includes('<b>around training</b>'), false, 'HTML tags in adjustments must be escaped');
+
+    // Click 1-tap Apply button
+    const applyBtn = getEl('btn-ai-recomp-apply');
+    applyBtn.dispatchClick();
+    assert.equal(applyBtn.disabled, true);
+    assert.equal(applyBtn.textContent, '✓ Applied');
+    assert.equal(vm.runInContext('userGoals.calTarget', ctx), 2080);
+    assert.equal(vm.runInContext('userGoals.proteinTarget', ctx), 162);
+    assert.equal(vm.runInContext('userGoals.trainingCalTarget', ctx), 2240);
+    assert.equal(vm.runInContext('userGoals.restCalTarget', ctx), 1920);
+    assert.equal(vm.runInContext('userGoals.goalSource', ctx), 'ai-recomp');
+    assert.equal(String(getEl('s-cal-target').value), '2080');
+    assert.ok(getEl('goals-status').textContent.includes('2080'));
+
+    // Click Dismiss button
+    getEl('btn-ai-recomp-dismiss').dispatchClick();
+    assert.equal(preview.hidden, true);
+    assert.equal(preview.innerHTML, '');
+  });
+
+  it('Online Library Auto-Sync covers bootstrapOnlineLibraries(), Exercise Library modal auto-sync, debounced OFF food search, and MealDB starter discovery', async () => {
+    // 1. bootstrapOnlineLibraries() in js/app.js
+    {
+      const els = new Map();
+      const getEl = (id) => {
+        if (!els.has(id)) els.set(id, makeInteractiveEl(id));
+        return els.get(id);
+      };
+      const exModal = getEl('exercise-library-modal');
+      exModal.classList.add('open');
+
+      let exHydrated = 0;
+      let nutHydrated = 0;
+      let exSyncArgs = [];
+      let mealPrewarmArgs = [];
+      let modalRefreshed = 0;
+      let onlineCount = 0;
+
+      const ctx = createFitDashSandbox({
+        userProfile: { height: 175, weight: 75, age: 28, gender: 'male', activity: 'moderate' },
+        renderHVFilters() {},
+        renderHVRecipes() {},
+        renderDashboard() {},
+        renderCalorieTracker() {},
+        renderIngredientBuilder() {},
+        renderSavedCustomDishes() {},
+        renderBodyComp() {},
+        renderAIPlan() {},
+        renderCircHistory() {},
+        hydrateExerciseDbFromIDB: async () => { exHydrated++; },
+        getExerciseDbStatus: () => ({ offlineCount: 150, onlineCount, totalCount: 150 + onlineCount, syncedAt: null }),
+        syncOnlineExerciseDb: async (args) => {
+          exSyncArgs.push(args);
+          onlineCount = 800;
+          return { ok: true, offlineCount: 150, onlineCount: 800, totalCount: 950 };
+        },
+        refreshExerciseLibraryModal: () => { modalRefreshed++; },
+        hydrateNutritionDbFromIDB: async () => { nutHydrated++; },
+        getNutritionDbStatus: () => ({ offlineFoodCount: 103, cachedFoodCount: 0, totalFoodCount: 103, cachedRecipeCount: 0 }),
+        searchMealDbRecipes: async (args) => {
+          mealPrewarmArgs.push(args);
+          return { ok: true, items: [{ id: 'mealdb_1', name: 'Chicken Handi', stub: true }] };
+        },
+      });
+      ctx.document.getElementById = getEl;
+      // Leave document.readyState unset so loading js/app.js does not auto-fire before our explicit test call
+      loadScripts(ctx, ['js/app.js']);
+      assert.equal(exSyncArgs.length, 0, 'Boot guard must not auto-fire when document.readyState/fetch are absent');
+
+      const bootRes = await ctx.bootstrapOnlineLibraries();
+      assert.equal(exHydrated, 1);
+      assert.equal(nutHydrated, 1);
+      assert.equal(exSyncArgs.length, 1);
+      assert.equal(exSyncArgs[0].force, false);
+      assert.equal(modalRefreshed, 1, 'Open #exercise-library-modal must refresh after background boot sync');
+      assert.equal(mealPrewarmArgs.length, 1);
+      assert.equal(mealPrewarmArgs[0].category, 'Chicken');
+      assert.equal(mealPrewarmArgs[0].halalOnly, true);
+      assert.equal(mealPrewarmArgs[0].limit, 12);
+      assert.equal(bootRes.exercise.synced, true);
+      assert.equal(bootRes.nutrition.prewarmed, true);
+
+      // Offline call resolves cleanly without firing sync or prewarm
+      ctx.navigator.onLine = false;
+      onlineCount = 0;
+      const offlineRes = await ctx.bootstrapOnlineLibraries();
+      assert.equal(exSyncArgs.length, 1, 'Offline bootstrap must not call syncOnlineExerciseDb');
+      assert.equal(mealPrewarmArgs.length, 1, 'Offline bootstrap must not call searchMealDbRecipes');
+      assert.equal(offlineRes.exercise.skipped, true);
+      assert.equal(offlineRes.nutrition.skipped, true);
+    }
+
+    // 2. openExerciseLibraryModal() auto-sync deduplicates concurrent calls, shows syncing banner, and refreshes on resolve
+    {
+      const els = new Map();
+      const getEl = (id) => {
+        if (!els.has(id)) els.set(id, makeInteractiveEl(id));
+        return els.get(id);
+      };
+      let syncCalls = 0;
+      let resolveSync;
+      let onlineCount = 0;
+
+      const ctx = createFitDashSandbox({
+        history: { state: null, pushState() {}, replaceState() {} },
+        location: { protocol: 'https:', hash: '' },
+        notifyAppContextChange() {},
+        getExerciseDbStatus: () => ({ offlineCount: 150, onlineCount, totalCount: 150 + onlineCount, syncedAt: null, hydrated: true }),
+        searchExerciseLibrary: () => [
+          { id: 'barbell-bench', name: 'Barbell Bench Press', primary: ['chest'], equipment: 'barbell', level: 'intermediate', source: 'offline' },
+          ...(onlineCount > 0 ? [{ id: 'online-cable-fly', name: 'Cable Fly', primary: ['chest'], equipment: 'cable', level: 'beginner', source: 'online' }] : []),
+        ],
+        syncOnlineExerciseDb: (args) => {
+          syncCalls++;
+          assert.equal(args.force, false);
+          return new Promise(resolve => { resolveSync = resolve; });
+        },
+      });
+      ctx.document.getElementById = getEl;
+      ctx.document.createElement = (tag) => makeInteractiveEl('', tag);
+      loadScripts(ctx, ['js/data.js', 'js/state.js', 'js/progression.js', 'js/routines.js', 'js/workout.js']);
+
+      ctx.openExerciseLibraryModal();
+      assert.equal(syncCalls, 1, 'Opening Exercise Library with onlineCount=0 must auto-sync');
+      assert.ok(getEl('exlib-count-meta').textContent.includes('Syncing online exercises...'));
+      assert.ok(getEl('exlib-results').innerHTML.includes('Barbell Bench Press'), 'Offline exercises remain usable during sync');
+
+      // Reopening while sync is in flight must deduplicate (still 1 call)
+      ctx.openExerciseLibraryModal();
+      assert.equal(syncCalls, 1, 'Concurrent modal reopen must deduplicate in-flight sync');
+
+      onlineCount = 800;
+      resolveSync({ ok: true, offlineCount: 150, onlineCount: 800, totalCount: 950 });
+      await new Promise(r => setImmediate(r));
+      await new Promise(r => setImmediate(r));
+
+      assert.equal(getEl('exlib-count-meta').textContent.includes('Syncing online exercises...'), false);
+      assert.ok(getEl('exlib-count-meta').textContent.includes('800 online'));
+      assert.ok(getEl('exlib-results').innerHTML.includes('Cable Fly'), 'Online exercises must auto-render after sync resolves');
+    }
+
+    // 3. Debounced automatic OpenFoodFacts search + monotonic stale-response guard + MealDB auto-discovery in js/nutrition.js
+    {
+      const els = new Map();
+      const getEl = (id) => {
+        if (!els.has(id)) els.set(id, makeInteractiveEl(id));
+        return els.get(id);
+      };
+
+      const timers = [];
+      let nextTimerId = 1;
+      const offCalls = [];
+      const offResolvers = new Map();
+      const mealDbCalls = [];
+      const mealDbResolvers = [];
+
+      const ctx = createFitDashSandbox({
+        fetch: async () => ({ ok: true, json: async () => ({}) }),
+        setTimeout(fn, ms) {
+          const id = nextTimerId++;
+          timers.push({ id, fn, ms, cleared: false });
+          return id;
+        },
+        clearTimeout(id) {
+          const t = timers.find(item => item.id === id);
+          if (t) t.cleared = true;
+        },
+        notifyAppContextChange() {},
+        getNutritionDbStatus: () => ({ offlineFoodCount: 103, cachedFoodCount: 0, totalFoodCount: 103, cachedRecipeCount: 0, hydrated: true }),
+        searchOfflineFoods: ({ query }) => {
+          if (query && query.toLowerCase().includes('oat')) {
+            return [{ id: 'offline-oats', name: 'Rolled Oats', country: 'INT', source: 'offline', kcal: 380, protein: 13, carbs: 67, fat: 7 }];
+          }
+          return [];
+        },
+        searchOpenFoodFacts: (q) => {
+          offCalls.push(q);
+          return new Promise(resolve => { offResolvers.set(q, resolve); });
+        },
+        searchMealDbRecipes: (args) => {
+          mealDbCalls.push(args);
+          return new Promise(resolve => { mealDbResolvers.push(resolve); });
+        },
+      });
+      ctx.document.getElementById = getEl;
+      ctx.document.createElement = (tag) => makeInteractiveEl('', tag);
+      loadScripts(ctx, ['js/state.js', 'js/nutrition.js']);
+
+      // Open Food Search modal, type "quinoa", fire debounced search, then switch to "oats" BEFORE "quinoa" resolves
+      ctx.openFoodSearchModal('log');
+      getEl('ndb-food-query').value = 'quinoa';
+      ctx.renderFoodSearchResults();
+      const t1 = timers.find(t => !t.cleared);
+      assert.ok(t1 && t1.ms === 450, 'Expected 450ms debounced online food search');
+      t1.fn();
+      assert.deepEqual(offCalls, ['quinoa']);
+
+      // User changes query to "oats" while "quinoa" request is still in flight
+      getEl('ndb-food-query').value = 'oats';
+      ctx.renderFoodSearchResults();
+      const t2 = timers.filter(t => !t.cleared).pop();
+      assert.ok(t2, 'Expected new debounced lookup for "oats"');
+      t2.fn();
+      assert.deepEqual(offCalls, ['quinoa', 'oats']);
+
+      // Resolve newer "oats" first, then resolve stale "quinoa" later
+      offResolvers.get('oats')({
+        ok: true,
+        items: [{ id: 'off-oats-brand', name: 'Organic Steel Cut Oats', brand: 'Quaker', country: 'INT', source: 'openfoodfacts', kcal: 375, protein: 12.5, carbs: 66, fat: 6.5 }],
+      });
+      await new Promise(r => setImmediate(r));
+      assert.ok(getEl('ndb-food-results').innerHTML.includes('Organic Steel Cut Oats'));
+
+      offResolvers.get('quinoa')({
+        ok: true,
+        items: [{ id: 'off-quinoa', name: 'Stale Quinoa Pack', country: 'INT', source: 'openfoodfacts', kcal: 368, protein: 14, carbs: 64, fat: 6 }],
+      });
+      await new Promise(r => setImmediate(r));
+      assert.equal(getEl('ndb-food-results').innerHTML.includes('Stale Quinoa Pack'), false, 'Stale OFF response must never overwrite newer query');
+      assert.ok(getEl('ndb-food-results').innerHTML.includes('Organic Steel Cut Oats'));
+
+      // Offline mode does not schedule online food search
+      ctx.navigator.onLine = false;
+      const callsBeforeOffline = offCalls.length;
+      getEl('ndb-food-query').value = 'salmon';
+      ctx.renderFoodSearchResults();
+      for (const t of timers.filter(item => !item.cleared)) t.fn();
+      assert.equal(offCalls.length, callsBeforeOffline, 'Offline food search must not call searchOpenFoodFacts');
+
+      // MealDB Explorer auto-discovers Halal starter batch when online & empty, and skips cleanly when offline
+      ctx.navigator.onLine = false;
+      getEl('ndb-halal-only').checked = true;
+      ctx.openMealDbExplorerModal();
+      assert.equal(mealDbCalls.length, 0, 'Offline MealDB explorer must not fetch online');
+      ctx.closeMealDbExplorerModal();
+
+      ctx.navigator.onLine = true;
+      ctx.openMealDbExplorerModal();
+      assert.equal(mealDbCalls.length, 1, 'Online MealDB explorer must auto-load initial discovery set');
+      assert.equal(mealDbCalls[0].category, 'Chicken');
+      assert.equal(mealDbCalls[0].halalOnly, true);
+      assert.match(getEl('ndb-recipe-status').textContent, /Loading starter/i);
+
+      mealDbResolvers[0]({
+        ok: true,
+        items: [{ id: 'mealdb_52795', idMeal: '52795', name: 'Chicken Handi', stub: true }],
+      });
+      await new Promise(r => setImmediate(r));
+      assert.ok(getEl('ndb-recipe-results').innerHTML.includes('Chicken Handi'));
+    }
+
+    // 4. Static integration verification: SW v33, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v33'/);
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
+    for (const id of [
+      'id="s-goals"', 'id="s-auto-recomp"', 'id="s-recomp-cycling"', 'id="recomp-meta-line"',
+      'id="btn-auto-recomp"', 'id="btn-ai-recomp"', 'id="goals-status"', 'id="recomp-ai-status"', 'id="ai-recomp-preview"',
+    ]) {
+      assert.ok(html.includes(id), `index.html must include ${id}`);
+    }
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    for (const cls of ['.recomp-actions', '.recomp-meta-line', '.recomp-ai-preview', '.recomp-diff-grid', '.recomp-diff-item', '.recomp-adjustments']) {
+      assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
+    }
   });
 });
