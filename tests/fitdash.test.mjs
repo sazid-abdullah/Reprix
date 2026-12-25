@@ -846,7 +846,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(counts.reauthWithRedirect, 0);
   });
 
-  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v34, and /auth-bridge.html bypass', () => {
+  it('auth-bridge.html and service-worker.js enforce Zero-SHA-1 OAuth bridge security, SW v35, and /auth-bridge.html bypass', () => {
     const bridge = readFileSync(join(ROOT, 'auth-bridge.html'), 'utf8');
     assert.ok(bridge.includes('<script src="./js/firebase-config.js"></script>'), 'auth-bridge.html must reuse ./js/firebase-config.js');
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(bridge), false, 'auth-bridge.html must not hardcode duplicate Firebase API keys');
@@ -867,7 +867,7 @@ describe('js/firebase-config.js & js/firebase-sync.js Google Sign-In', () => {
     assert.equal(/[\uFFFD\u25AF\uE000-\uF8FF]/.test(bridge), false, 'auth-bridge.html must have clean UTF-8 glyphs');
 
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
     assert.match(
       sw,
       /if\s*\(\s*url\.pathname\.startsWith\('\/\.well-known\/'\)\s*\)\s*return;\s*\r?\n\s*if\s*\(\s*url\.pathname\.endsWith\('\/auth-bridge\.html'\)\s*\)\s*return;/,
@@ -3203,7 +3203,7 @@ describe('Exercise DB & Form Guide Pipeline', () => {
 
   it('service-worker caches js/exercise-db.js and Form Guide propagates library tips with CSS-driven badges and steps', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
     assert.ok(sw.includes("'./js/form-guide.js', './js/exercise-db.js'"), 'APP_SHELL must include ./js/exercise-db.js right after ./js/form-guide.js');
 
     const { ctx, elements } = setupExercisePipeline();
@@ -4939,9 +4939,9 @@ describe('Nutrition DB & Evaluation Pipeline', () => {
     assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null);
   });
 
-  it('service-worker v34 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
+  it('service-worker v35 caches js/nutrition-db.js directly before js/nutrition.js in APP_SHELL', () => {
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
     assert.ok(
       sw.includes("'./js/nutrition-db.js', './js/nutrition.js'"),
       'APP_SHELL must include ./js/nutrition-db.js directly before ./js/nutrition.js'
@@ -6193,7 +6193,7 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     assert.equal(sendCalls, 2);
   });
 
-  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v34', () => {
+  it('enforces #ai-chat-panel z-index layering, index.html ARIA/context markup, applySwapChoice formGuide preservation, safe data-date handlers, no hardcoded heroBtn red, and SW v35', () => {
     // 1. CSS z-index hierarchy & zero backdrop-filter across CSS and all js/*.js
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     const chatPanelZ = css.match(/#ai-chat-panel\s*\{[^}]*z-index\s*:\s*(\d+)/);
@@ -6292,9 +6292,9 @@ describe('Context-Aware AI, Back-Stack & Mobile/Security Audit', () => {
     ctx.renderDashboard();
     assert.equal(getEl('dash-hero-btn').style.background, '', 'renderDashboard must clear inline heroBtn background on training days');
 
-    // 5. service-worker.js at fitdash-shell-v34
+    // 5. service-worker.js at fitdash-shell-v35
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
   });
 });
 
@@ -6750,7 +6750,7 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.equal(aiCallCount, 0, 'Missing-key AI triggers must never invoke callAI');
   });
 
-  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v34, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
+  it('reflects live Recipe Detail swaps/exclusions in getActiveAppContext() and enforces SW v35, zero backdrop-filter, single initAIChatHistory, clean UTF-8, and no hardcoded #4CAF50 on #dash-quick-recovery', async () => {
     // 1. getActiveAppContext() #ndb-recipe-detail-modal passes _buildActiveMealDbIngredients to assessRecipeHealth()
     const { ctx } = setupNutritionRedesignSandbox();
     const kfcIngs = [
@@ -6836,13 +6836,13 @@ describe('Dashboard/Nutrition UX Redesign, 3-Tab Workflow & Offline-First AI Cla
     assert.ok(recoverySlice.includes('class="dash-quick-icon green"'), '#dash-quick-recovery must use .dash-quick-icon.green');
     assert.match(css, /\.dash-quick-icon\.green\s*\{[^}]*var\(--green\)/);
 
-    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v34
+    // 6. Dark + Light + Wallpaper theme parity for redesign classes & SW v35
     for (const cls of ['.dash-nut-card', '.nut-summary-bar', '.nut-subtabs', '.nut-ai-pill']) {
       assert.ok(css.includes(cls), `css/style.css must style ${cls}`);
     }
     assert.match(css, /\[data-theme="light"\][\s\S]*\.nut-subtabs/);
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
   });
 });
 
@@ -8974,9 +8974,9 @@ describe('Goals Applied Fix, Auto-Recomp Engine, AI Recomp Strategist & Online A
       assert.ok(getEl('ndb-recipe-results').innerHTML.includes('Chicken Handi'));
     }
 
-    // 4. Static integration verification: SW v34, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
+    // 4. Static integration verification: SW v35, index.html recomp UI IDs, CSS theme parity & zero backdrop-filter
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
     const html = readFileSync(join(ROOT, 'index.html'), 'utf8');
     for (const id of [
       'id="s-goals"', 'id="s-auto-recomp"', 'id="s-recomp-cycling"', 'id="recomp-meta-line"',
@@ -9425,7 +9425,7 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     assert.equal(/<details[^>]*id="ib-custom-collapse"[^>]*\bopen\b/.test(html), true, '#ib-custom-collapse must stay open across re-renders when opened');
   });
 
-  it('silently resets activeNutritionDate on showPage(dashboard), anchors Hero Set goal to s-goals, preserves collapse open states in renderCalorieTracker(), and bumps SW v34 + Step 2 CSS parity', () => {
+  it('silently resets activeNutritionDate on showPage(dashboard), anchors Hero Set goal to s-goals, preserves collapse open states in renderCalorieTracker(), and bumps SW v35 + Step 2 CSS parity', () => {
     const { ctx, getEl } = setupNutritionOverhaulSandbox();
     const today = ctx.getLocalDateStr();
 
@@ -9466,9 +9466,9 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
     assert.equal(getEl('nut-quick-foods-collapse').open, true);
     assert.equal(getEl('nut-micro-all-collapse').open, true);
 
-    // 4. SW v34 and Step 2 CSS selectors + zero backdrop-filter
+    // 4. SW v35 and Step 2 CSS selectors + zero backdrop-filter
     const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
-    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v34'/);
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
     const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
     assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
     for (const sel of [
@@ -9477,6 +9477,153 @@ describe('Nutrition Log Today — Hero Macro HUD, Meal-Slot Diary & Inline Scali
       '.hv-recipe-grid', '.ib-studio', '.ib-head', '.ib-live-banner', '.ib-pick-bar',
       '.ib-custom-collapse', '.ib-chips-grid', '.ib-chip-card', '.ib-footer-bar',
       '.ib-saved-grid', '.ib-saved-card',
+    ]) {
+      assert.ok(css.includes(sel), `css/style.css must style ${sel}`);
+    }
+  });
+
+  it('turns Dish Builder into a multi-ingredient Mixing Bowl with 1-tap staples, inline gram scaling, servings splitter, custom-gram fallback, and auto-width .btn-red (SW v35)', () => {
+    const { ctx, getEl } = setupNutritionOverhaulSandbox();
+    const today = ctx.getLocalDateStr();
+    vm.runInContext(`
+      calorieLog = { '${today}': [] };
+      savedRecipes = [];
+      clearIngredientBuilder();
+    `, ctx);
+
+    const ibEl = getEl('ingredient-builder');
+    assert.equal(ibEl.innerHTML.includes('Build a dish from ingredients'), false, 'Duplicate inner title must be removed');
+    assert.ok(ibEl.innerHTML.includes('class="ib-top-row"'));
+    assert.ok(ibEl.innerHTML.includes('class="ib-staples-row"'));
+    assert.ok(ibEl.innerHTML.includes('id="ib-servings"'));
+    assert.ok(ibEl.innerHTML.includes('id="custom-ingredient-grams"'));
+
+    // 1. Stacking multiple ingredients via quickAddPresetIngredient + addIngredientToDish('preset') does NOT auto-name "<first> dish"
+    const first = ctx.quickAddPresetIngredient('Basmati rice', 150);
+    assert.ok(first && first.name === 'Basmati rice');
+    assert.equal(vm.runInContext('ingredientBuilder.name', ctx), '', 'Adding first ingredient must not auto-name dish "<first> dish"');
+
+    getEl('ingredient-select').value = 'Chicken breast';
+    getEl('ingredient-grams').value = '200';
+    ctx.addIngredientToDish('preset');
+    assert.equal(vm.runInContext('ingredientBuilder.name', ctx), '');
+    assert.equal(vm.runInContext('ingredientBuilder.items.length', ctx), 2);
+    // Basmati rice 150g = 195 kcal, 3.6p, 42c, 0.45f; Chicken breast 200g = 330 kcal, 62p, 0c, 7.2f -> total 525 kcal, 350g
+    assert.ok(ibEl.innerHTML.includes('525 kcal'));
+    assert.ok(ibEl.innerHTML.includes('350g · 2 ingredients'));
+    assert.ok(ibEl.innerHTML.includes('class="settings-input ib-item-grams"'));
+
+    // Typing a dish name via setIngredientDishName persists across further additions
+    ctx.setIngredientDishName('High-Protein Rice Bowl');
+    ctx.quickAddPresetIngredient('Spinach', 100);
+    assert.equal(vm.runInContext('ingredientBuilder.name', ctx), 'High-Protein Rice Bowl');
+    assert.equal(vm.runInContext('ingredientBuilder.items.length', ctx), 3);
+
+    // 2. updateDishIngredientGrams() proportionally scales calories, macros, and micros inline and invalidates aiMicros
+    vm.runInContext(`
+      ingredientBuilder.items[0].micros = { fiber_g: 2, iron_mg: 1.5, potassium_mg: 120 };
+      ingredientBuilder.aiMicros = { fiber_g: 99 };
+    `, ctx);
+    assert.equal(ctx.updateDishIngredientGrams(0, 300), true);
+    const scaledItem = JSON.parse(JSON.stringify(vm.runInContext('ingredientBuilder.items[0]', ctx)));
+    assert.equal(scaledItem.grams, 300);
+    assert.equal(scaledItem.calories, 390);
+    assert.equal(scaledItem.protein, 7.2);
+    assert.equal(scaledItem.carbs, 84);
+    assert.equal(scaledItem.fat, 0.9);
+    assert.equal(scaledItem.micros.fiber_g, 4);
+    assert.equal(scaledItem.micros.iron_mg, 3);
+    assert.equal(scaledItem.micros.potassium_mg, 240);
+    assert.equal(vm.runInContext('ingredientBuilder.aiMicros', ctx), null, 'Inline gram update must invalidate stale aiMicros');
+
+    // 3. Servings splitter (clamped 1..20) renders per-serving split and logs 1 serving vs full dish
+    assert.equal(ctx.setIngredientDishServings(25), 20);
+    assert.equal(ctx.setIngredientDishServings(0), 1);
+    assert.equal(ctx.setIngredientDishServings(2), 2);
+    assert.equal(ctx.stepIngredientDishServings(1), 3);
+    assert.equal(ctx.stepIngredientDishServings(-1), 2);
+    assert.ok(ibEl.innerHTML.includes('class="ib-per-serving-row"'));
+    assert.ok(ibEl.innerHTML.includes('Per serving (1/2):'));
+    assert.ok(ibEl.innerHTML.includes('Log 1 serving'));
+    assert.ok(ibEl.innerHTML.includes('Log full dish'));
+
+    // Save recipe preserves servings and loadSavedRecipe restores it (legacy recipe without servings defaults to 1)
+    getEl('dish-name').value = 'High-Protein Rice Bowl';
+    ctx.saveCurrentRecipe();
+    assert.equal(vm.runInContext('savedRecipes[0].servings', ctx), 2);
+    vm.runInContext(`savedRecipes.push({ name: 'Legacy Recipe', items: [{ name: 'Egg', grams: 100, calories: 155, protein: 13, carbs: 1, fat: 11 }] });`, ctx);
+    ctx.loadSavedRecipe(1);
+    assert.equal(vm.runInContext('ingredientBuilder.servings', ctx), 1);
+    ctx.loadSavedRecipe(0);
+    assert.equal(vm.runInContext('ingredientBuilder.servings', ctx), 2);
+
+    // Log 1 serving -> divides grams, calories, macros, and micros by 2 and appends (1/2 srv)
+    // Total dish: Rice 300g (390 kcal, 7.2p, 84c, 0.9f, fiber 4, iron 3) + Chicken 200g (330 kcal, 62p, 0c, 7.2f) + Spinach 100g (23 kcal, 2.9p, 3.6c, 0.4f)
+    // Total = 600g, 743 kcal, 72.1p, 87.6c, 8.5f -> 1/2 = 300g, 372 kcal, 36p, 44c, 4f, fiber 2, iron 1.5
+    getEl('dish-name').value = 'High-Protein Rice Bowl';
+    ctx.createIngredientDish();
+    const firstLog = JSON.parse(JSON.stringify(vm.runInContext(`calorieLog['${today}'][0]`, ctx)));
+    assert.equal(firstLog.name, 'High-Protein Rice Bowl (1/2 srv)');
+    assert.equal(firstLog.grams, 300);
+    assert.equal(firstLog.calories, 372);
+    assert.equal(firstLog.protein, 36);
+    assert.equal(firstLog.carbs, 44);
+    assert.equal(firstLog.fat, 4);
+    assert.equal(firstLog.micros.fiber_g, 2);
+    assert.equal(firstLog.micros.iron_mg, 1.5);
+    assert.equal(vm.runInContext('ingredientBuilder.servings', ctx), 1, 'clearIngredientBuilder must reset servings to 1');
+
+    // Log full dish with { logAll: true } logs full totals even when servings === 2 (and auto-builds clean multi-ingredient name when dish-name is blank)
+    ctx.loadSavedRecipe(0);
+    vm.runInContext(`ingredientBuilder.name = '';`, ctx);
+    getEl('dish-name').value = '';
+    ctx.createIngredientDish({ logAll: true });
+    const fullLog = JSON.parse(JSON.stringify(vm.runInContext(`calorieLog['${today}'][1]`, ctx)));
+    assert.equal(fullLog.name, 'Basmati rice + Chicken breast');
+    assert.equal(fullLog.grams, 600);
+    assert.equal(fullLog.calories, 743);
+    assert.equal(fullLog.protein, 72);
+    assert.equal(fullLog.micros.fiber_g, 4);
+
+    // 4. Custom ingredient honors #custom-ingredient-grams when set, falls back to #ingredient-grams when blank, and clears #custom-ingredient-grams
+    getEl('custom-ingredient-name').value = 'Paneer';
+    getEl('custom-ingredient-grams').value = '75';
+    getEl('custom-ingredient-kcal').value = '265';
+    getEl('custom-ingredient-protein').value = '18';
+    getEl('custom-ingredient-carbs').value = '2';
+    getEl('custom-ingredient-fat').value = '20';
+    getEl('ingredient-grams').value = '150';
+    ctx.addIngredientToDish('custom');
+    const custom1 = JSON.parse(JSON.stringify(vm.runInContext('ingredientBuilder.items[0]', ctx)));
+    assert.equal(custom1.name, 'Paneer');
+    assert.equal(custom1.grams, 75);
+    assert.equal(Math.round(custom1.calories), 199);
+    assert.equal(getEl('custom-ingredient-grams').value, '', '#custom-ingredient-grams must clear after add');
+
+    getEl('custom-ingredient-name').value = 'Olive Oil';
+    getEl('custom-ingredient-grams').value = '';
+    getEl('ingredient-grams').value = '15';
+    getEl('custom-ingredient-kcal').value = '884';
+    getEl('custom-ingredient-protein').value = '0';
+    getEl('custom-ingredient-carbs').value = '0';
+    getEl('custom-ingredient-fat').value = '100';
+    ctx.addIngredientToDish('custom');
+    const custom2 = JSON.parse(JSON.stringify(vm.runInContext('ingredientBuilder.items[1]', ctx)));
+    assert.equal(custom2.name, 'Olive Oil');
+    assert.equal(custom2.grams, 15);
+    assert.equal(Math.round(custom2.calories), 133);
+
+    // 5. CSS scopes .ib-studio .btn-red to width: auto, includes Mixing Bowl selectors, zero backdrop-filter, and SW v35
+    const sw = readFileSync(join(ROOT, 'service-worker.js'), 'utf8');
+    assert.match(sw, /const\s+CACHE_NAME\s*=\s*'fitdash-shell-v35'/);
+    const css = readFileSync(join(ROOT, 'css/style.css'), 'utf8');
+    assert.equal(/backdrop-filter/i.test(css), false, 'css/style.css must have zero backdrop-filter');
+    assert.match(css, /\.ib-studio\s+\.btn-red\s*\{[^}]*width\s*:\s*auto\b/);
+    for (const sel of [
+      '.ib-top-row', '.ib-servings-ctrl', '.ib-servings-btn', '.ib-servings-input',
+      '.ib-per-serving-row', '.ib-bowl-section', '.ib-item-grams-wrap', '.ib-item-grams',
+      '.ib-staples-row', '.ib-staple-chip', '.ib-custom-row-main', '.ib-custom-macros-grid',
+      '.ib-field', '.ib-field-label',
     ]) {
       assert.ok(css.includes(sel), `css/style.css must style ${sel}`);
     }

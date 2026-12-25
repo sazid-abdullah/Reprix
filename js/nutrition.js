@@ -5,7 +5,7 @@ let micronutrientLog = safeLoad('fitdash_micronutrient_log', {});
 if(!micronutrientLog || typeof micronutrientLog !== 'object' || Array.isArray(micronutrientLog)) micronutrientLog = {};
 let recentFoods = safeLoad('fitdash_recent_foods', []);
 if(!Array.isArray(recentFoods)) recentFoods = [];
-let ingredientBuilder = { name: '', items: [], aiMicros: null };
+let ingredientBuilder = { name: '', servings: 1, items: [], aiMicros: null };
 let _ibDraftVersion = 0;
 let savedRecipes = safeLoad('fitdash_saved_recipes', []);
 if(!Array.isArray(savedRecipes)) savedRecipes = [];
@@ -40,6 +40,103 @@ const COMMON_FOODS = {
   ]
 };
 
+function _clampDishServings(val) {
+  const n = Math.round(Number(val));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(20, n);
+}
+
+function _getIngredientDishServings() {
+  return _clampDishServings(ingredientBuilder && ingredientBuilder.servings);
+}
+
+function _defaultIngredientDishName(items) {
+  const unique = [];
+  const seen = new Set();
+  for (const item of (Array.isArray(items) ? items : [])) {
+    const n = String((item && item.name) || '').trim();
+    if (!n) continue;
+    const key = n.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(n);
+    if (unique.length === 2) break;
+  }
+  return unique.length ? unique.join(' + ') : 'Custom dish';
+}
+
+function setIngredientDishName(val) {
+  ingredientBuilder.name = String(val ?? '');
+}
+
+function setIngredientDishServings(val) {
+  const clamped = _clampDishServings(val);
+  ingredientBuilder.servings = clamped;
+  renderIngredientBuilder();
+  return clamped;
+}
+
+function stepIngredientDishServings(delta) {
+  const step = Number.isFinite(Number(delta)) ? Math.trunc(Number(delta)) : 0;
+  return setIngredientDishServings(_getIngredientDishServings() + step);
+}
+
+function quickAddPresetIngredient(name, grams = 100) {
+  const targetName = String(name || '').trim().toLowerCase();
+  if (!targetName) return null;
+  const preset = COMMON_INGREDIENTS.find(i => i.name.toLowerCase() === targetName);
+  if (!preset) return null;
+  const g = Number(grams);
+  const safeGrams = (Number.isFinite(g) && g > 0) ? g : 100;
+  const per = (Number.isFinite(Number(preset.per)) && Number(preset.per) > 0) ? Number(preset.per) : 100;
+  const factor = safeGrams / per;
+  const item = {
+    name: preset.name,
+    grams: Math.max(0, safeGrams),
+    calories: Math.max(0, preset.kcal * factor),
+    protein: Math.max(0, preset.protein * factor),
+    carbs: Math.max(0, preset.carbs * factor),
+    fat: Math.max(0, preset.fat * factor),
+    per,
+    country: preset.country || 'INT',
+  };
+  const typedDishName = document.getElementById('dish-name')?.value.trim();
+  if (typedDishName) ingredientBuilder.name = typedDishName;
+  ingredientBuilder.items.push(item);
+  ingredientBuilder.aiMicros = null;
+  _ibDraftVersion++;
+  renderIngredientBuilder();
+  return item;
+}
+
+function updateDishIngredientGrams(index, rawGrams) {
+  const idx = Number(index);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= ingredientBuilder.items.length) return false;
+  const newGrams = Number(rawGrams);
+  if (!Number.isFinite(newGrams) || newGrams <= 0) {
+    renderIngredientBuilder();
+    return false;
+  }
+  const item = ingredientBuilder.items[idx];
+  const oldGrams = Number(item.grams);
+  const round1 = n => Math.round((n + Number.EPSILON) * 10) / 10;
+  if (Number.isFinite(oldGrams) && oldGrams > 0) {
+    const factor = newGrams / oldGrams;
+    item.calories = Math.max(0, round1((Number(item.calories) || 0) * factor));
+    item.protein  = Math.max(0, round1((Number(item.protein)  || 0) * factor));
+    item.carbs    = Math.max(0, round1((Number(item.carbs)    || 0) * factor));
+    item.fat      = Math.max(0, round1((Number(item.fat)      || 0) * factor));
+    if (item.micros && typeof item.micros === 'object' && !Array.isArray(item.micros)) {
+      item.micros = _scaleMicros(item.micros, factor);
+    }
+  }
+  item.grams = Math.max(1, round1(newGrams));
+  ingredientBuilder.aiMicros = null;
+  _ibDraftVersion++;
+  renderIngredientBuilder();
+  return true;
+}
+
 function renderIngredientBuilder() {
   const el = document.getElementById('ingredient-builder');
   if(!el) return;
@@ -58,74 +155,126 @@ function renderIngredientBuilder() {
     return t;
   }, { calories:0, protein:0, carbs:0, fat:0, grams:0 });
   const itemCount = ingredientBuilder.items.length;
+  const servings = _getIngredientDishServings();
 
   el.innerHTML = `
     <div class="ib-studio">
-      <div class="ib-head">
-        <div>
-          <div class="ib-title">Build a dish from ingredients</div>
-          <div class="ib-sub">Offline math totals calories &amp; macros live. Optionally estimate all 15 micronutrients with AI.</div>
+      <div class="ib-top-row">
+        <input id="dish-name" class="settings-input ib-dish-name" placeholder="Dish name (e.g. Chicken Khichuri, Egg Rice Bowl)" value="${escapeHtml(ingredientBuilder.name)}" oninput="setIngredientDishName(this.value)" aria-label="Dish name">
+        <div class="ib-servings-ctrl" role="group" aria-label="Dish servings">
+          <span class="ib-servings-label">Servings</span>
+          <button type="button" class="btn-ghost ib-servings-btn" onclick="stepIngredientDishServings(-1)" ${servings <= 1 ? 'disabled ' : ''}aria-label="Decrease servings">−</button>
+          <input id="ib-servings" class="settings-input ib-servings-input" type="number" min="1" max="20" step="1" value="${escapeHtml(String(servings))}" onchange="setIngredientDishServings(this.value)" aria-label="Number of servings">
+          <button type="button" class="btn-ghost ib-servings-btn" onclick="stepIngredientDishServings(1)" ${servings >= 20 ? 'disabled ' : ''}aria-label="Increase servings">+</button>
         </div>
         <button type="button" class="btn-ghost ib-clear-btn" onclick="clearIngredientBuilder()">Clear</button>
       </div>
 
       <div class="ib-live-banner">
-        <div class="ib-live-main">
-          <strong class="ib-live-kcal">${escapeHtml(String(Math.round(totals.calories)))} kcal</strong>
-          <span class="ib-live-sub">${escapeHtml(String(Math.round(totals.grams)))}g · ${escapeHtml(String(itemCount))} ingredient${itemCount === 1 ? '' : 's'}</span>
-        </div>
-        <div class="cal-macro-pills ib-live-macros">
-          <span class="cal-macro-pill p">P ${escapeHtml(String(Math.round(totals.protein)))}g</span>
-          <span class="cal-macro-pill c">C ${escapeHtml(String(Math.round(totals.carbs)))}g</span>
-          <span class="cal-macro-pill f">F ${escapeHtml(String(Math.round(totals.fat)))}g</span>
-        </div>
-      </div>
-
-      <div class="ib-pick-bar">
-        <select id="ingredient-select" class="settings-select" aria-label="Select preset ingredient">${COMMON_INGREDIENTS.map(i => `<option value="${escapeHtml(i.name)}">${escapeHtml(i.name)} — ${i.kcal} kcal/100g</option>`).join('')}</select>
-        <input id="ingredient-grams" class="settings-input" type="number" min="1" value="100" placeholder="g" aria-label="Ingredient grams">
-        <button type="button" class="btn-red ib-pick-btn" onclick="addIngredientToDish('preset')">+ Add</button>
-        <button type="button" class="btn-ghost ib-pick-btn" onclick="openFoodSearchModal('ingredient')">🔎 Search DB</button>
-      </div>
-
-      <details id="ib-custom-collapse" class="nut-collapse ib-custom-collapse"${wasCustomOpen ? ' open' : ''}>
-        <summary>➕ Add Custom Ingredient by Macros</summary>
-        <div class="nut-collapse-body">
-          <div class="ib-grid ib-grid-custom">
-            <input id="custom-ingredient-name" class="settings-input" placeholder="Custom ingredient name">
-            <input id="custom-ingredient-kcal" class="settings-input" type="number" placeholder="kcal/100g">
-            <input id="custom-ingredient-protein" class="settings-input" type="number" placeholder="protein/100g">
-            <input id="custom-ingredient-carbs" class="settings-input" type="number" placeholder="carbs/100g">
-            <input id="custom-ingredient-fat" class="settings-input" type="number" placeholder="fat/100g">
+        <div class="ib-live-top">
+          <div class="ib-live-main">
+            <strong class="ib-live-kcal">${escapeHtml(String(Math.round(totals.calories)))} kcal</strong>
+            <span class="ib-live-sub">${escapeHtml(String(Math.round(totals.grams)))}g · ${escapeHtml(String(itemCount))} ingredient${itemCount === 1 ? '' : 's'}</span>
           </div>
-          <div class="ib-custom-actions">
-            <button type="button" class="btn-ghost" onclick="lookupIngredientMacros(this)">✨ AI macros</button>
-            <button type="button" class="btn-red" onclick="addIngredientToDish('custom')">+ Add ingredient</button>
+          <div class="cal-macro-pills ib-live-macros">
+            <span class="cal-macro-pill p">P ${escapeHtml(String(Math.round(totals.protein)))}g</span>
+            <span class="cal-macro-pill c">C ${escapeHtml(String(Math.round(totals.carbs)))}g</span>
+            <span class="cal-macro-pill f">F ${escapeHtml(String(Math.round(totals.fat)))}g</span>
           </div>
         </div>
-      </details>
+        ${servings > 1 ? `
+        <div class="ib-per-serving-row">
+          <span class="ib-per-serving-label">Per serving (1/${escapeHtml(String(servings))}):</span>
+          <strong class="ib-per-serving-kcal">${escapeHtml(String(Math.round(totals.calories / servings)))} kcal</strong>
+          <span class="ib-per-serving-grams">${escapeHtml(String(Math.round(totals.grams / servings)))}g</span>
+          <div class="cal-macro-pills">
+            <span class="cal-macro-pill p">P ${escapeHtml(String(Math.round(totals.protein / servings)))}g</span>
+            <span class="cal-macro-pill c">C ${escapeHtml(String(Math.round(totals.carbs / servings)))}g</span>
+            <span class="cal-macro-pill f">F ${escapeHtml(String(Math.round(totals.fat / servings)))}g</span>
+          </div>
+        </div>` : ''}
+      </div>
 
-      ${itemCount ? `
-      <div class="ib-items-section">
-        <div class="ib-section-label">Ingredients (${escapeHtml(String(itemCount))})</div>
+      <div class="ib-bowl-section">
+        <div class="ib-section-label">🥣 Mixing Bowl (${escapeHtml(String(itemCount))} ingredient${itemCount === 1 ? '' : 's'})</div>
+        ${itemCount ? `
         <div class="ib-chips-grid">${ingredientBuilder.items.map((item, idx) => `
           <div class="ib-chip-card">
             <div class="ib-chip-top">
               <div class="ib-chip-name">${escapeHtml(item.name)}</div>
               <button type="button" onclick="removeIngredientFromDish(${idx})" class="del-btn del-btn-sm" aria-label="Remove ${escapeHtml(item.name)}" title="Remove">×</button>
             </div>
-            <div class="ib-chip-meta">${escapeHtml(String(item.grams))}g · <strong>${escapeHtml(String(Math.round(item.calories)))} kcal</strong></div>
+            <div class="ib-chip-mid">
+              <label class="ib-item-grams-wrap">
+                <input type="number" class="settings-input ib-item-grams" min="1" step="1" value="${escapeHtml(String(item.grams))}" data-item-idx="${escapeHtml(String(idx))}" onchange="updateDishIngredientGrams(Number(this.dataset.itemIdx), this.value)" aria-label="Grams for ${escapeHtml(item.name)}">
+                <span>g</span>
+              </label>
+              <strong class="ib-chip-kcal">${escapeHtml(String(Math.round(item.calories)))} kcal</strong>
+            </div>
             <div class="cal-macro-pills">
               <span class="cal-macro-pill p">${escapeHtml(String(Math.round(item.protein)))}p</span>
               <span class="cal-macro-pill c">${escapeHtml(String(Math.round(item.carbs)))}c</span>
               <span class="cal-macro-pill f">${escapeHtml(String(Math.round(item.fat)))}f</span>
             </div>
-          </div>`).join('')}</div>
-      </div>` : '<div class="ib-empty-note">Pick a preset ingredient above, tap Search DB, or add custom macros to build a dish.</div>'}
+          </div>`).join('')}</div>`
+        : '<div class="ib-empty-note">Tap staples below, pick from the list, or search the food database to stack ingredients.</div>'}
+      </div>
+
+      <div class="ib-add-section">
+        <div class="ib-staples-row" role="group" aria-label="Quick-add staple ingredients">
+          ${COMMON_INGREDIENTS.map(i => `<button type="button" class="ib-staple-chip" data-ingredient-name="${escapeHtml(i.name)}" onclick="quickAddPresetIngredient(this.dataset.ingredientName, 100)">+ ${escapeHtml(i.name)}</button>`).join('')}
+        </div>
+
+        <div class="ib-pick-bar">
+          <select id="ingredient-select" class="settings-select" aria-label="Select preset ingredient">${COMMON_INGREDIENTS.map(i => `<option value="${escapeHtml(i.name)}">${escapeHtml(i.name)} — ${i.kcal} kcal/100g</option>`).join('')}</select>
+          <input id="ingredient-grams" class="settings-input" type="number" min="1" value="100" placeholder="g" aria-label="Ingredient grams">
+          <button type="button" class="btn-red ib-pick-btn" onclick="addIngredientToDish('preset')">+ Add</button>
+          <button type="button" class="btn-ghost ib-pick-btn" onclick="openFoodSearchModal('ingredient')">🔎 Search DB</button>
+        </div>
+
+        <details id="ib-custom-collapse" class="nut-collapse ib-custom-collapse"${wasCustomOpen ? ' open' : ''}>
+          <summary>➕ Add Custom Ingredient by Macros</summary>
+          <div class="nut-collapse-body">
+            <div class="ib-custom-row-main">
+              <label class="ib-field ib-field-name">
+                <span class="ib-field-label">Ingredient name</span>
+                <input id="custom-ingredient-name" class="settings-input" placeholder="e.g. Paneer, Atta, Olive oil">
+              </label>
+              <label class="ib-field ib-field-grams">
+                <span class="ib-field-label">Portion (g)</span>
+                <input id="custom-ingredient-grams" class="settings-input" type="number" min="1" placeholder="100">
+              </label>
+            </div>
+            <div class="ib-custom-macros-grid">
+              <label class="ib-field">
+                <span class="ib-field-label">Kcal / 100g</span>
+                <input id="custom-ingredient-kcal" class="settings-input" type="number" min="0" placeholder="165">
+              </label>
+              <label class="ib-field">
+                <span class="ib-field-label">Protein (g)</span>
+                <input id="custom-ingredient-protein" class="settings-input" type="number" min="0" step="0.1" placeholder="31">
+              </label>
+              <label class="ib-field">
+                <span class="ib-field-label">Carbs (g)</span>
+                <input id="custom-ingredient-carbs" class="settings-input" type="number" min="0" step="0.1" placeholder="0">
+              </label>
+              <label class="ib-field">
+                <span class="ib-field-label">Fat (g)</span>
+                <input id="custom-ingredient-fat" class="settings-input" type="number" min="0" step="0.1" placeholder="3.6">
+              </label>
+            </div>
+            <div class="ib-custom-actions">
+              <button type="button" class="btn-ghost" onclick="lookupIngredientMacros(this)">✨ AI macros</button>
+              <button type="button" class="btn-red" onclick="addIngredientToDish('custom')">+ Add to bowl</button>
+            </div>
+          </div>
+        </details>
+      </div>
 
       <div class="ib-footer-bar">
-        <input id="dish-name" class="settings-input ib-dish-name" placeholder="Dish name" value="${escapeHtml(ingredientBuilder.name)}" aria-label="Dish name">
-        <button type="button" class="btn-red" onclick="createIngredientDish()">Log dish</button>
+        ${servings > 1
+          ? '<button type="button" class="btn-red" onclick="createIngredientDish()">Log 1 serving</button><button type="button" class="btn-ghost" onclick="createIngredientDish({ logAll: true })">Log full dish</button>'
+          : '<button type="button" class="btn-red" onclick="createIngredientDish()">Log dish</button>'}
         <button type="button" class="btn-ghost" onclick="saveCurrentRecipe()">Save recipe</button>
         ${itemCount ? '<button type="button" class="btn-ghost" id="ib-ai-eval-btn" onclick="evaluateBuilderDishWithAI()" title="Optionally estimate all 15 micronutrients for this dish using AI">✨ Estimate 15 Micros (AI)</button>' : ''}
       </div>
@@ -138,16 +287,19 @@ function renderIngredientBuilder() {
           <div class="ib-section-label" style="margin:0">Saved recipes</div>
           <div class="ib-saved-count">${escapeHtml(String(savedRecipes.length))} saved</div>
         </div>
-        <div class="ib-saved-grid">${savedRecipes.map((recipe, idx) => `
+        <div class="ib-saved-grid">${savedRecipes.map((recipe, idx) => {
+          const rSrv = _clampDishServings(recipe.servings);
+          return `
           <div class="ib-saved-card">
             <div class="ib-saved-name">${escapeHtml(recipe.name)}</div>
-            <div class="ib-saved-meta">${escapeHtml(String(recipe.items.length))} ingredients · <strong>${escapeHtml(String(Math.round(recipe.items.reduce((s,i)=>s+i.calories,0))))} kcal</strong></div>
+            <div class="ib-saved-meta">${escapeHtml(String(recipe.items.length))} ingredients${rSrv > 1 ? ` · ${escapeHtml(String(rSrv))} srv` : ''} · <strong>${escapeHtml(String(Math.round(recipe.items.reduce((s,i)=>s+i.calories,0))))} kcal</strong></div>
             <div class="ib-saved-actions">
               <button type="button" class="btn-ghost" onclick="loadSavedRecipe(${idx})">Load</button>
               <button type="button" class="btn-ghost" onclick="scaleSavedRecipe(${idx})">Scale</button>
               <button type="button" class="btn-ghost ib-del-recipe-btn" onclick="deleteSavedRecipe(${idx})">Delete</button>
             </div>
-          </div>`).join('')}</div>
+          </div>`;
+        }).join('')}</div>
       </div>` : ''}
     </div>
   `;
@@ -173,10 +325,11 @@ function addIngredientToDish(mode) {
   const customProtein = nonNegFinite(parseFloat(document.getElementById('custom-ingredient-protein')?.value));
   const customCarbs = nonNegFinite(parseFloat(document.getElementById('custom-ingredient-carbs')?.value));
   const customFat = nonNegFinite(parseFloat(document.getElementById('custom-ingredient-fat')?.value));
+  const customGramsInput = document.getElementById('custom-ingredient-grams');
   const gramsInput = document.getElementById('ingredient-grams');
-  const grams = parseFloat(gramsInput?.value);
 
   const useCustom = mode === 'custom' || (mode !== 'preset' && !!customName);
+  let grams;
   let ingredient;
   if(useCustom) {
     if(!customName) {
@@ -186,6 +339,17 @@ function addIngredientToDish(mode) {
     if(!Number.isFinite(customKcal) || customKcal < 0) {
       alert('Enter valid kcal for the custom ingredient.');
       return;
+    }
+    const rawCustomGrams = customGramsInput && customGramsInput.value !== undefined && customGramsInput.value !== null
+      ? String(customGramsInput.value).trim()
+      : '';
+    if (rawCustomGrams !== '') {
+      grams = parseFloat(rawCustomGrams);
+    } else {
+      const rawPresetGrams = gramsInput && gramsInput.value !== undefined && gramsInput.value !== null
+        ? String(gramsInput.value).trim()
+        : '';
+      grams = rawPresetGrams !== '' ? parseFloat(rawPresetGrams) : 100;
     }
     ingredient = {
       name: customName,
@@ -197,6 +361,7 @@ function addIngredientToDish(mode) {
       country: 'INT'
     };
   } else {
+    grams = parseFloat(gramsInput?.value);
     const select = document.getElementById('ingredient-select');
     const name = select?.value;
     if(!name) { alert('Select an ingredient or enter a custom one.'); return; }
@@ -213,13 +378,15 @@ function addIngredientToDish(mode) {
     protein: Math.max(0, ingredient.protein * factor),
     carbs: Math.max(0, ingredient.carbs * factor),
     fat: Math.max(0, ingredient.fat * factor),
+    per: ingredient.per || 100,
     country: ingredient.country || 'INT'
   });
   ingredientBuilder.aiMicros = null;
   _ibDraftVersion++;
-  ingredientBuilder.name = document.getElementById('dish-name')?.value.trim() || ingredientBuilder.name || `${ingredient.name} dish`;
-  if(gramsInput) gramsInput.value = '100';
-  ['custom-ingredient-name', 'custom-ingredient-kcal', 'custom-ingredient-protein', 'custom-ingredient-carbs', 'custom-ingredient-fat'].forEach(id => {
+  const typedDishName = document.getElementById('dish-name')?.value.trim();
+  if (typedDishName) ingredientBuilder.name = typedDishName;
+  if(!useCustom && gramsInput) gramsInput.value = '100';
+  ['custom-ingredient-name', 'custom-ingredient-grams', 'custom-ingredient-kcal', 'custom-ingredient-protein', 'custom-ingredient-carbs', 'custom-ingredient-fat'].forEach(id => {
     const el = document.getElementById(id);
     if(el) el.value = '';
   });
@@ -234,7 +401,7 @@ function removeIngredientFromDish(index) {
 }
 
 function clearIngredientBuilder() {
-  ingredientBuilder = { name: '', items: [], aiMicros: null };
+  ingredientBuilder = { name: '', servings: 1, items: [], aiMicros: null };
   _ibDraftVersion++;
   renderIngredientBuilder();
 }
@@ -292,22 +459,37 @@ async function lookupIngredientMacros(button) {
   }
 }
 
-function createIngredientDish() {
-  const nameInput = document.getElementById('dish-name');
-  const dishName = nameInput?.value.trim() || 'Custom dish';
+function createIngredientDish(opts = {}) {
   if(!ingredientBuilder.items.length) { alert('Add at least one ingredient before logging a dish.'); return; }
+  const nameInput = document.getElementById('dish-name');
+  const rawName = (nameInput?.value.trim()) || String(ingredientBuilder.name || '').trim();
+  const baseDishName = rawName || _defaultIngredientDishName(ingredientBuilder.items);
+  const servings = _getIngredientDishServings();
+  const logAll = Boolean(opts && opts.logAll === true);
+  const splitByServings = servings > 1 && !logAll;
+  const divisor = splitByServings ? servings : 1;
+  const dishName = splitByServings ? `${baseDishName} (1/${servings} srv)` : baseDishName;
+
   const totals = ingredientBuilder.items.reduce((t,item) => {
-    t.calories += item.calories; t.protein += item.protein; t.carbs += item.carbs; t.fat += item.fat; t.grams += item.grams;
+    t.calories += Number(item.calories) || 0;
+    t.protein += Number(item.protein) || 0;
+    t.carbs += Number(item.carbs) || 0;
+    t.fat += Number(item.fat) || 0;
+    t.grams += Number(item.grams) || 0;
     return t;
   }, { calories:0, protein:0, carbs:0, fat:0, grams:0 });
   const aiMicros = (ingredientBuilder.aiMicros && typeof ingredientBuilder.aiMicros === 'object' && !Array.isArray(ingredientBuilder.aiMicros))
     ? _scaleMicros(ingredientBuilder.aiMicros, 1)
     : null;
   const summed = aiMicros ? { micros: aiMicros, count: 1 } : _sumLoggedEntryMicros(ingredientBuilder.items);
-  if(summed.count > 0 && summed.micros) {
-    addFoodEntry(dishName, Math.round(totals.grams), Math.round(totals.calories), Math.round(totals.protein), Math.round(totals.carbs), Math.round(totals.fat), 'dish', '', { micros: summed.micros });
+  const finalMicros = (summed.count > 0 && summed.micros)
+    ? (divisor === 1 ? summed.micros : _scaleMicros(summed.micros, 1 / divisor))
+    : null;
+
+  if(finalMicros) {
+    addFoodEntry(dishName, Math.round(totals.grams / divisor), Math.round(totals.calories / divisor), Math.round(totals.protein / divisor), Math.round(totals.carbs / divisor), Math.round(totals.fat / divisor), 'dish', '', { micros: finalMicros });
   } else {
-    addFoodEntry(dishName, Math.round(totals.grams), Math.round(totals.calories), Math.round(totals.protein), Math.round(totals.carbs), Math.round(totals.fat), 'dish');
+    addFoodEntry(dishName, Math.round(totals.grams / divisor), Math.round(totals.calories / divisor), Math.round(totals.protein / divisor), Math.round(totals.carbs / divisor), Math.round(totals.fat / divisor), 'dish');
   }
   clearIngredientBuilder();
 }
@@ -392,14 +574,16 @@ function _cloneBuilderItem(item, factor = 1) {
 }
 
 function saveCurrentRecipe() {
-  const recipeName = document.getElementById('dish-name')?.value.trim();
+  const recipeName = (document.getElementById('dish-name')?.value.trim()) || String(ingredientBuilder.name || '').trim();
   if(!recipeName) { alert('Enter a recipe name before saving.'); return; }
   if(!ingredientBuilder.items.length) { alert('Add ingredients to save a recipe.'); return; }
-  const recipe = { name: recipeName, items: ingredientBuilder.items.map(item => _cloneBuilderItem(item, 1)).filter(Boolean) };
+  const servings = _getIngredientDishServings();
+  const recipe = { name: recipeName, servings, items: ingredientBuilder.items.map(item => _cloneBuilderItem(item, 1)).filter(Boolean) };
   const existing = savedRecipes.find(r => r.name.toLowerCase() === recipeName.toLowerCase());
   if(existing) {
     if(!confirm(`Replace saved recipe "${recipeName}"?`)) return;
     existing.items = recipe.items;
+    existing.servings = servings;
   } else {
     savedRecipes.unshift(recipe);
   }
@@ -413,6 +597,7 @@ function loadSavedRecipe(index) {
   _ibDraftVersion++;
   ingredientBuilder = {
     name: recipe.name || '',
+    servings: _clampDishServings(recipe.servings),
     items: recipe.items.map(item => _cloneBuilderItem(item, 1)).filter(Boolean),
     aiMicros: null,
   };
@@ -427,6 +612,7 @@ function scaleSavedRecipe(index) {
   _ibDraftVersion++;
   ingredientBuilder = {
     name: `${recipe.name || 'Recipe'} ×${factor}`,
+    servings: _clampDishServings(recipe.servings),
     items: recipe.items.map(item => _cloneBuilderItem(item, factor)).filter(Boolean),
     aiMicros: null,
   };

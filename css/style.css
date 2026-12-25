@@ -974,7 +974,8 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible,
 .nut-collapse > summary:focus-visible,
 .nut-date-btn:focus-visible, .nut-today-pill:focus-visible,
 .nut-meal-add-btn:focus-visible, .nut-slot-pill:focus-visible,
-.nut-macro-set-hint:focus-visible, .hv-slot-tab:focus-visible {
+.nut-macro-set-hint:focus-visible, .hv-slot-tab:focus-visible,
+.ib-staple-chip:focus-visible, .ib-servings-btn:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-dim);
 }
 #food-name-input:focus, #food-grams-input:focus, #pr-exercise:focus, #pr-weight:focus {
@@ -4524,11 +4525,68 @@ ol.recomp-adjustments {
   border-radius: var(--radius);
   padding: 14px;
 }
+.ib-studio .btn-red {
+  width: auto;
+  padding: 9px 16px;
+  font-size: 13px;
+}
 .ib-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+}
+.ib-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ib-dish-name {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ib-servings-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.ib-servings-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  padding: 0 4px 0 2px;
+  white-space: nowrap;
+}
+.ib-servings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+}
+.ib-servings-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.ib-servings-input {
+  width: 44px;
+  min-height: 30px;
+  padding: 4px 4px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 .ib-title {
   font-size: 14px;
@@ -4543,23 +4601,28 @@ ol.recomp-adjustments {
   line-height: 1.45;
 }
 .ib-clear-btn {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted2);
-  padding: 6px 10px;
-  min-height: 32px;
+  padding: 8px 12px;
+  min-height: 38px;
   flex-shrink: 0;
 }
 .ib-live-banner {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
   padding: 11px 13px;
   border-radius: var(--radius-sm);
   background: linear-gradient(145deg, var(--hero-start), var(--hero-end));
   border: 1px solid var(--card-border);
   box-shadow: inset 0 1px 0 var(--card-hairline);
+}
+.ib-live-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 .ib-live-main {
   display: flex;
@@ -4583,6 +4646,71 @@ ol.recomp-adjustments {
 .ib-live-macros {
   justify-content: flex-end;
 }
+.ib-per-serving-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ib-per-serving-label {
+  font-weight: 700;
+  color: var(--accent);
+}
+.ib-per-serving-kcal {
+  font-weight: 800;
+  color: var(--text);
+}
+.ib-per-serving-grams {
+  color: var(--muted2);
+  font-weight: 600;
+}
+.ib-bowl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ib-add-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.ib-staples-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ib-staple-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border2);
+  background: var(--card);
+  color: var(--muted2);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color .15s, background .15s, color .15s, transform .12s;
+}
+.ib-staple-chip:hover {
+  border-color: var(--accent-border-hi);
+  background: var(--accent-dim);
+  color: var(--text);
+}
+.ib-staple-chip:active {
+  transform: scale(0.96);
+}
 .ib-pick-bar {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) 86px auto auto;
@@ -4596,7 +4724,7 @@ ol.recomp-adjustments {
 }
 .ib-pick-btn {
   min-height: 40px;
-  padding: 8px 12px;
+  padding: 8px 13px;
   justify-content: center;
   white-space: nowrap;
 }
@@ -4607,6 +4735,42 @@ ol.recomp-adjustments {
   font-size: 12.5px;
   padding: 10px 12px;
   min-height: 42px;
+}
+.ib-custom-row-main {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ib-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.ib-field-name {
+  flex: 1 1 180px;
+}
+.ib-field-grams {
+  flex: 0 0 112px;
+}
+.ib-field-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.ib-field > input {
+  width: 100%;
+  min-width: 0;
+}
+.ib-custom-macros-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
 }
 .ib-custom-actions {
   display: flex;
@@ -4629,7 +4793,7 @@ ol.recomp-adjustments {
 }
 .ib-chips-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
   gap: 8px;
 }
 .ib-chip-card {
@@ -4639,7 +4803,7 @@ ol.recomp-adjustments {
   padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 .ib-chip-top {
@@ -4656,6 +4820,36 @@ ol.recomp-adjustments {
   min-width: 0;
   word-break: break-word;
 }
+.ib-chip-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ib-item-grams-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted2);
+}
+.ib-item-grams {
+  width: 66px;
+  min-height: 30px;
+  padding: 4px 7px;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ib-chip-kcal {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+}
 .ib-chip-meta {
   font-size: 11.5px;
   color: var(--muted2);
@@ -4670,7 +4864,7 @@ ol.recomp-adjustments {
   background: var(--card);
   border: 1px dashed var(--border2);
   border-radius: var(--radius-sm);
-  padding: 12px;
+  padding: 11px 12px;
   text-align: center;
 }
 .ib-footer-bar {
@@ -4679,13 +4873,9 @@ ol.recomp-adjustments {
   gap: 8px;
   flex-wrap: wrap;
 }
-.ib-dish-name {
-  flex: 1 1 200px;
-  min-width: 0;
-}
 .ib-footer-bar > button {
   min-height: 40px;
-  padding: 8px 12px;
+  padding: 8px 14px;
   justify-content: center;
   white-space: nowrap;
 }
@@ -4906,10 +5096,14 @@ ol.recomp-adjustments {
 [data-wallpaper="on"] .ib-chip-card,
 [data-wallpaper="on"] .ib-saved-card,
 [data-wallpaper="on"] .ib-empty-note,
+[data-wallpaper="on"] .ib-servings-ctrl,
+[data-wallpaper="on"] .ib-staple-chip,
 [data-theme="light"][data-wallpaper="on"] .ib-live-banner,
 [data-theme="light"][data-wallpaper="on"] .ib-chip-card,
 [data-theme="light"][data-wallpaper="on"] .ib-saved-card,
-[data-theme="light"][data-wallpaper="on"] .ib-empty-note {
+[data-theme="light"][data-wallpaper="on"] .ib-empty-note,
+[data-theme="light"][data-wallpaper="on"] .ib-servings-ctrl,
+[data-theme="light"][data-wallpaper="on"] .ib-staple-chip {
   background: var(--card);
   border-color: var(--card-border);
 }
@@ -5374,6 +5568,11 @@ ol.recomp-adjustments {
 [data-density="compact"] .ib-live-banner {
   padding: 9px 11px;
 }
+[data-density="compact"] .ib-staple-chip {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
 
 /* Light & Photo Wallpaper parity for Settings sub-tabs & Personalize (solid surfaces, no blur) */
 [data-theme="light"] .settings-subtabs {
@@ -5507,6 +5706,28 @@ ol.recomp-adjustments {
   .hv-recipe-grid {
     grid-template-columns: 1fr;
   }
+  .ib-top-row {
+    gap: 8px;
+  }
+  .ib-dish-name {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+  .ib-servings-ctrl {
+    flex: 1 1 auto;
+    justify-content: space-between;
+  }
+  .ib-servings-btn,
+  .ib-servings-input,
+  .ib-clear-btn,
+  .ib-staple-chip,
+  .ib-item-grams {
+    min-height: 44px;
+  }
+  .ib-servings-btn {
+    width: 44px;
+    height: 44px;
+  }
   .ib-pick-bar {
     display: flex;
     flex-wrap: wrap;
@@ -5525,6 +5746,18 @@ ol.recomp-adjustments {
     flex: 1 1 calc(50% - 4px);
     min-width: 0;
   }
+  .ib-custom-row-main {
+    flex-direction: row;
+  }
+  .ib-field-name {
+    flex: 1 1 calc(100% - 104px);
+  }
+  .ib-field-grams {
+    flex: 0 0 96px;
+  }
+  .ib-custom-macros-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .ib-pick-btn,
   .ib-custom-collapse > summary,
   .ib-custom-actions > button,
@@ -5536,8 +5769,7 @@ ol.recomp-adjustments {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .ib-dish-name {
-    grid-column: 1 / -1;
+  .ib-footer-bar > .btn-red {
     width: 100%;
   }
   .ib-footer-bar > #ib-ai-eval-btn {
